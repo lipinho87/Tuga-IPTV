@@ -287,7 +287,7 @@ fun SettingsScreen(
             .verticalScroll(rememberScrollState()).padding(20.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) }
+            IconButton(onClick = onBack, colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)) { Icon(Icons.Default.ArrowBack, contentDescription = "Voltar", tint = Color.White) }
             Text("Configurar conteúdos", fontSize = 21.sp, fontWeight = FontWeight.Bold)
         }
         Text(source, color = Muted, fontSize = 12.sp)
@@ -382,7 +382,7 @@ fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
     DisposableEffect(player) { onDispose { player.release() } }
     Column(Modifier.fillMaxSize().background(Color.Black)) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null, tint = Color.White) }
+            IconButton(onClick = onBack, colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)) { Icon(Icons.Default.ArrowBack, contentDescription = "Voltar", tint = Color.White) }
             Text(channel.name, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
         }
         AndroidView(
