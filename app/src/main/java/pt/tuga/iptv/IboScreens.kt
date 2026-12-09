@@ -1,0 +1,209 @@
+package pt.tuga.iptv
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val IboBg = Color(0xFF0B0D12)
+private val IboPanel = Color(0xFF171A22)
+private val IboAccent = Color(0xFFE53935)
+private val IboMuted = Color(0xFFA3A9B6)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun IboShell() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var page by remember { mutableStateOf("Início") }
+    var selected by remember { mutableStateOf<Channel?>(null) }
+    var channels by remember { mutableStateOf(listOf<Channel>()) }
+    var source by remember { mutableStateOf("Nenhuma lista carregada") }
+    var status by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    var host by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var favorites by remember { mutableStateOf(setOf<String>()) }
+    var recent by remember { mutableStateOf(listOf<String>()) }
+    BackHandler(enabled = selected != null || page != "Início") { if (selected != null) selected = null else page = "Início" }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            loading = true
+            val result = withContext(Dispatchers.IO) { runCatching {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("Não foi possível abrir o ficheiro")
+                require(text.contains("#EXTM3U", true)) { "O ficheiro não tem um cabeçalho M3U válido" }
+                M3uParser.parse(text)
+            } }
+            result.onSuccess { channels = it; source = "Lista M3U"; status = "Lista carregada: " + it.size + " conteúdos."; if (it.isNotEmpty()) page = "Início" }
+                .onFailure { status = "Não foi possível importar: " + (it.message ?: "ficheiro inválido") }
+            loading = false
+        }
+    }
+
+    MaterialTheme(colorScheme = darkColorScheme(primary = IboAccent, secondary = Color(0xFFFF7777), background = IboBg, surface = IboPanel, onBackground = Color.White, onSurface = Color.White)) {
+        if (selected != null) PlayerScreen(channel = selected!!, onBack = { selected = null })
+        else if (page == "Definições") IboSettings(
+            source, host, { host = it }, username, { username = it }, password, { password = it }, loading, status,
+            onBack = { page = "Início" }, onImport = { picker.launch(arrayOf("application/vnd.apple.mpegurl", "application/x-mpegURL", "audio/x-mpegurl", "audio/mpegurl", "text/plain", "*/*")) },
+            onLoadUrl = { url -> scope.launch {
+                loading = true
+                val result = withContext(Dispatchers.IO) { runCatching { M3uClient.loadUrl(url) } }
+                result.onSuccess { channels = it; source = "Lista M3U"; status = "Lista carregada: " + it.size + " conteúdos."; if (it.isNotEmpty()) page = "Início" }
+                    .onFailure { status = "Não foi possível carregar: " + (it.message ?: "verifica o URL") }
+                loading = false
+            } },
+            onConnect = { scope.launch {
+                loading = true
+                val result = withContext(Dispatchers.IO) { runCatching { XtreamClient.loadLive(host, username, password) } }
+                result.onSuccess { channels = it; source = "Xtream Codes"; status = "Ligação concluída: " + it.size + " canais."; if (it.isNotEmpty()) page = "Início" }
+                    .onFailure { status = "Falha na ligação: " + (it.message ?: "verifica os dados") }
+                loading = false
+            } }
+        ) else Scaffold(
+            containerColor = IboBg,
+            topBar = { TopAppBar(
+                title = { Column { Text("TUGA PLAYER", color = Color.White, fontWeight = FontWeight.Black, letterSpacing = 2.sp); Text("OS TEUS CONTEÚDOS, NUM SÓ LUGAR", color = Color(0xFFFF7777), fontSize = 9.sp, letterSpacing = 1.sp) } },
+                navigationIcon = { Icon(Icons.Default.LiveTv, null, tint = IboAccent, modifier = Modifier.padding(start = 16.dp).size(27.dp)) },
+                actions = { Text(source, color = IboMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); IconButton(onClick = { page = "Definições" }) { Icon(Icons.Default.Settings, "Definições", tint = Color.White) } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = IboBg)
+            ) },
+            bottomBar = { NavigationBar(containerColor = IboPanel) {
+                listOf("Início" to Icons.Default.Home, "TV" to Icons.Default.LiveTv, "Filmes" to Icons.Default.Movie, "Séries" to Icons.Default.VideoLibrary, "Definições" to Icons.Default.Settings).forEach { (name, icon) ->
+                    NavigationBarItem(selected = page == name, onClick = { page = name }, icon = { Icon(icon, name) }, label = { Text(name, maxLines = 1) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = IboAccent, unselectedIconColor = IboMuted, unselectedTextColor = IboMuted))
+                }
+            } }
+        ) { inset ->
+            if (page == "Início") IboHome(channels, favorites, recent, status, { page = it }, { channel -> selected = channel; recent = (listOf(channel.url) + recent.filterNot { it == channel.url }).take(30) }, Modifier.padding(inset))
+            else IboLibrary(page, channels, favorites, recent, status, { channel -> favorites = if (channel.url in favorites) favorites - channel.url else favorites + channel.url }, { channel -> selected = channel; recent = (listOf(channel.url) + recent.filterNot { it == channel.url }).take(30) }, { page = "Definições" }, Modifier.padding(inset))
+        }
+    }
+}
+
+private fun isSeries(c: Channel) = c.group.contains("série", true) || c.group.contains("serie", true) || c.group.contains("series", true)
+private fun isMovie(c: Channel) = c.group.contains("film", true) || c.group.contains("movie", true) || c.group.contains("vod", true) || c.group.contains("cinema", true)
+
+@Composable
+private fun IboHome(channels: List<Channel>, favorites: Set<String>, recent: List<String>, status: String, navigate: (String) -> Unit, choose: (Channel) -> Unit, modifier: Modifier = Modifier) {
+    val live = channels.count { !isMovie(it) && !isSeries(it) }
+    val movies = channels.count { isMovie(it) && !isSeries(it) }
+    val series = channels.count { isSeries(it) }
+    Column(modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column { Text("Bem-vindo ao teu entretenimento", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold); Text("Escolhe uma secção para começares.", color = IboMuted, fontSize = 13.sp) }
+        LazyVerticalGrid(columns = GridCells.Adaptive(155.dp), modifier = Modifier.fillMaxWidth().height(180.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(3) { i -> when(i) { 0 -> IboTile("TV EM DIRETO", "$live canais", Icons.Default.LiveTv, { navigate("TV") }); 1 -> IboTile("FILMES", "$movies títulos", Icons.Default.Movie, { navigate("Filmes") }); else -> IboTile("SÉRIES", "$series títulos", Icons.Default.VideoLibrary, { navigate("Séries") }) } }
+        }
+        LazyVerticalGrid(columns = GridCells.Adaptive(150.dp), modifier = Modifier.fillMaxWidth().height(78.dp), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            items(3) { i -> when(i) { 0 -> IboQuick("Favoritos", favorites.size.toString(), Icons.Default.Favorite, { navigate("Favoritos") }); 1 -> IboQuick("Histórico", recent.size.toString(), Icons.Default.History, { navigate("Recentes") }); else -> IboQuick("Lista / servidor", "M3U · Xtream", Icons.Default.PlaylistAdd, { navigate("Definições") }) } }
+        }
+        if (status.isNotBlank()) Text(status, color = Color(0xFFFF7777), fontSize = 12.sp)
+        if (channels.isEmpty()) Card(Modifier.fillMaxWidth().weight(1f), shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = IboPanel)) {
+            Row(Modifier.fillMaxSize().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.PlaylistPlay, null, tint = IboAccent, modifier = Modifier.size(45.dp)); Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) { Text("A tua biblioteca está pronta para configurar", color = Color.White, fontWeight = FontWeight.Bold); Text("Adiciona uma lista tua ou liga uma conta Xtream.", color = IboMuted, fontSize = 12.sp) }
+                Button(onClick = { navigate("Definições") }, colors = ButtonDefaults.buttonColors(containerColor = IboAccent)) { Text("Configurar") }
+            }
+        } else {
+            Text("VISTO RECENTEMENTE", color = IboMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+            val items = recent.mapNotNull { url -> channels.firstOrNull { it.url == url } }.take(3)
+            if (items.isEmpty()) Text("Os conteúdos reproduzidos aparecem aqui.", color = IboMuted, fontSize = 12.sp)
+            else LazyRow(horizontalArrangement = Arrangement.spacedBy(9.dp)) { items(items.size) { i -> IboQuick(items[i].name, items[i].group, Icons.Default.PlayArrow, { choose(items[i]) }, Modifier.width(220.dp)) } }
+        }
+    }
+}
+
+@Composable
+private fun IboTile(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    Card(onClick = onClick, shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF28191C))) {
+        Column(Modifier.fillMaxSize().padding(17.dp), verticalArrangement = Arrangement.SpaceBetween) {
+            Icon(icon, null, tint = IboAccent, modifier = Modifier.size(38.dp))
+            Column { Text(title, color = Color.White, fontWeight = FontWeight.Black, fontSize = 13.sp); Text(subtitle, color = IboMuted, fontSize = 11.sp) }
+        }
+    }
+}
+
+@Composable
+private fun IboQuick(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Card(onClick = onClick, modifier = modifier.height(70.dp), shape = RoundedCornerShape(13.dp), colors = CardDefaults.cardColors(containerColor = IboPanel)) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = IboAccent, modifier = Modifier.size(23.dp)); Spacer(Modifier.width(9.dp))
+            Column(Modifier.weight(1f)) { Text(title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(subtitle, color = IboMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+}
+
+@Composable
+private fun IboLibrary(section: String, channels: List<Channel>, favorites: Set<String>, recent: List<String>, status: String, favorite: (Channel) -> Unit, choose: (Channel) -> Unit, configure: () -> Unit, modifier: Modifier = Modifier) {
+    var search by remember(section) { mutableStateOf("") }
+    var category by remember(section) { mutableStateOf("Todos") }
+    val base = when(section) { "TV" -> channels.filter { !isMovie(it) && !isSeries(it) }; "Filmes" -> channels.filter { isMovie(it) && !isSeries(it) }; "Séries" -> channels.filter { isSeries(it) }; else -> channels }
+    val grouped = when(category) { "Todos" -> base; "Favoritos" -> base.filter { it.url in favorites }; "Recentes" -> recent.mapNotNull { url -> base.firstOrNull { it.url == url } }; else -> base.filter { it.group == category } }
+    val visible = grouped.filter { it.name.contains(search,true) || it.group.contains(search,true) }
+    val cats = (listOf("Todos", "Favoritos", "Recentes") + base.map { it.group }.distinct().filter { it.isNotBlank() }.sorted()).distinct()
+    Column(modifier.fillMaxSize().padding(horizontal = 17.dp, vertical = 11.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Text(section.uppercase(), color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Black); Text(base.size.toString() + " conteúdos", color = IboMuted, fontSize = 11.sp) }
+            OutlinedTextField(search, { search = it }, modifier = Modifier.widthIn(min = 145.dp, max = 250.dp), singleLine = true, placeholder = { Text("Pesquisar") }, leadingIcon = { Icon(Icons.Default.Search,null) }, colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = IboAccent, unfocusedBorderColor = Color(0xFF343945)))
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(vertical = 5.dp)) { items(cats.size) { i -> FilterChip(selected = category == cats[i], onClick = { category = cats[i] }, label = { Text(cats[i], maxLines = 1) }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = IboAccent, selectedLabelColor = Color.White, labelColor = IboMuted)) } }
+        if(status.isNotBlank()) Text(status, color = Color(0xFFFF7777), fontSize = 11.sp)
+        if(channels.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Default.PlaylistAdd,null,tint=IboAccent,modifier=Modifier.size(48.dp)); Text("Adiciona uma lista para começar",color=Color.White); Button(onClick=configure,colors=ButtonDefaults.buttonColors(containerColor=IboAccent)){Text("Configurar lista")} } }
+        else if(visible.isEmpty()) Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Text(if(search.isNotBlank()) "Não foram encontrados resultados." else "Não há conteúdos nesta categoria.",color=IboMuted)}
+        else LazyVerticalGrid(columns=GridCells.Adaptive(165.dp), modifier=Modifier.fillMaxSize(), contentPadding=PaddingValues(top=7.dp,bottom=15.dp), horizontalArrangement=Arrangement.spacedBy(9.dp), verticalArrangement=Arrangement.spacedBy(9.dp)) {
+            items(visible.size) { i -> val c=visible[i]; Card(onClick={choose(c)},shape=RoundedCornerShape(14.dp),colors=CardDefaults.cardColors(containerColor=IboPanel)) {
+                Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Box(Modifier.size(37.dp).background(Color(0xFF302124),RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center){Icon(if(isMovie(c)) Icons.Default.Movie else Icons.Default.PlayArrow,null,tint=Color(0xFFFF7777))}
+                    Spacer(Modifier.width(8.dp)); Column(Modifier.weight(1f)){Text(c.name,color=Color.White,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=12.sp);Text(c.group,color=IboMuted,fontSize=10.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
+                    IconButton(onClick={favorite(c)},modifier=Modifier.size(31.dp)){Icon(if(c.url in favorites) Icons.Default.Favorite else Icons.Default.FavoriteBorder,if(c.url in favorites) "Remover dos favoritos" else "Adicionar aos favoritos",tint=if(c.url in favorites) IboAccent else IboMuted,modifier=Modifier.size(18.dp))}
+                }
+            } }
+        }
+    }
+}
+
+@Composable
+private fun IboSettings(source: String, host: String, onHost: (String)->Unit, user: String, onUser: (String)->Unit, pass: String, onPass: (String)->Unit, loading: Boolean, status: String, onBack: ()->Unit, onImport: ()->Unit, onLoadUrl: (String)->Unit, onConnect: ()->Unit) {
+    var url by remember { mutableStateOf("") }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    Column(Modifier.fillMaxSize().background(IboBg).statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically){IconButton(onClick=onBack,colors=IconButtonDefaults.iconButtonColors(containerColor=IboPanel,contentColor=Color.White)){Icon(Icons.Default.ArrowBack,"Voltar")};Column{Text("DEFINIÇÕES",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Black);Text(source,color=IboMuted,fontSize=11.sp)}}
+        Spacer(Modifier.height(15.dp)); Text("LISTA M3U",color=Color(0xFFFF7777),fontWeight=FontWeight.Bold,fontSize=11.sp)
+        Card(Modifier.padding(top=7.dp),colors=CardDefaults.cardColors(containerColor=IboPanel),shape=RoundedCornerShape(16.dp)){Column(Modifier.fillMaxWidth().padding(15.dp)){
+            Text("Importar ficheiro",color=Color.White,fontWeight=FontWeight.Bold);Text("Seleciona uma lista M3U ou M3U8 do dispositivo.",color=IboMuted,fontSize=11.sp);Spacer(Modifier.height(8.dp));OutlinedButton(onClick=onImport,enabled=!loading){Icon(Icons.Default.UploadFile,null);Spacer(Modifier.width(7.dp));Text("Escolher ficheiro")}
+            Spacer(Modifier.height(8.dp));OutlinedTextField(url,{url=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("Endereço URL")},placeholder={Text("https://exemplo.com/lista.m3u")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri),colors=OutlinedTextFieldDefaults.colors(focusedBorderColor=IboAccent,unfocusedBorderColor=Color(0xFF343945)))
+            Spacer(Modifier.height(7.dp));Button(onClick={focus.clearFocus();onLoadUrl(url.trim())},enabled=!loading&&url.isNotBlank(),colors=ButtonDefaults.buttonColors(containerColor=IboAccent)){if(loading)CircularProgressIndicator(Modifier.size(18.dp),color=Color.White,strokeWidth=2.dp)else Icon(Icons.Default.CloudDownload,null);Spacer(Modifier.width(7.dp));Text("Carregar lista")}
+        }}
+        Spacer(Modifier.height(14.dp));Text("XTREAM CODES",color=Color(0xFFFF7777),fontWeight=FontWeight.Bold,fontSize=11.sp)
+        Card(Modifier.padding(top=7.dp),colors=CardDefaults.cardColors(containerColor=IboPanel),shape=RoundedCornerShape(16.dp)){Column(Modifier.fillMaxWidth().padding(15.dp)){
+            OutlinedTextField(host,onHost,label={Text("Servidor")},placeholder={Text("https://servidor")},modifier=Modifier.fillMaxWidth(),singleLine=true);Spacer(Modifier.height(7.dp));OutlinedTextField(user,onUser,label={Text("Utilizador")},modifier=Modifier.fillMaxWidth(),singleLine=true);Spacer(Modifier.height(7.dp));OutlinedTextField(pass,onPass,label={Text("Palavra-passe")},modifier=Modifier.fillMaxWidth(),singleLine=true,visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password));Spacer(Modifier.height(10.dp));Button(onClick=onConnect,enabled=!loading,colors=ButtonDefaults.buttonColors(containerColor=IboAccent)){if(loading)CircularProgressIndicator(Modifier.size(18.dp),color=Color.White,strokeWidth=2.dp)else Icon(Icons.Default.Link,null);Spacer(Modifier.width(7.dp));Text("Ligar e carregar canais")}
+        }}
+        if(status.isNotBlank()) Text(status,color=Color(0xFFFF7777),fontSize=11.sp,modifier=Modifier.padding(top=10.dp));Spacer(Modifier.height(12.dp));Text("Adiciona apenas listas e contas que tens autorização para usar.",color=IboMuted,fontSize=11.sp)
+    }
+}
