@@ -54,7 +54,7 @@ import java.util.concurrent.TimeUnit
 
 private val Bg = Color(0xFF080B14)
 private val Panel = Color(0xFF141B2B)
-private val Accent = Color(0xFF7C4DFF)
+private val Accent = Color(0xFFE53935)
 private val Cyan = Color(0xFF00D9FF)
 private val Muted = Color(0xFF9AA7BD)
 
