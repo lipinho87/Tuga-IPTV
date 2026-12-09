@@ -409,7 +409,7 @@ fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
 
     fun showTracks(trackType: Int, title: String) {
         TrackSelectionDialogBuilder(context, title, player = player, trackType = trackType)
-            .setShowDisableOption(trackType == C.TRACK_TYPE_TEXT)
+            
             .build()
             .show()
     }
