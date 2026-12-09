@@ -1,7 +1,13 @@
 package pt.tuga.iptv
 
 import android.net.Uri
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.os.Build
 import android.os.Bundle
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -379,6 +385,16 @@ fun SettingsScreen(
 @Composable
 fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val activity = context as Activity
+
+    var fullscreen by remember { mutableStateOf(false) }
+    fun toggleFullscreen(enabled: Boolean) {
+        fullscreen = enabled
+        setPlayerFullscreen(activity, enabled)
+    }
+    BackHandler(enabled = fullscreen) {
+        toggleFullscreen(false)
+    }
     val player = remember(channel.url) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(channel.url))
@@ -386,17 +402,59 @@ fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
             playWhenReady = true
         }
     }
-    DisposableEffect(player) { onDispose { player.release() } }
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
-        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack, colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)) { Icon(Icons.Default.ArrowBack, contentDescription = "Voltar", tint = Color.White) }
-            Text(channel.name, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
+
+    DisposableEffect(player, activity) {
+        onDispose {
+            setPlayerFullscreen(activity, false)
+            player.release()
         }
-        AndroidView(
-            factory = { ctx -> PlayerView(ctx).apply { this.player = player; useController = true } },
-            update = { it.player = player },
-            modifier = Modifier.fillMaxWidth().weight(1f)
-        )
+    }
+    Column(Modifier.fillMaxSize().background(Color.Black)) {
+        if (!fullscreen) {
+            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack, colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)) {
+                    Icon(Icons.Default.ArrowBack, contentDescription = "Voltar", tint = Color.White)
+                }
+                Text(channel.name, modifier = Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
+                IconButton(onClick = { toggleFullscreen(true) }, colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)) {
+                    Icon(Icons.Default.Fullscreen, contentDescription = "Rodar para ecrã inteiro", tint = Color.White)
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            AndroidView(
+                factory = { ctx -> PlayerView(ctx).apply { this.player = player; useController = true } },
+                update = { it.player = player },
+                modifier = Modifier.fillMaxSize()
+            )
+            if (fullscreen) {
+                IconButton(
+                    onClick = { toggleFullscreen(false) },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+                    colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)
+                ) {
+                    Icon(Icons.Default.FullscreenExit, contentDescription = "Sair do ecrã inteiro", tint = Color.White)
+                }
+            }
+        }
+    }
+}
+
+@Suppress("DEPRECATION")
+private fun setPlayerFullscreen(activity: Activity, enabled: Boolean) {
+    activity.requestedOrientation = if (enabled) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val bars = WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
+        activity.window.insetsController?.let { controller ->
+            if (enabled) {
+                controller.hide(bars)
+                controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            } else controller.show(bars)
+        }
+    } else {
+        activity.window.decorView.systemUiVisibility = if (enabled) {
+            View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        } else View.SYSTEM_UI_FLAG_VISIBLE
     }
 }
 
