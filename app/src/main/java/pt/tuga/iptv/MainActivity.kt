@@ -408,7 +408,7 @@ fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
     }
 
     fun showTracks(trackType: Int, title: String) {
-        TrackSelectionDialogBuilder(context, title, player = player, trackType = trackType)
+        TrackSelectionDialogBuilder(context, title, player, trackType)
             
             .build()
             .show()
