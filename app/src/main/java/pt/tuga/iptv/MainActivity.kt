@@ -37,7 +37,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
@@ -382,6 +384,7 @@ fun SettingsScreen(
     }
 }
 
+@OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -403,6 +406,13 @@ fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
         }
     }
 
+    fun showTracks(trackType: Int, title: String) {
+        TrackSelectionDialogBuilder(context, title, player = player, trackType = trackType)
+            .setShowDisableOption(trackType == C.TRACK_TYPE_TEXT)
+            .build()
+            .show()
+    }
+
     DisposableEffect(player, activity) {
         onDispose {
             setPlayerFullscreen(activity, false)
@@ -416,6 +426,12 @@ fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
                     Icon(Icons.Default.ArrowBack, contentDescription = "Voltar", tint = Color.White)
                 }
                 Text(channel.name, modifier = Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
+                IconButton(onClick = { showTracks(C.TRACK_TYPE_AUDIO, "Faixa de áudio") }, colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)) {
+                    Icon(Icons.Default.Audiotrack, contentDescription = "Mudar áudio", tint = Color.White)
+                }
+                IconButton(onClick = { showTracks(C.TRACK_TYPE_TEXT, "Legendas") }, colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)) {
+                    Icon(Icons.Default.Subtitles, contentDescription = "Mudar legendas", tint = Color.White)
+                }
                 IconButton(onClick = { toggleFullscreen(true) }, colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)) {
                     Icon(Icons.Default.Fullscreen, contentDescription = "Rodar para ecrã inteiro", tint = Color.White)
                 }
@@ -428,12 +444,16 @@ fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
                 modifier = Modifier.fillMaxSize()
             )
             if (fullscreen) {
-                IconButton(
-                    onClick = { toggleFullscreen(false) },
-                    modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
-                    colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)
-                ) {
-                    Icon(Icons.Default.FullscreenExit, contentDescription = "Sair do ecrã inteiro", tint = Color.White)
+                Row(Modifier.align(Alignment.TopEnd).padding(12.dp)) {
+                    IconButton(onClick = { showTracks(C.TRACK_TYPE_AUDIO, "Faixa de áudio") }, colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)) {
+                        Icon(Icons.Default.Audiotrack, contentDescription = "Mudar áudio", tint = Color.White)
+                    }
+                    IconButton(onClick = { showTracks(C.TRACK_TYPE_TEXT, "Legendas") }, colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)) {
+                        Icon(Icons.Default.Subtitles, contentDescription = "Mudar legendas", tint = Color.White)
+                    }
+                    IconButton(onClick = { toggleFullscreen(false) }, colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)) {
+                        Icon(Icons.Default.FullscreenExit, contentDescription = "Sair do ecrã inteiro", tint = Color.White)
+                    }
                 }
             }
         }
