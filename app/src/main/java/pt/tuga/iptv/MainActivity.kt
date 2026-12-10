@@ -179,11 +179,11 @@ fun SettingsScreen(
 
 @OptIn(UnstableApi::class)
 @Composable
-fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
+fun PlayerScreen(channel: Channel, onBack: () -> Unit, player: ExoPlayer, startFullscreen: Boolean = false) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val activity = context as Activity
 
-    var fullscreen by remember { mutableStateOf(false) }
+    var fullscreen by remember(startFullscreen) { mutableStateOf(startFullscreen) }
     var dragging by remember { mutableStateOf(false) }
     var progress by remember(channel.url) { mutableFloatStateOf(0f) }
     var durationMs by remember(channel.url) { mutableLongStateOf(0L) }
@@ -193,15 +193,11 @@ fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
         fullscreen = enabled
         setPlayerFullscreen(activity, enabled)
     }
-    BackHandler(enabled = fullscreen) { toggleFullscreen(false) }
+    BackHandler(enabled = fullscreen) { toggleFullscreen(false); if (startFullscreen) onBack() }
 
-    val player = remember(channel.url) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(channel.url))
-            prepare()
-            playWhenReady = true
-        }
-    }
+    LaunchedEffect(startFullscreen) { if (startFullscreen) toggleFullscreen(true) }
+
+    DisposableEffect(activity) { onDispose { setPlayerFullscreen(activity, false) } }
 
     LaunchedEffect(player) {
         while (true) {
@@ -216,13 +212,6 @@ fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
 
     fun showTracks(trackType: Int, title: String) {
         TrackSelectionDialogBuilder(context, title, player, trackType).build().show()
-    }
-
-    DisposableEffect(player, activity) {
-        onDispose {
-            setPlayerFullscreen(activity, false)
-            player.release()
-        }
     }
 
     Column(Modifier.fillMaxSize().background(Color(0xFF080B14))) {
@@ -248,7 +237,7 @@ fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
 
             if (fullscreen) {
                 Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color(0xB3080B14)).padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { toggleFullscreen(false) }, colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0x66141B2B), contentColor = Color.White)) { Icon(Icons.Default.FullscreenExit, "Sair do ecrã inteiro") }
+                    IconButton(onClick = { toggleFullscreen(false); if (startFullscreen) onBack() }, colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0x66141B2B), contentColor = Color.White)) { Icon(Icons.Default.FullscreenExit, "Sair do ecrã inteiro") }
                     Column(Modifier.weight(1f).padding(start = 4.dp)) {
                         Text(channel.name, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(channel.group, color = Color(0xFF9AA7BD), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
