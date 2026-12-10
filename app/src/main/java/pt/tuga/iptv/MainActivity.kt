@@ -45,6 +45,7 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.ui.TrackSelectionDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -54,7 +55,7 @@ import java.util.concurrent.TimeUnit
 
 private val Bg = Color(0xFF080B14)
 private val Panel = Color(0xFF141B2B)
-private val Accent = Color(0xFFE53935)
+private val Accent = Color(0xFF168BCE)
 private val Cyan = Color(0xFF00D9FF)
 private val Muted = Color(0xFF9AA7BD)
 
@@ -183,13 +184,17 @@ fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
     val activity = context as Activity
 
     var fullscreen by remember { mutableStateOf(false) }
+    var dragging by remember { mutableStateOf(false) }
+    var progress by remember(channel.url) { mutableFloatStateOf(0f) }
+    var durationMs by remember(channel.url) { mutableLongStateOf(0L) }
+    var playing by remember(channel.url) { mutableStateOf(true) }
+
     fun toggleFullscreen(enabled: Boolean) {
         fullscreen = enabled
         setPlayerFullscreen(activity, enabled)
     }
-    BackHandler(enabled = fullscreen) {
-        toggleFullscreen(false)
-    }
+    BackHandler(enabled = fullscreen) { toggleFullscreen(false) }
+
     val player = remember(channel.url) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(channel.url))
@@ -198,11 +203,19 @@ fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
         }
     }
 
+    LaunchedEffect(player) {
+        while (true) {
+            durationMs = player.duration.takeIf { it > 0L } ?: 0L
+            if (!dragging && durationMs > 0L) {
+                progress = (player.currentPosition.toFloat() / durationMs).coerceIn(0f, 1f)
+            }
+            playing = player.isPlaying
+            kotlinx.coroutines.delay(500)
+        }
+    }
+
     fun showTracks(trackType: Int, title: String) {
-        TrackSelectionDialogBuilder(context, title, player, trackType)
-            
-            .build()
-            .show()
+        TrackSelectionDialogBuilder(context, title, player, trackType).build().show()
     }
 
     DisposableEffect(player, activity) {
@@ -211,47 +224,85 @@ fun PlayerScreen(channel: Channel, onBack: () -> Unit) {
             player.release()
         }
     }
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
+
+    Column(Modifier.fillMaxSize().background(Color(0xFF080B14))) {
         if (!fullscreen) {
-            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack, colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Voltar", tint = Color.White)
+            Row(Modifier.fillMaxWidth().background(Color(0xFF080B14)).padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack, colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0xFF141B2B), contentColor = Color.White)) { Icon(Icons.Default.ArrowBack, "Voltar") }
+                Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                    Text(channel.name, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(channel.group, color = Color(0xFF9AA7BD), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Text(channel.name, modifier = Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
-                IconButton(onClick = { showTracks(C.TRACK_TYPE_AUDIO, "Faixa de áudio") }, colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)) {
-                    Icon(Icons.Default.Audiotrack, contentDescription = "Mudar áudio", tint = Color.White)
-                }
-                IconButton(onClick = { showTracks(C.TRACK_TYPE_TEXT, "Legendas") }, colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)) {
-                    Icon(Icons.Default.Subtitles, contentDescription = "Mudar legendas", tint = Color.White)
-                }
-                IconButton(onClick = { toggleFullscreen(true) }, colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)) {
-                    Icon(Icons.Default.Fullscreen, contentDescription = "Rodar para ecrã inteiro", tint = Color.White)
-                }
+                IconButton(onClick = { showTracks(C.TRACK_TYPE_AUDIO, "Faixa de áudio") }, colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0xFF141B2B), contentColor = Color.White)) { Icon(Icons.Default.Audiotrack, "Mudar áudio") }
+                IconButton(onClick = { showTracks(C.TRACK_TYPE_TEXT, "Legendas") }, colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0xFF141B2B), contentColor = Color.White)) { Icon(Icons.Default.Subtitles, "Mudar legendas") }
+                IconButton(onClick = { toggleFullscreen(true) }, colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0xFF168BCE), contentColor = Color.White)) { Icon(Icons.Default.Fullscreen, "Ecrã inteiro") }
             }
         }
-        Box(Modifier.fillMaxWidth().weight(1f)) {
+
+        Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black)) {
             AndroidView(
-                factory = { ctx -> PlayerView(ctx).apply { this.player = player; useController = true } },
+                factory = { ctx -> PlayerView(ctx).apply { this.player = player; useController = false } },
                 update = { it.player = player },
                 modifier = Modifier.fillMaxSize()
             )
+
             if (fullscreen) {
-                Row(Modifier.align(Alignment.TopEnd).padding(12.dp)) {
-                    IconButton(onClick = { showTracks(C.TRACK_TYPE_AUDIO, "Faixa de áudio") }, colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)) {
-                        Icon(Icons.Default.Audiotrack, contentDescription = "Mudar áudio", tint = Color.White)
+                Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color(0xB3080B14)).padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { toggleFullscreen(false) }, colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0x66141B2B), contentColor = Color.White)) { Icon(Icons.Default.FullscreenExit, "Sair do ecrã inteiro") }
+                    Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                        Text(channel.name, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(channel.group, color = Color(0xFF9AA7BD), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    IconButton(onClick = { showTracks(C.TRACK_TYPE_TEXT, "Legendas") }, colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)) {
-                        Icon(Icons.Default.Subtitles, contentDescription = "Mudar legendas", tint = Color.White)
+                    IconButton(onClick = { showTracks(C.TRACK_TYPE_AUDIO, "Faixa de áudio") }, colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0x66141B2B), contentColor = Color.White)) { Icon(Icons.Default.Audiotrack, "Mudar áudio") }
+                    IconButton(onClick = { showTracks(C.TRACK_TYPE_TEXT, "Legendas") }, colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0x66141B2B), contentColor = Color.White)) { Icon(Icons.Default.Subtitles, "Mudar legendas") }
+                }
+            }
+
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xE6080B14)).padding(horizontal = 14.dp, vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (durationMs > 0L) formatPlayerTime((progress * durationMs).toLong()) else "DIRETO", color = Color.White, fontSize = 11.sp)
+                    Slider(
+                        value = progress,
+                        onValueChange = { progress = it; dragging = true },
+                        onValueChangeFinished = { if (durationMs > 0L) player.seekTo((progress * durationMs).toLong()); dragging = false },
+                        enabled = durationMs > 0L,
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        colors = SliderDefaults.colors(thumbColor = Color(0xFF00D9FF), activeTrackColor = Color(0xFF168BCE), inactiveTrackColor = Color(0xFF526077), disabledThumbColor = Color(0xFF526077), disabledActiveTrackColor = Color(0xFF168BCE), disabledInactiveTrackColor = Color(0xFF526077))
+                    )
+                    Text(if (durationMs > 0L) formatPlayerTime(durationMs) else "LIVE", color = Color(0xFF9AA7BD), fontSize = 11.sp)
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { if (durationMs > 0L) player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L)) }, enabled = durationMs > 0L) { Icon(Icons.Default.Replay10, "Retroceder 10 segundos", tint = if (durationMs > 0L) Color.White else Color(0xFF526077)) }
+                    IconButton(onClick = { if (playing) player.pause() else player.play() }, colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0xFF168BCE), contentColor = Color.White), modifier = Modifier.size(48.dp)) { Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (playing) "Pausar" else "Reproduzir", modifier = Modifier.size(28.dp)) }
+                    IconButton(onClick = { if (durationMs > 0L) player.seekTo((player.currentPosition + 10_000L).coerceAtMost(durationMs)) }, enabled = durationMs > 0L) { Icon(Icons.Default.Forward10, "Avançar 10 segundos", tint = if (durationMs > 0L) Color.White else Color(0xFF526077)) }
+                    Spacer(Modifier.weight(1f))
+                    if (!fullscreen) {
+                        Text("ÁUDIO", color = Color(0xFF9AA7BD), fontSize = 10.sp, modifier = Modifier.padding(end = 4.dp))
+                        Text("LEGENDAS", color = Color(0xFF9AA7BD), fontSize = 10.sp)
                     }
-                    IconButton(onClick = { toggleFullscreen(false) }, colors = IconButtonDefaults.iconButtonColors(containerColor = Accent, contentColor = Color.White)) {
-                        Icon(Icons.Default.FullscreenExit, contentDescription = "Sair do ecrã inteiro", tint = Color.White)
-                    }
+                }
+            }
+        }
+        if (!fullscreen) {
+            Row(Modifier.fillMaxWidth().background(Color(0xFF141B2B)).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.PlayArrow, null, tint = Color(0xFF00D9FF), modifier = Modifier.size(23.dp))
+                Spacer(Modifier.width(8.dp))
+                Column {
+                    Text("A REPRODUZIR", color = Color(0xFF00D9FF), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text(channel.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
     }
 }
 
+private fun formatPlayerTime(milliseconds: Long): String {
+    val totalSeconds = (milliseconds / 1000L).coerceAtLeast(0L)
+    val hours = totalSeconds / 3600L
+    val minutes = (totalSeconds % 3600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) "%d:%02d:%02d".format(hours, minutes, seconds) else "%02d:%02d".format(minutes, seconds)
+}
 @Suppress("DEPRECATION")
 private fun setPlayerFullscreen(activity: Activity, enabled: Boolean) {
     activity.requestedOrientation = if (enabled) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
