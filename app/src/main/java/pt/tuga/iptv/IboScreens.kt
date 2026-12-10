@@ -25,6 +25,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -91,6 +92,9 @@ fun IboShell() {
         }
     }
 
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val wideTvLayout = page == "TV" && configuration.screenWidthDp >= 800 && configuration.screenWidthDp > configuration.screenHeightDp
+
     MaterialTheme(colorScheme = darkColorScheme(primary = IboAccent, secondary = Color(0xFF00D9FF), background = IboBg, surface = IboPanel, onBackground = Color.White, onSurface = Color.White)) {
         if (selected != null) PlayerScreen(channel = selected!!, onBack = { selected = null }, player = previewPlayer, startFullscreen = true)
         else if (page == "Definições") IboSettings(
@@ -113,16 +117,33 @@ fun IboShell() {
         ) else Scaffold(
             containerColor = IboBg,
             topBar = { TopAppBar(
-                title = { Column { Text("TUGA IPTV", color = Color.White, fontWeight = FontWeight.Black, letterSpacing = 2.sp); Text("TV  ·  FILMES  ·  SÉRIES", color = Color(0xFF00D9FF), fontSize = 9.sp, letterSpacing = 1.sp) } },
-                navigationIcon = { Icon(Icons.Default.LiveTv, null, tint = IboAccent, modifier = Modifier.padding(start = 16.dp).size(27.dp)) },
-                actions = { Text(source, color = IboMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); IconButton(onClick = { previewChannel = null; page = "Definições" }) { Icon(Icons.Default.Settings, "Definições", tint = Color.White) } },
+                title = {
+                    if (wideTvLayout) Text("TV ao vivo", color = Color(0xFFFFB64A), fontWeight = FontWeight.Bold)
+                    else Column { Text("TUGA IPTV", color = Color.White, fontWeight = FontWeight.Black, letterSpacing = 2.sp); Text("TV  ·  FILMES  ·  SÉRIES", color = Color(0xFF00D9FF), fontSize = 9.sp, letterSpacing = 1.sp) }
+                },
+                navigationIcon = {
+                    if (wideTvLayout) IconButton(onClick = { page = "Início"; previewChannel = null }) { Icon(Icons.Default.ArrowBack, "Voltar", tint = Color.White) }
+                    else Icon(Icons.Default.LiveTv, null, tint = IboAccent, modifier = Modifier.padding(start = 16.dp).size(27.dp))
+                },
+                actions = {
+                    if (wideTvLayout) {
+                        listOf("TV" to Icons.Default.LiveTv, "Filmes" to Icons.Default.Movie, "Séries" to Icons.Default.VideoLibrary).forEach { (name, icon) ->
+                            IconButton(onClick = { page = name; if (name != "TV") previewChannel = null }) { Icon(icon, name, tint = if (page == name) Color(0xFFFFB64A) else IboMuted) }
+                        }
+                    } else {
+                        Text(source, color = IboMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        IconButton(onClick = { previewChannel = null; page = "Definições" }) { Icon(Icons.Default.Settings, "Definições", tint = Color.White) }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = IboBg)
             ) },
-            bottomBar = { NavigationBar(containerColor = IboPanel) {
-                listOf("Início" to Icons.Default.Home, "TV" to Icons.Default.LiveTv, "Filmes" to Icons.Default.Movie, "Séries" to Icons.Default.VideoLibrary, "Definições" to Icons.Default.Settings).forEach { (name, icon) ->
-                    NavigationBarItem(selected = page == name, onClick = { page = name; if (name != "TV") previewChannel = null }, icon = { Icon(icon, name) }, label = { Text(name, maxLines = 1) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = IboAccent, unselectedIconColor = IboMuted, unselectedTextColor = IboMuted))
+            bottomBar = {
+                if (!wideTvLayout) NavigationBar(containerColor = IboPanel) {
+                    listOf("Início" to Icons.Default.Home, "TV" to Icons.Default.LiveTv, "Filmes" to Icons.Default.Movie, "Séries" to Icons.Default.VideoLibrary, "Definições" to Icons.Default.Settings).forEach { (name, icon) ->
+                        NavigationBarItem(selected = page == name, onClick = { page = name; if (name != "TV") previewChannel = null }, icon = { Icon(icon, name) }, label = { Text(name, maxLines = 1) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = IboAccent, unselectedIconColor = IboMuted, unselectedTextColor = IboMuted))
+                    }
                 }
-            } }
+            }
         ) { inset ->
             if (page == "Início") IboHome(channels, favorites, recent, status, { page = it; if (it != "TV") previewChannel = null }, { channel -> selected = channel; recent = (listOf(channel.url) + recent.filterNot { it == channel.url }).take(30) }, Modifier.padding(inset))
             else IboLibrary(page, channels, favorites, recent, status, { channel -> favorites = if (channel.url in favorites) favorites - channel.url else favorites + channel.url }, { channel -> if (page == "TV") previewChannel = channel else selected = channel; recent = (listOf(channel.url) + recent.filterNot { it == channel.url }).take(30) }, { page = "Definições"; previewChannel = null }, previewChannel, previewPlayer, { selected = it }, Modifier.padding(inset))
@@ -202,6 +223,29 @@ private fun IboLibrary(section: String, channels: List<Channel>, favorites: Set<
     val visible = grouped.filter { it.name.contains(search, true) || it.group.contains(search, true) }
     val categories = (listOf("Todos", "Favoritos", "Recentes") + base.map { it.group }.distinct().filter { it.isNotBlank() }.sorted()).distinct()
 
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        if (section == "TV" && maxWidth >= 800.dp) {
+            IboTvWideLayout(
+                modifier = Modifier.fillMaxSize(),
+                categories = categories,
+                selectedCategory = category,
+                onCategory = { category = it },
+                search = search,
+                onSearch = { search = it },
+                channels = visible,
+                totalCount = base.size,
+                favoriteCount = base.count { it.url in favorites },
+                recentCount = recent.count { url -> base.any { it.url == url } },
+                previewChannel = previewChannel,
+                previewPlayer = previewPlayer,
+                favorites = favorites,
+                favorite = favorite,
+                choose = choose,
+                openFullscreen = openFullscreen,
+                configure = configure,
+                status = status
+            )
+        } else {
     Column(modifier.fillMaxSize().padding(horizontal = 17.dp, vertical = 12.dp)) {
         Text(section.uppercase(), color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Black)
         Text(base.size.toString() + " conteúdos", color = IboMuted, fontSize = 11.sp)
@@ -284,7 +328,167 @@ private fun IboLibrary(section: String, channels: List<Channel>, favorites: Set<
             }
         }
     }
+        }
+    }
 }
+@OptIn(UnstableApi::class)
+@Composable
+private fun IboTvWideLayout(
+    modifier: Modifier,
+    categories: List<String>,
+    selectedCategory: String,
+    onCategory: (String) -> Unit,
+    search: String,
+    onSearch: (String) -> Unit,
+    channels: List<Channel>,
+    totalCount: Int,
+    favoriteCount: Int,
+    recentCount: Int,
+    previewChannel: Channel?,
+    previewPlayer: ExoPlayer,
+    favorites: Set<String>,
+    favorite: (Channel) -> Unit,
+    choose: (Channel) -> Unit,
+    openFullscreen: (Channel) -> Unit,
+    configure: () -> Unit,
+    status: String
+) {
+    Row(modifier.background(IboBg).padding(horizontal = 6.dp, vertical = 5.dp)) {
+        Column(Modifier.weight(0.27f).fillMaxHeight().padding(end = 4.dp)) {
+            OutlinedTextField(
+                value = "", onValueChange = {},
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                readOnly = true, placeholder = { Text("Categoria de pesquisa", maxLines = 1, fontSize = 12.sp) },
+                trailingIcon = { Icon(Icons.Default.Search, null) },
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = IboMuted, unfocusedBorderColor = Color(0xFF343945)),
+                shape = RoundedCornerShape(8.dp)
+            )
+            Spacer(Modifier.height(6.dp))
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                items(categories.size) { index ->
+                    val item = categories.getOrNull(index) ?: return@items
+                    val count = when (item) {
+                        "Todos" -> totalCount
+                        "Favoritos" -> favoriteCount
+                        "Recentes" -> recentCount
+                        else -> channels.count { it.group == item }
+                    }
+                    val label = when (item) {
+                        "Todos" -> "Todo"
+                        "Favoritos" -> "Favorito"
+                        "Recentes" -> "Visualizado recentemente"
+                        else -> item
+                    }
+                    Card(
+                        onClick = { onCategory(item) },
+                        shape = RoundedCornerShape(5.dp),
+                        colors = CardDefaults.cardColors(containerColor = if (selectedCategory == item) Color(0xFFC41E25) else Color(0xFF30313A))
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 34.dp).padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(label, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(count.toString(), color = Color.White, fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.width(3.dp))
+        Column(Modifier.weight(0.27f).fillMaxHeight().padding(horizontal = 4.dp)) {
+            OutlinedTextField(
+                value = search, onValueChange = onSearch,
+                modifier = Modifier.fillMaxWidth().height(44.dp), singleLine = true,
+                placeholder = { Text("Canais de pesquisa", maxLines = 1, fontSize = 12.sp) },
+                trailingIcon = { Icon(Icons.Default.Search, null) },
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = IboMuted, unfocusedBorderColor = Color(0xFF343945)),
+                shape = RoundedCornerShape(8.dp)
+            )
+            Spacer(Modifier.height(6.dp))
+            if (status.isNotBlank()) Text(status, color = Color(0xFF00D9FF), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (channels.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Não há canais nesta categoria.", color = IboMuted, fontSize = 12.sp)
+                        Button(onClick = configure, colors = ButtonDefaults.buttonColors(containerColor = IboAccent)) { Text("Configurar lista") }
+                    }
+                }
+            } else LazyColumn(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                items(channels.size) { index ->
+                    val channel = channels[index]
+                    val active = channel.url == previewChannel?.url
+                    Card(
+                        onClick = { choose(channel) },
+                        shape = RoundedCornerShape(5.dp),
+                        colors = CardDefaults.cardColors(containerColor = if (active) Color(0xFFC41E25) else Color(0xFF30313A))
+                    ) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.LiveTv, null, tint = if (active) Color.White else Color(0xFFFFC645), modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(7.dp))
+                            Text(channel.name, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            if (active) Icon(Icons.Default.Podcasts, "A reproduzir", tint = Color.White, modifier = Modifier.size(17.dp))
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.width(3.dp))
+        Column(Modifier.weight(0.46f).fillMaxHeight().padding(start = 4.dp)) {
+            if (previewChannel == null) {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black), contentAlignment = Alignment.Center) {
+                    Text("Escolhe um canal para pré-visualizar", color = IboMuted, fontSize = 13.sp)
+                }
+                Spacer(Modifier.weight(1f))
+            } else {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black).clickable { openFullscreen(previewChannel) }) {
+                    AndroidView(
+                        factory = { ctx -> PlayerView(ctx).apply { player = previewPlayer; useController = false; setOnClickListener { openFullscreen(previewChannel) } } },
+                        update = { view -> view.player = previewPlayer; view.setOnClickListener { openFullscreen(previewChannel) } },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    IconButton(
+                        onClick = { openFullscreen(previewChannel) },
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                        colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0xAA171923), contentColor = Color.White)
+                    ) { Icon(Icons.Default.Fullscreen, "Ecrã inteiro") }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(42.dp).background(Color(0xFF272A35), RoundedCornerShape(7.dp)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.LiveTv, null, tint = Color(0xFFFFC645), modifier = Modifier.size(25.dp))
+                    }
+                    Spacer(Modifier.width(9.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(previewChannel.name, color = Color(0xFFFFB64A), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
+                        Text(previewChannel.group, color = IboMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Row(Modifier.fillMaxWidth().padding(bottom = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        onClick = { favorite(previewChannel) },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF737887))
+                    ) {
+                        Icon(if (previewChannel.url in favorites) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (previewChannel.url in favorites) "Favorito" else "Adicionar aos favoritos", maxLines = 1, fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { openFullscreen(previewChannel) },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF737887))
+                    ) {
+                        Icon(Icons.Default.Fullscreen, null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Ecrã inteiro", maxLines = 1, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun IboSettings(source: String, host: String, onHost: (String)->Unit, user: String, onUser: (String)->Unit, pass: String, onPass: (String)->Unit, loading: Boolean, status: String, onBack: ()->Unit, onImport: ()->Unit, onLoadUrl: (String)->Unit, onConnect: ()->Unit) {
     var url by remember { mutableStateOf("") }
