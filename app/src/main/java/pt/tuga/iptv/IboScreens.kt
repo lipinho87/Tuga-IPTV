@@ -9,9 +9,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -123,7 +125,7 @@ private fun IboHome(channels: List<Channel>, favorites: Set<String>, recent: Lis
         LazyVerticalGrid(columns = GridCells.Adaptive(155.dp), modifier = Modifier.fillMaxWidth().height(180.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(3) { i -> when(i) { 0 -> IboTile("TV EM DIRETO", "$live canais", Icons.Default.LiveTv, { navigate("TV") }); 1 -> IboTile("FILMES", "$movies títulos", Icons.Default.Movie, { navigate("Filmes") }); else -> IboTile("SÉRIES", "$series títulos", Icons.Default.VideoLibrary, { navigate("Séries") }) } }
         }
-        LazyVerticalGrid(columns = GridCells.Adaptive(150.dp), modifier = Modifier.fillMaxWidth().height(148.dp), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        LazyVerticalGrid(columns = GridCells.Adaptive(150.dp), modifier = Modifier.fillMaxWidth().height(158.dp), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             items(3) { i -> when(i) { 0 -> IboQuick("Favoritos", favorites.size.toString(), Icons.Default.Favorite, { navigate("Favoritos") }); 1 -> IboQuick("Histórico", recent.size.toString(), Icons.Default.History, { navigate("Recentes") }); else -> IboQuick("Lista / servidor", "M3U · Xtream", Icons.Default.PlaylistAdd, { navigate("Definições") }) } }
         }
         if (status.isNotBlank()) Text(status, color = Color(0xFF00D9FF), fontSize = 12.sp)
@@ -166,31 +168,80 @@ private fun IboQuick(title: String, subtitle: String, icon: androidx.compose.ui.
 private fun IboLibrary(section: String, channels: List<Channel>, favorites: Set<String>, recent: List<String>, status: String, favorite: (Channel) -> Unit, choose: (Channel) -> Unit, configure: () -> Unit, modifier: Modifier = Modifier) {
     var search by remember(section) { mutableStateOf("") }
     var category by remember(section) { mutableStateOf("Todos") }
-    val base = when(section) { "TV" -> channels.filter { !isMovie(it) && !isSeries(it) }; "Filmes" -> channels.filter { isMovie(it) && !isSeries(it) }; "Séries" -> channels.filter { isSeries(it) }; else -> channels }
-    val grouped = when(category) { "Todos" -> base; "Favoritos" -> base.filter { it.url in favorites }; "Recentes" -> recent.mapNotNull { url -> base.firstOrNull { it.url == url } }; else -> base.filter { it.group == category } }
-    val visible = grouped.filter { it.name.contains(search,true) || it.group.contains(search,true) }
-    val cats = (listOf("Todos", "Favoritos", "Recentes") + base.map { it.group }.distinct().filter { it.isNotBlank() }.sorted()).distinct()
-    Column(modifier.fillMaxSize().padding(horizontal = 17.dp, vertical = 11.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Text(section.uppercase(), color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Black); Text(base.size.toString() + " conteúdos", color = IboMuted, fontSize = 11.sp) }
-            OutlinedTextField(search, { search = it }, modifier = Modifier.widthIn(min = 145.dp, max = 250.dp), singleLine = true, placeholder = { Text("Pesquisar") }, leadingIcon = { Icon(Icons.Default.Search,null) }, colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = IboAccent, unfocusedBorderColor = Color(0xFF343945)))
+    val base = when (section) {
+        "TV" -> channels.filter { !isMovie(it) && !isSeries(it) }
+        "Filmes" -> channels.filter { isMovie(it) && !isSeries(it) }
+        "Séries" -> channels.filter { isSeries(it) }
+        else -> channels
+    }
+    val grouped = when (category) {
+        "Todos" -> base
+        "Favoritos" -> base.filter { it.url in favorites }
+        "Recentes" -> recent.mapNotNull { url -> base.firstOrNull { it.url == url } }
+        else -> base.filter { it.group == category }
+    }
+    val visible = grouped.filter { it.name.contains(search, true) || it.group.contains(search, true) }
+    val categories = (listOf("Todos", "Favoritos", "Recentes") + base.map { it.group }.distinct().filter { it.isNotBlank() }.sorted()).distinct()
+
+    Column(modifier.fillMaxSize().padding(horizontal = 17.dp, vertical = 12.dp)) {
+        Text(section.uppercase(), color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Black)
+        Text(base.size.toString() + " conteúdos", color = IboMuted, fontSize = 11.sp)
+        Spacer(Modifier.height(9.dp))
+        OutlinedTextField(
+            value = search, onValueChange = { search = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+            placeholder = { Text("Pesquisar canais e conteúdos") }, leadingIcon = { Icon(Icons.Default.Search, null) },
+            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = IboAccent, unfocusedBorderColor = Color(0xFF343945))
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(vertical = 7.dp)) {
+            items(categories.size) { i -> FilterChip(
+                selected = category == categories[i], onClick = { category = categories[i] },
+                label = { Text(categories[i], maxLines = 1) },
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = IboAccent, selectedLabelColor = Color.White, labelColor = IboMuted)
+            ) }
         }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(vertical = 5.dp)) { items(cats.size) { i -> FilterChip(selected = category == cats[i], onClick = { category = cats[i] }, label = { Text(cats[i], maxLines = 1) }, colors = FilterChipDefaults.filterChipColors(selectedContainerColor = IboAccent, selectedLabelColor = Color.White, labelColor = IboMuted)) } }
-        if(status.isNotBlank()) Text(status, color = Color(0xFF00D9FF), fontSize = 11.sp)
-        if(channels.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Default.PlaylistAdd,null,tint=IboAccent,modifier=Modifier.size(48.dp)); Text("Adiciona uma lista para começar",color=Color.White); Button(onClick=configure,colors=ButtonDefaults.buttonColors(containerColor=IboAccent)){Text("Configurar lista")} } }
-        else if(visible.isEmpty()) Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Text(if(search.isNotBlank()) "Não foram encontrados resultados." else "Não há conteúdos nesta categoria.",color=IboMuted)}
-        else LazyVerticalGrid(columns=GridCells.Adaptive(165.dp), modifier=Modifier.fillMaxSize(), contentPadding=PaddingValues(top=7.dp,bottom=15.dp), horizontalArrangement=Arrangement.spacedBy(9.dp), verticalArrangement=Arrangement.spacedBy(9.dp)) {
-            items(visible.size) { i -> val c=visible[i]; Card(onClick={choose(c)},shape=RoundedCornerShape(14.dp),colors=CardDefaults.cardColors(containerColor=IboPanel)) {
-                Row(Modifier.fillMaxWidth().padding(10.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Box(Modifier.size(37.dp).background(Color(0xFF302124),RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center){Icon(if(isMovie(c)) Icons.Default.Movie else Icons.Default.PlayArrow,null,tint=Color(0xFF00D9FF))}
-                    Spacer(Modifier.width(8.dp)); Column(Modifier.weight(1f)){Text(c.name,color=Color.White,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=12.sp);Text(c.group,color=IboMuted,fontSize=10.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
-                    IconButton(onClick={favorite(c)},modifier=Modifier.size(31.dp)){Icon(if(c.url in favorites) Icons.Default.Favorite else Icons.Default.FavoriteBorder,if(c.url in favorites) "Remover dos favoritos" else "Adicionar aos favoritos",tint=if(c.url in favorites) IboAccent else IboMuted,modifier=Modifier.size(18.dp))}
+        if (status.isNotBlank()) Text(status, color = Color(0xFF00D9FF), fontSize = 11.sp)
+        when {
+            channels.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Default.PlaylistAdd, null, tint = IboAccent, modifier = Modifier.size(48.dp))
+                    Text("Adiciona uma lista para começar", color = Color.White)
+                    Button(onClick = configure, colors = ButtonDefaults.buttonColors(containerColor = IboAccent)) { Text("Configurar lista") }
                 }
-            } }
+            }
+            visible.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(if (search.isNotBlank()) "Não foram encontrados resultados." else "Não há conteúdos nesta categoria.", color = IboMuted)
+            }
+            else -> LazyColumn(
+                modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 5.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(visible.size) { index ->
+                    val channel = visible[index]
+                    Card(
+                        onClick = { choose(channel) }, modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(13.dp), colors = CardDefaults.cardColors(containerColor = IboPanel)
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(42.dp).background(Color(0xFF202B40), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                                Icon(if (isMovie(channel)) Icons.Default.Movie else Icons.Default.PlayArrow, null, tint = Color(0xFF00D9FF))
+                            }
+                            Spacer(Modifier.width(11.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(channel.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+                                Text(channel.group, color = IboMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(onClick = { favorite(channel) }) {
+                                Icon(if (channel.url in favorites) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                    if (channel.url in favorites) "Remover dos favoritos" else "Adicionar aos favoritos",
+                                    tint = if (channel.url in favorites) IboAccent else IboMuted)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
-
 @Composable
 private fun IboSettings(source: String, host: String, onHost: (String)->Unit, user: String, onUser: (String)->Unit, pass: String, onPass: (String)->Unit, loading: Boolean, status: String, onBack: ()->Unit, onImport: ()->Unit, onLoadUrl: (String)->Unit, onConnect: ()->Unit) {
     var url by remember { mutableStateOf("") }
