@@ -95,7 +95,7 @@ fun IboShell() {
         if (selected != null) PlayerScreen(channel = selected!!, onBack = { selected = null }, player = previewPlayer, startFullscreen = true)
         else if (page == "Definições") IboSettings(
             source, host, { host = it }, username, { username = it }, password, { password = it }, loading, status,
-            onBack = { page = "Início" }, onImport = { picker.launch(arrayOf("application/vnd.apple.mpegurl", "application/x-mpegURL", "audio/x-mpegurl", "audio/mpegurl", "text/plain", "*/*")) },
+            onBack = { previewChannel = null; page = "Início" }, onImport = { picker.launch(arrayOf("application/vnd.apple.mpegurl", "application/x-mpegURL", "audio/x-mpegurl", "audio/mpegurl", "text/plain", "*/*")) },
             onLoadUrl = { url -> scope.launch {
                 loading = true
                 val result = withContext(Dispatchers.IO) { runCatching { M3uClient.loadUrl(url) } }
@@ -115,7 +115,7 @@ fun IboShell() {
             topBar = { TopAppBar(
                 title = { Column { Text("TUGA IPTV", color = Color.White, fontWeight = FontWeight.Black, letterSpacing = 2.sp); Text("TV  ·  FILMES  ·  SÉRIES", color = Color(0xFF00D9FF), fontSize = 9.sp, letterSpacing = 1.sp) } },
                 navigationIcon = { Icon(Icons.Default.LiveTv, null, tint = IboAccent, modifier = Modifier.padding(start = 16.dp).size(27.dp)) },
-                actions = { Text(source, color = IboMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); IconButton(onClick = { page = "Definições" }) { Icon(Icons.Default.Settings, "Definições", tint = Color.White) } },
+                actions = { Text(source, color = IboMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis); IconButton(onClick = { previewChannel = null; page = "Definições" }) { Icon(Icons.Default.Settings, "Definições", tint = Color.White) } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = IboBg)
             ) },
             bottomBar = { NavigationBar(containerColor = IboPanel) {
@@ -233,7 +233,7 @@ private fun IboLibrary(section: String, channels: List<Channel>, favorites: Set<
                 Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(13.dp), colors = CardDefaults.cardColors(containerColor = Color.Black)) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clickable { openFullscreen(previewChannel) }) {
                         AndroidView(
-                            factory = { ctx -> PlayerView(ctx).apply { player = previewPlayer; useController = false; setOnClickListener { openFullscreen(previewChannel) } },
+                            factory = { ctx -> PlayerView(ctx).apply { player = previewPlayer; useController = false; setOnClickListener { openFullscreen(previewChannel) } } },
                             update = { view -> view.player = previewPlayer; view.setOnClickListener { openFullscreen(previewChannel) } },
                             modifier = Modifier.fillMaxSize()
                         )
