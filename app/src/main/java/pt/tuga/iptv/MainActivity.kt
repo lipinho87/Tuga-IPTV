@@ -311,6 +311,13 @@ private fun setPlayerFullscreen(activity: Activity, enabled: Boolean) {
 }
 
 object M3uClient {
+    fun isXtreamPlaylistUrl(playlistUrl: String): Boolean {
+        val uri = runCatching { Uri.parse(playlistUrl) }.getOrNull() ?: return false
+        return uri.lastPathSegment.equals("get.php", ignoreCase = true) &&
+            !uri.getQueryParameter("username").isNullOrBlank() &&
+            !uri.getQueryParameter("password").isNullOrBlank()
+    }
+
     suspend fun loadUrl(playlistUrl: String): List<Channel> {
         require(playlistUrl.isNotBlank()) { "introduz o endereço URL da lista" }
         val parsedUri = runCatching { Uri.parse(playlistUrl) }.getOrNull()
@@ -318,7 +325,15 @@ object M3uClient {
             "o URL deve começar por http:// ou https://"
         }
         val request = Request.Builder().url(playlistUrl).header("User-Agent", "TugaIPTV/0.3.0").get().build()
-        val body = http.newCall(request).execute().use { response ->
+        val m3uResponse = http.newCall(request).execute()
+        if (m3uResponse.code == 884 && isXtreamPlaylistUrl(playlistUrl)) {
+            m3uResponse.close()
+            val username = parsedUri.getQueryParameter("username").orEmpty()
+            val password = parsedUri.getQueryParameter("password").orEmpty()
+            val host = "${parsedUri.scheme}://${parsedUri.encodedAuthority}"
+            return XtreamClient.loadLive(host, username, password)
+        }
+        val body = m3uResponse.use { response ->
             if (!response.isSuccessful) error("o servidor respondeu com o código ${response.code}")
             response.body?.string() ?: error("o servidor devolveu uma resposta vazia")
         }
