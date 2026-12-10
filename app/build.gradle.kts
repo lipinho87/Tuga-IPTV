@@ -12,8 +12,25 @@ android {
         applicationId = "pt.tuga.iptv"
         minSdk = 23
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.3.1"
+    }
+
+    val stableDebugKey = rootProject.file(".ci/debug.keystore")
+    if (stableDebugKey.exists()) {
+        signingConfigs {
+            create("stableDebug") {
+                storeFile = stableDebugKey
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+        buildTypes {
+            getByName("debug") {
+                signingConfig = signingConfigs.getByName("stableDebug")
+            }
+        }
     }
 
     buildFeatures { compose = true }
