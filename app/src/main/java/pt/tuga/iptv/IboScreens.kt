@@ -85,7 +85,7 @@ fun IboShell() {
                 require(text.contains("#EXTM3U", true)) { "O ficheiro não tem um cabeçalho M3U válido" }
                 M3uParser.parse(text)
             } }
-            result.onSuccess { channels = it; source = if (M3uClient.isXtreamPlaylistUrl(url)) "M3U / Xtream" else "Lista M3U"; status = "Lista carregada: " + it.size + " conteúdos."; if (it.isNotEmpty()) page = "Início" }
+            result.onSuccess { channels = it; source = "Lista M3U"; status = "Lista carregada: " + it.size + " conteúdos."; if (it.isNotEmpty()) page = "Início" }
                 .onFailure { status = "Não foi possível importar: " + (it.message ?: "ficheiro inválido") }
             loading = false
         }
@@ -99,7 +99,7 @@ fun IboShell() {
             onLoadUrl = { url -> scope.launch {
                 loading = true
                 val result = withContext(Dispatchers.IO) { runCatching { M3uClient.loadUrl(url) } }
-                result.onSuccess { channels = it; source = "Lista M3U"; status = "Lista carregada: " + it.size + " conteúdos."; if (it.isNotEmpty()) page = "Início" }
+                result.onSuccess { channels = it; source = if (M3uClient.isXtreamPlaylistUrl(url)) "M3U / Xtream" else "Lista M3U"; status = "Lista carregada: " + it.size + " conteúdos."; if (it.isNotEmpty()) page = "Início" }
                     .onFailure { status = "Não foi possível carregar: " + (it.message ?: "verifica o URL") }
                 loading = false
             } },
