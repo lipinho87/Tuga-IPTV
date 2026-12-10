@@ -2,6 +2,8 @@ package pt.tuga.iptv
 
 
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -49,7 +51,8 @@ private val IboMuted = Color(0xFF9AA7BD)
 @OptIn(ExperimentalMaterial3Api::class, UnstableApi::class)
 @Composable
 fun IboShell() {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
+    val activity = context as Activity
     val scope = rememberCoroutineScope()
     var page by remember { mutableStateOf("Início") }
     var selected by remember { mutableStateOf<Channel?>(null) }
@@ -67,6 +70,16 @@ fun IboShell() {
         }
     }
     DisposableEffect(previewPlayer) { onDispose { previewPlayer.release() } }
+    LaunchedEffect(page, selected) {
+        activity.requestedOrientation = if (page == "TV" || selected != null) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+    DisposableEffect(activity) {
+        onDispose { activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+    }
     var channels by remember { mutableStateOf(listOf<Channel>()) }
     var source by remember { mutableStateOf("Nenhuma lista carregada") }
     var status by remember { mutableStateOf("") }
@@ -93,7 +106,7 @@ fun IboShell() {
     }
 
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-    val wideTvLayout = page == "TV" && configuration.screenWidthDp >= 800 && configuration.screenWidthDp > configuration.screenHeightDp
+    val wideTvLayout = page == "TV" && configuration.screenWidthDp >= 600 && configuration.screenWidthDp > configuration.screenHeightDp
 
     MaterialTheme(colorScheme = darkColorScheme(primary = IboAccent, secondary = Color(0xFF00D9FF), background = IboBg, surface = IboPanel, onBackground = Color.White, onSurface = Color.White)) {
         if (selected != null) PlayerScreen(channel = selected!!, onBack = { selected = null }, player = previewPlayer, startFullscreen = true)
@@ -225,7 +238,7 @@ private fun IboLibrary(section: String, channels: List<Channel>, favorites: Set<
     val categories = (listOf("Todos", "Favoritos", "Recentes") + base.map { it.group }.distinct().filter { it.isNotBlank() }.sorted()).distinct()
 
     BoxWithConstraints(modifier.fillMaxSize()) {
-        if (section == "TV" && maxWidth >= 800.dp) {
+        if (section == "TV" && maxWidth >= 600.dp) {
             IboTvWideLayout(
                 modifier = Modifier.fillMaxSize(),
                 categories = categories,
