@@ -32,6 +32,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,13 +45,27 @@ private val IboPanel = Color(0xFF141B2B)
 private val IboAccent = Color(0xFF168BCE)
 private val IboMuted = Color(0xFF9AA7BD)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, UnstableApi::class)
 @Composable
 fun IboShell() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var page by remember { mutableStateOf("Início") }
     var selected by remember { mutableStateOf<Channel?>(null) }
+    var previewChannel by remember { mutableStateOf<Channel?>(null) }
+    val previewPlayer = remember(context) { ExoPlayer.Builder(context).build() }
+    val activeChannel = selected ?: previewChannel
+    LaunchedEffect(activeChannel?.url) {
+        if (activeChannel != null) {
+            previewPlayer.setMediaItem(androidx.media3.common.MediaItem.fromUri(activeChannel.url))
+            previewPlayer.prepare()
+            previewPlayer.playWhenReady = true
+        } else {
+            previewPlayer.stop()
+            previewPlayer.clearMediaItems()
+        }
+    }
+    DisposableEffect(previewPlayer) { onDispose { previewPlayer.release() } }
     var channels by remember { mutableStateOf(listOf<Channel>()) }
     var source by remember { mutableStateOf("Nenhuma lista carregada") }
     var status by remember { mutableStateOf("") }
@@ -57,7 +75,7 @@ fun IboShell() {
     var password by remember { mutableStateOf("") }
     var favorites by remember { mutableStateOf(setOf<String>()) }
     var recent by remember { mutableStateOf(listOf<String>()) }
-    BackHandler(enabled = selected != null || page != "Início") { if (selected != null) selected = null else page = "Início" }
+    BackHandler(enabled = selected != null || page != "Início") { if (selected != null) selected = null else { page = "Início"; previewChannel = null } }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) scope.launch {
@@ -74,7 +92,7 @@ fun IboShell() {
     }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = IboAccent, secondary = Color(0xFF00D9FF), background = IboBg, surface = IboPanel, onBackground = Color.White, onSurface = Color.White)) {
-        if (selected != null) PlayerScreen(channel = selected!!, onBack = { selected = null })
+        if (selected != null) PlayerScreen(channel = selected!!, onBack = { selected = null }, player = previewPlayer, startFullscreen = true)
         else if (page == "Definições") IboSettings(
             source, host, { host = it }, username, { username = it }, password, { password = it }, loading, status,
             onBack = { page = "Início" }, onImport = { picker.launch(arrayOf("application/vnd.apple.mpegurl", "application/x-mpegURL", "audio/x-mpegurl", "audio/mpegurl", "text/plain", "*/*")) },
@@ -102,12 +120,12 @@ fun IboShell() {
             ) },
             bottomBar = { NavigationBar(containerColor = IboPanel) {
                 listOf("Início" to Icons.Default.Home, "TV" to Icons.Default.LiveTv, "Filmes" to Icons.Default.Movie, "Séries" to Icons.Default.VideoLibrary, "Definições" to Icons.Default.Settings).forEach { (name, icon) ->
-                    NavigationBarItem(selected = page == name, onClick = { page = name }, icon = { Icon(icon, name) }, label = { Text(name, maxLines = 1) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = IboAccent, unselectedIconColor = IboMuted, unselectedTextColor = IboMuted))
+                    NavigationBarItem(selected = page == name, onClick = { page = name; if (name != "TV") previewChannel = null }, icon = { Icon(icon, name) }, label = { Text(name, maxLines = 1) }, colors = NavigationBarItemDefaults.colors(selectedIconColor = Color.White, selectedTextColor = Color.White, indicatorColor = IboAccent, unselectedIconColor = IboMuted, unselectedTextColor = IboMuted))
                 }
             } }
         ) { inset ->
-            if (page == "Início") IboHome(channels, favorites, recent, status, { page = it }, { channel -> selected = channel; recent = (listOf(channel.url) + recent.filterNot { it == channel.url }).take(30) }, Modifier.padding(inset))
-            else IboLibrary(page, channels, favorites, recent, status, { channel -> favorites = if (channel.url in favorites) favorites - channel.url else favorites + channel.url }, { channel -> selected = channel; recent = (listOf(channel.url) + recent.filterNot { it == channel.url }).take(30) }, { page = "Definições" }, Modifier.padding(inset))
+            if (page == "Início") IboHome(channels, favorites, recent, status, { page = it; if (it != "TV") previewChannel = null }, { channel -> selected = channel; recent = (listOf(channel.url) + recent.filterNot { it == channel.url }).take(30) }, Modifier.padding(inset))
+            else IboLibrary(page, channels, favorites, recent, status, { channel -> favorites = if (channel.url in favorites) favorites - channel.url else favorites + channel.url }, { channel -> if (page == "TV") previewChannel = channel else selected = channel; recent = (listOf(channel.url) + recent.filterNot { it == channel.url }).take(30) }, { page = "Definições"; previewChannel = null }, previewChannel, previewPlayer, { selected = it }, Modifier.padding(inset))
         }
     }
 }
@@ -164,8 +182,9 @@ private fun IboQuick(title: String, subtitle: String, icon: androidx.compose.ui.
     }
 }
 
+@OptIn(UnstableApi::class)
 @Composable
-private fun IboLibrary(section: String, channels: List<Channel>, favorites: Set<String>, recent: List<String>, status: String, favorite: (Channel) -> Unit, choose: (Channel) -> Unit, configure: () -> Unit, modifier: Modifier = Modifier) {
+private fun IboLibrary(section: String, channels: List<Channel>, favorites: Set<String>, recent: List<String>, status: String, favorite: (Channel) -> Unit, choose: (Channel) -> Unit, configure: () -> Unit, previewChannel: Channel?, previewPlayer: ExoPlayer, openFullscreen: (Channel) -> Unit, modifier: Modifier = Modifier) {
     var search by remember(section) { mutableStateOf("") }
     var category by remember(section) { mutableStateOf("Todos") }
     val base = when (section) {
@@ -200,6 +219,30 @@ private fun IboLibrary(section: String, channels: List<Channel>, favorites: Set<
             ) }
         }
         if (status.isNotBlank()) Text(status, color = Color(0xFF00D9FF), fontSize = 11.sp)
+        if (section == "TV" && previewChannel != null) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("PRÉ-VISUALIZAÇÃO", color = Color(0xFF00D9FF), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        Text(previewChannel.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = { openFullscreen(previewChannel) }, colors = IconButtonDefaults.iconButtonColors(containerColor = IboAccent, contentColor = Color.White)) {
+                        Icon(Icons.Default.Fullscreen, "Abrir em ecrã inteiro")
+                    }
+                }
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(13.dp), colors = CardDefaults.cardColors(containerColor = Color.Black)) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clickable { openFullscreen(previewChannel) }) {
+                        AndroidView(
+                            factory = { ctx -> PlayerView(ctx).apply { player = previewPlayer; useController = false; setOnClickListener { openFullscreen(previewChannel) } },
+                            update = { view -> view.player = previewPlayer; view.setOnClickListener { openFullscreen(previewChannel) } },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Icon(Icons.Default.Fullscreen, "Abrir em ecrã inteiro", modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp).size(34.dp).background(Color(0xAA080B14), RoundedCornerShape(8.dp)).padding(5.dp), tint = Color.White)
+                    }
+                }
+                Text("Toca na imagem para expandir", color = IboMuted, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
         when {
             channels.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
