@@ -208,6 +208,7 @@ private fun IboQuick(title: String, subtitle: String, icon: androidx.compose.ui.
 private fun IboLibrary(section: String, channels: List<Channel>, favorites: Set<String>, recent: List<String>, status: String, favorite: (Channel) -> Unit, choose: (Channel) -> Unit, configure: () -> Unit, previewChannel: Channel?, previewPlayer: ExoPlayer, openFullscreen: (Channel) -> Unit, modifier: Modifier = Modifier) {
     var search by remember(section) { mutableStateOf("") }
     var category by remember(section) { mutableStateOf("Todos") }
+    var categorySearch by remember(section) { mutableStateOf("") }
     val base = when (section) {
         "TV" -> channels.filter { !isMovie(it) && !isSeries(it) }
         "Filmes" -> channels.filter { isMovie(it) && !isSeries(it) }
@@ -228,8 +229,11 @@ private fun IboLibrary(section: String, channels: List<Channel>, favorites: Set<
             IboTvWideLayout(
                 modifier = Modifier.fillMaxSize(),
                 categories = categories,
+                allChannels = base,
                 selectedCategory = category,
                 onCategory = { category = it },
+                categorySearch = categorySearch,
+                onCategorySearch = { categorySearch = it },
                 search = search,
                 onSearch = { search = it },
                 channels = visible,
@@ -336,8 +340,11 @@ private fun IboLibrary(section: String, channels: List<Channel>, favorites: Set<
 private fun IboTvWideLayout(
     modifier: Modifier,
     categories: List<String>,
+    allChannels: List<Channel>,
     selectedCategory: String,
     onCategory: (String) -> Unit,
+    categorySearch: String,
+    onCategorySearch: (String) -> Unit,
     search: String,
     onSearch: (String) -> Unit,
     channels: List<Channel>,
@@ -356,22 +363,31 @@ private fun IboTvWideLayout(
     Row(modifier.background(IboBg).padding(horizontal = 6.dp, vertical = 5.dp)) {
         Column(Modifier.weight(0.27f).fillMaxHeight().padding(end = 4.dp)) {
             OutlinedTextField(
-                value = "", onValueChange = {},
-                modifier = Modifier.fillMaxWidth().height(44.dp),
-                readOnly = true, placeholder = { Text("Categoria de pesquisa", maxLines = 1, fontSize = 12.sp) },
+                value = categorySearch, onValueChange = onCategorySearch,
+                modifier = Modifier.fillMaxWidth().height(44.dp), singleLine = true,
+                placeholder = { Text("Categoria de pesquisa", maxLines = 1, fontSize = 12.sp) },
                 trailingIcon = { Icon(Icons.Default.Search, null) },
                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = IboMuted, unfocusedBorderColor = Color(0xFF343945)),
                 shape = RoundedCornerShape(8.dp)
             )
             Spacer(Modifier.height(6.dp))
+            val shownCategories = categories.filter { item ->
+                item.contains(categorySearch, ignoreCase = true) ||
+                    when (item) {
+                        "Todos" -> "Todo".contains(categorySearch, true)
+                        "Favoritos" -> "Favorito".contains(categorySearch, true)
+                        "Recentes" -> "Visualizado recentemente".contains(categorySearch, true)
+                        else -> false
+                    }
+            }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                items(categories.size) { index ->
-                    val item = categories.getOrNull(index) ?: return@items
+                items(shownCategories.size) { index ->
+                    val item = shownCategories[index]
                     val count = when (item) {
                         "Todos" -> totalCount
                         "Favoritos" -> favoriteCount
                         "Recentes" -> recentCount
-                        else -> channels.count { it.group == item }
+                        else -> allChannels.count { it.group == item }
                     }
                     val label = when (item) {
                         "Todos" -> "Todo"
