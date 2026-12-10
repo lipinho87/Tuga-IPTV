@@ -122,7 +122,7 @@ private fun IboHome(channels: List<Channel>, favorites: Set<String>, recent: Lis
     val series = channels.count { isSeries(it) }
     Column(modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column { Text("BEM-VINDO AO TEU ENTRETENIMENTO", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold); Text("Escolhe uma secção para começares.", color = IboMuted, fontSize = 13.sp) }
-        LazyVerticalGrid(columns = GridCells.Adaptive(155.dp), modifier = Modifier.fillMaxWidth().height(180.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyVerticalGrid(columns = GridCells.Adaptive(155.dp), modifier = Modifier.fillMaxWidth().height(280.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(3) { i -> when(i) { 0 -> IboTile("TV EM DIRETO", "$live canais", Icons.Default.LiveTv, { navigate("TV") }); 1 -> IboTile("FILMES", "$movies títulos", Icons.Default.Movie, { navigate("Filmes") }); else -> IboTile("SÉRIES", "$series títulos", Icons.Default.VideoLibrary, { navigate("Séries") }) } }
         }
         LazyVerticalGrid(columns = GridCells.Adaptive(150.dp), modifier = Modifier.fillMaxWidth().height(158.dp), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
