@@ -76,9 +76,11 @@ fun IboShell() {
     LaunchedEffect(activeChannel?.url) {
         playerError = null
         if (activeChannel != null) {
-            previewPlayer.setMediaItem(androidx.media3.common.MediaItem.fromUri(activeChannel.url))
-            previewPlayer.prepare()
-            previewPlayer.playWhenReady = true
+            runCatching {
+                previewPlayer.setMediaItem(androidx.media3.common.MediaItem.fromUri(activeChannel.url))
+                previewPlayer.prepare()
+                previewPlayer.playWhenReady = true
+            }.onFailure { playerError = "Não foi possível abrir o canal: " + (it.message ?: it.javaClass.simpleName) }
         } else {
             previewPlayer.stop()
             previewPlayer.clearMediaItems()
