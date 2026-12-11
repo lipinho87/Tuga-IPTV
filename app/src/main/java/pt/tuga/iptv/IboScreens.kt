@@ -114,6 +114,22 @@ fun IboShell() {
     var password by remember { mutableStateOf("") }
     var favorites by remember { mutableStateOf(setOf<String>()) }
     var recent by remember { mutableStateOf(listOf<String>()) }
+    var userDataRestored by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val data = withContext(Dispatchers.IO) { ChannelStore.loadUserData(context) }
+        if (data != null) {
+            if (favorites.isEmpty()) favorites = data.first
+            if (recent.isEmpty()) recent = data.second
+        }
+        userDataRestored = true
+    }
+    LaunchedEffect(favorites, recent, userDataRestored) {
+        if (userDataRestored) {
+            val favToSave = favorites
+            val recentToSave = recent
+            withContext(Dispatchers.IO) { ChannelStore.saveUserData(context, favToSave, recentToSave) }
+        }
+    }
     var restored by remember { mutableStateOf(false) }
     val lastSaved = remember { arrayOfNulls<List<Channel>>(1) }
     LaunchedEffect(Unit) {

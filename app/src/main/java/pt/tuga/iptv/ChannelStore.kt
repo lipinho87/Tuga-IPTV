@@ -42,6 +42,37 @@ object ChannelStore {
         if (list.isEmpty()) null else root.optString("source", "Lista guardada") to list
     }.getOrNull()
 
+    private fun userFile(context: Context) = File(context.noBackupFilesDir, "userdata.json")
+
+    /** Favoritos e histórico (identificados pelo URL do canal). Ficheiro separado para ser pequeno e rápido de gravar. */
+    fun saveUserData(context: Context, favorites: Set<String>, recent: List<String>) {
+        runCatching {
+            val root = JSONObject()
+                .put("favorites", JSONArray(favorites.toList()))
+                .put("recent", JSONArray(recent))
+            val target = userFile(context)
+            val tmp = File(target.parentFile, "userdata.json.tmp")
+            tmp.writeText(root.toString())
+            if (!tmp.renameTo(target)) {
+                target.delete()
+                tmp.renameTo(target)
+            }
+        }
+    }
+
+    fun loadUserData(context: Context): Pair<Set<String>, List<String>>? = runCatching {
+        val f = userFile(context)
+        if (!f.exists()) return@runCatching null
+        val root = JSONObject(f.readText())
+        val fav = root.optJSONArray("favorites")
+        val rec = root.optJSONArray("recent")
+        val favorites = LinkedHashSet<String>()
+        val recent = ArrayList<String>()
+        if (fav != null) for (i in 0 until fav.length()) favorites.add(fav.getString(i))
+        if (rec != null) for (i in 0 until rec.length()) recent.add(rec.getString(i))
+        favorites to recent
+    }.getOrNull()
+
     fun clear(context: Context) {
         runCatching { file(context).delete() }
     }
