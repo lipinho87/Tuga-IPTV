@@ -36,8 +36,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -57,19 +61,40 @@ fun IboShell() {
     var page by remember { mutableStateOf("Início") }
     var selected by remember { mutableStateOf<Channel?>(null) }
     var previewChannel by remember { mutableStateOf<Channel?>(null) }
-    val previewPlayer = remember(context) { ExoPlayer.Builder(context).build() }
+    val previewPlayer = remember(context) {
+        val dataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("TugaIPTV/0.3.2")
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(30_000)
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(dataSourceFactory))
+            .build()
+    }
+    var playerError by remember { mutableStateOf<String?>(null) }
     val activeChannel = selected ?: previewChannel
     LaunchedEffect(activeChannel?.url) {
+        playerError = null
         if (activeChannel != null) {
-            previewPlayer.setMediaItem(androidx.media3.common.MediaItem.fromUri(activeChannel.url))
-            previewPlayer.prepare()
-            previewPlayer.playWhenReady = true
+            runCatching {
+                previewPlayer.setMediaItem(androidx.media3.common.MediaItem.fromUri(activeChannel.url))
+                previewPlayer.prepare()
+                previewPlayer.playWhenReady = true
+            }.onFailure { playerError = "Não foi possível abrir o canal: " + (it.message ?: it.javaClass.simpleName) }
         } else {
             previewPlayer.stop()
             previewPlayer.clearMediaItems()
         }
     }
-    DisposableEffect(previewPlayer) { onDispose { previewPlayer.release() } }
+    DisposableEffect(previewPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                playerError = "Falha na reprodução: " + error.errorCodeName + (error.message?.let { " — $it" } ?: "")
+            }
+        }
+        previewPlayer.addListener(listener)
+        onDispose { previewPlayer.removeListener(listener); previewPlayer.release() }
+    }
     LaunchedEffect(page, selected) {
         activity.requestedOrientation = if (page == "TV" || selected != null) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -109,7 +134,7 @@ fun IboShell() {
     val wideTvLayout = page == "TV" && configuration.screenWidthDp >= 600 && configuration.screenWidthDp > configuration.screenHeightDp
 
     MaterialTheme(colorScheme = darkColorScheme(primary = IboAccent, secondary = Color(0xFF00D9FF), background = IboBg, surface = IboPanel, onBackground = Color.White, onSurface = Color.White)) {
-        if (selected != null) PlayerScreen(channel = selected!!, onBack = { selected = null }, player = previewPlayer, startFullscreen = true)
+        if (selected != null) PlayerScreen(channel = selected!!, onBack = { selected = null }, player = previewPlayer, startFullscreen = true, error = playerError)
         else if (page == "Definições") IboSettings(
             source, host, { host = it }, username, { username = it }, password, { password = it }, loading, status,
             onBack = { previewChannel = null; page = "Início" }, onImport = { picker.launch(arrayOf("application/vnd.apple.mpegurl", "application/x-mpegURL", "audio/x-mpegurl", "audio/mpegurl", "text/plain", "*/*")) },
@@ -159,7 +184,7 @@ fun IboShell() {
             }
         ) { inset ->
             if (page == "Início") IboHome(channels, favorites, recent, status, { page = it; if (it != "TV") previewChannel = null }, { channel -> selected = channel; recent = (listOf(channel.url) + recent.filterNot { it == channel.url }).take(30) }, Modifier.padding(inset))
-            else IboLibrary(page, channels, favorites, recent, status, { channel -> favorites = if (channel.url in favorites) favorites - channel.url else favorites + channel.url }, { channel -> if (page == "TV") previewChannel = channel else selected = channel; recent = (listOf(channel.url) + recent.filterNot { it == channel.url }).take(30) }, { page = "Definições"; previewChannel = null }, previewChannel, previewPlayer, { selected = it }, Modifier.padding(inset))
+            else IboLibrary(page, channels, favorites, recent, playerError ?: status, { channel -> favorites = if (channel.url in favorites) favorites - channel.url else favorites + channel.url }, { channel -> if (page == "TV") previewChannel = channel else selected = channel; recent = (listOf(channel.url) + recent.filterNot { it == channel.url }).take(30) }, { page = "Definições"; previewChannel = null }, previewChannel, previewPlayer, { selected = it }, Modifier.padding(inset))
         }
     }
 }

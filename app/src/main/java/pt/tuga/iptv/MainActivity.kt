@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -50,6 +51,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -64,7 +66,14 @@ data class Channel(val name: String, val url: String, val group: String = "Outro
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { TugaApp() }
+        val crashFile = File(filesDir, "last_crash.txt")
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching { crashFile.writeText(Log.getStackTraceString(error)) }
+            previousHandler?.uncaughtException(thread, error)
+        }
+        val lastCrash = runCatching { if (crashFile.exists()) crashFile.readText() else null }.getOrNull()
+        setContent { TugaApp(lastCrash = lastCrash, onDismissCrash = { runCatching { crashFile.delete() } }) }
     }
 }
 
@@ -74,8 +83,21 @@ private val http = OkHttpClient.Builder()
     .build()
 
 @Composable
-fun TugaApp() {
+fun TugaApp(lastCrash: String? = null, onDismissCrash: () -> Unit = {}) {
+    var crashText by remember { mutableStateOf(lastCrash) }
     IboShell()
+    if (crashText != null) {
+        AlertDialog(
+            onDismissRequest = { crashText = null; onDismissCrash() },
+            confirmButton = { TextButton(onClick = { crashText = null; onDismissCrash() }) { Text("Fechar") } },
+            title = { Text("A app fechou da última vez") },
+            text = {
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    Text(crashText.orEmpty(), fontSize = 10.sp)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -179,7 +201,7 @@ fun SettingsScreen(
 
 @OptIn(UnstableApi::class)
 @Composable
-fun PlayerScreen(channel: Channel, onBack: () -> Unit, player: ExoPlayer, startFullscreen: Boolean = false) {
+fun PlayerScreen(channel: Channel, onBack: () -> Unit, player: ExoPlayer, startFullscreen: Boolean = false, error: String? = null) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val activity = context as Activity
 
@@ -211,7 +233,7 @@ fun PlayerScreen(channel: Channel, onBack: () -> Unit, player: ExoPlayer, startF
     }
 
     fun showTracks(trackType: Int, title: String) {
-        TrackSelectionDialogBuilder(context, title, player, trackType).build().show()
+        runCatching { TrackSelectionDialogBuilder(context, title, player, trackType).build().show() }
     }
 
     Column(Modifier.fillMaxSize().background(Color(0xFF080B14))) {
@@ -234,6 +256,10 @@ fun PlayerScreen(channel: Channel, onBack: () -> Unit, player: ExoPlayer, startF
                 update = { it.player = player },
                 modifier = Modifier.fillMaxSize()
             )
+
+            if (error != null) {
+                Text(error, color = Color.White, fontSize = 14.sp, modifier = Modifier.align(Alignment.Center).padding(24.dp))
+            }
 
             if (fullscreen) {
                 Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color(0xB3080B14)).padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
