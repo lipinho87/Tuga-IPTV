@@ -114,6 +114,42 @@ fun IboShell() {
     var password by remember { mutableStateOf("") }
     var favorites by remember { mutableStateOf(setOf<String>()) }
     var recent by remember { mutableStateOf(listOf<String>()) }
+    var userDataRestored by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val data = withContext(Dispatchers.IO) { ChannelStore.loadUserData(context) }
+        if (data != null) {
+            if (favorites.isEmpty()) favorites = data.first
+            if (recent.isEmpty()) recent = data.second
+        }
+        userDataRestored = true
+    }
+    LaunchedEffect(favorites, recent, userDataRestored) {
+        if (userDataRestored) {
+            val favToSave = favorites
+            val recentToSave = recent
+            withContext(Dispatchers.IO) { ChannelStore.saveUserData(context, favToSave, recentToSave) }
+        }
+    }
+    var restored by remember { mutableStateOf(false) }
+    val lastSaved = remember { arrayOfNulls<List<Channel>>(1) }
+    LaunchedEffect(Unit) {
+        val saved = withContext(Dispatchers.IO) { ChannelStore.load(context) }
+        if (saved != null && channels.isEmpty()) {
+            lastSaved[0] = saved.second
+            channels = saved.second
+            source = saved.first
+            status = "Lista restaurada: " + saved.second.size + " conteúdos."
+        }
+        restored = true
+    }
+    LaunchedEffect(channels, source, restored) {
+        if (restored && channels.isNotEmpty() && channels !== lastSaved[0]) {
+            val toSave = channels
+            val label = source
+            lastSaved[0] = toSave
+            withContext(Dispatchers.IO) { ChannelStore.save(context, label, toSave) }
+        }
+    }
     BackHandler(enabled = selected != null || page != "Início") { if (selected != null) selected = null else { page = "Início"; previewChannel = null } }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
