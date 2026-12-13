@@ -87,7 +87,7 @@ public class PlaylistActivity extends Activity {
         Button add = button("＋  Adicionar lista");
         LinearLayout.LayoutParams addParams = new LinearLayout.LayoutParams(dp(175), dp(42));
         addParams.leftMargin = dp(8);
-        add.setOnClickListener(v -> showAddDialog());
+        add.setOnClickListener(v -> choosePlaylistType());
         header.addView(add, addParams);
         page.addView(header);
 
@@ -179,8 +179,17 @@ public class PlaylistActivity extends Activity {
         }
     }
 
+    private void choosePlaylistType() {
+        new AlertDialog.Builder(this)
+                .setTitle("Que tipo de lista queres adicionar?")
+                .setItems(new String[]{"URL M3U", "Xtream Codes API"}, (dialog, which) -> {
+                    selectedType = which == 0 ? "m3u" : "xtream";
+                    showAddDialog();
+                })
+                .show();
+    }
+
     private void showAddDialog() {
-        selectedType = "m3u";
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(8), dp(4), dp(8), dp(4));
@@ -196,10 +205,13 @@ public class PlaylistActivity extends Activity {
 
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
+        ScrollView formScroll = new ScrollView(this);
+        formScroll.setFillViewport(false);
+        formScroll.addView(form);
         LinearLayout.LayoutParams formParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
         formParams.topMargin = dp(12);
-        content.addView(form, formParams);
+        content.addView(formScroll, formParams);
 
         Runnable renderForm = () -> {
             form.removeAllViews();
@@ -250,8 +262,8 @@ public class PlaylistActivity extends Activity {
                 .create();
         addDialog.show();
         if (addDialog.getWindow() != null) {
-            addDialog.getWindow().setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.72),
-                    WindowManager.LayoutParams.WRAP_CONTENT);
+            addDialog.getWindow().setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.86),
+                    (int) (getResources().getDisplayMetrics().heightPixels * 0.84));
         }
     }
 

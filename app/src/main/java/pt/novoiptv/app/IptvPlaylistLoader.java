@@ -86,6 +86,7 @@ final class IptvPlaylistLoader {
     private static volatile Result lastResult;
     private static volatile long lastResultSavedAt;
     private static final int MAX_CHANNELS = 20_000;
+    private static final int CACHE_VERSION = 2;
     private static final long CACHE_TTL_MS = 6L * 60L * 60L * 1000L;
     private static final Pattern GROUP = Pattern.compile("(?:^|\\s)group-title=\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
     private static final Pattern LOGO = Pattern.compile("(?:^|\\s)tvg-logo=\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
@@ -211,6 +212,10 @@ final class IptvPlaylistLoader {
             String line;
             while ((line = reader.readLine()) != null) jsonText.append(line);
             JSONObject root = new JSONObject(jsonText.toString());
+            if (root.optInt("cacheVersion", 0) != CACHE_VERSION) {
+                file.delete();
+                return null;
+            }
             JSONArray entries = root.optJSONArray("channels");
             if (entries == null) return null;
             List<Channel> channels = new ArrayList<>();
@@ -247,6 +252,7 @@ final class IptvPlaylistLoader {
 
     private static void writeCache(Context context, JSONObject source, Result result) throws Exception {
         JSONObject root = new JSONObject();
+        root.put("cacheVersion", CACHE_VERSION);
         root.put("savedAt", System.currentTimeMillis());
         root.put("epgUrl", result.epgUrl);
         root.put("type", result.type);

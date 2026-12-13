@@ -83,7 +83,16 @@ final class IptvEpgLoader {
         String base = playlist.server.replaceAll("/+$", "") + "/player_api.php?username="
                 + Uri.encode(playlist.username) + "&password=" + Uri.encode(playlist.password)
                 + "&action=get_short_epg&stream_id=" + Uri.encode(channel.streamId) + "&limit=20";
-        JSONArray entries = new JSONArray(downloadText(base));
+        String response = downloadText(base).trim();
+        JSONArray entries;
+        if (response.startsWith("[")) {
+            entries = new JSONArray(response);
+        } else {
+            JSONObject root = new JSONObject(response);
+            entries = root.optJSONArray("epg_listings");
+            if (entries == null) entries = root.optJSONArray("data");
+            if (entries == null) throw new Exception("A resposta Xtream não contém epg_listings.");
+        }
         List<Programme> programmes = new ArrayList<>();
         long now = System.currentTimeMillis();
         for (int i = 0; i < entries.length() && programmes.size() < MAX_PROGRAMMES; i++) {
