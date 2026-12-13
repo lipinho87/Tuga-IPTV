@@ -36,6 +36,7 @@ public class PlayerActivity extends Activity {
     private View controlsOverlay;
     private TextView playPause;
     private boolean controlsVisible = true;
+    private boolean fullscreen = true;
     private float uiScale = 1f;
     private String channelName;
 
@@ -125,8 +126,12 @@ public class PlayerActivity extends Activity {
             TextView action = control(icons[i], 20, false);
             String actionTitle = titles[i];
             action.setContentDescription(actionTitle);
-            action.setOnClickListener(v -> showMessage(actionTitle,
-                    "Esta opção será ligada quando a lista e o guia estiverem disponíveis."));
+            if ("Ecrã inteiro".equals(actionTitle)) {
+                action.setOnClickListener(v -> toggleFullscreen());
+            } else {
+                action.setOnClickListener(v -> showMessage(actionTitle,
+                        "Esta opção será ligada numa próxima etapa."));
+            }
             LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(dp(38), dp(42));
             actionParams.leftMargin = dp(6);
             top.addView(action, actionParams);
@@ -207,6 +212,21 @@ public class PlayerActivity extends Activity {
     private void toggleControls() {
         controlsVisible = !controlsVisible;
         controlsOverlay.setVisibility(controlsVisible ? View.VISIBLE : View.GONE);
+    }
+
+    private void toggleFullscreen() {
+        fullscreen = !fullscreen;
+        WindowManager.LayoutParams params = getWindow().getAttributes();
+        if (fullscreen) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+        }
+        getWindow().setAttributes(params);
     }
 
     private void showMessage(String title, String message) {

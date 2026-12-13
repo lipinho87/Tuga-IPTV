@@ -333,6 +333,7 @@ public class LiveTvActivity extends Activity {
                 "Favoritos", "Os favoritos serão guardados quando ligarmos a lista.")), weightedButton());
         buttons.addView(actionButton("▣  Bloquear", () -> showMessage(
                 "Bloquear canal", "O controlo parental será configurado numa próxima etapa.")), weightedButton());
+        buttons.addView(actionButton("⛶  Ecrã inteiro", this::openPlayer), weightedButton());
     }
 
     private void renderGuide() {
