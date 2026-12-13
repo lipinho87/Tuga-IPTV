@@ -539,7 +539,10 @@ public class MainActivity extends Activity {
     private void syncForHome() {
         if (TugaServiceClient.baseUrl(this).isEmpty()) return;
         TugaServiceClient.sync(this, (success, message) -> {
-            if (success && homeVisible) showHomeScreen();
+            if (success) {
+                IptvPlaylistLoader.preloadActive(this, (result, error) -> { });
+                if (homeVisible) showHomeScreen();
+            }
         });
     }
 

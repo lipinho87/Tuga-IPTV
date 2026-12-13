@@ -10,12 +10,19 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -23,6 +30,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -74,6 +83,7 @@ final class IptvPlaylistLoader {
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final int MAX_CHANNELS = 20_000;
+    private static final long CACHE_TTL_MS = 6L * 60L * 60L * 1000L;
     private static final Pattern GROUP = Pattern.compile("(?:^|\\s)group-title=\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
     private static final Pattern LOGO = Pattern.compile("(?:^|\\s)tvg-logo=\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
     private static final Pattern EPG_ID = Pattern.compile("(?:^|\\s)tvg-id=\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
@@ -88,9 +98,22 @@ final class IptvPlaylistLoader {
             String error = null;
             try {
                 JSONObject active = findActive(appContext);
-                String type = active.optString("type", "m3u");
-                if ("xtream".equals(type)) result = loadXtream(active);
-                else result = loadM3u(active);
+                CachedResult cached = readCache(appContext, active);
+                if (cached != null) {
+                    result = cached.result;
+                    Result cachedResult = cached.result;
+                    MAIN.post(() -> callback.onLoaded(cachedResult, null));
+                    if (System.currentTimeMillis() - cached.savedAt < CACHE_TTL_MS) return;
+                    try {
+                        Result refreshed = fetchPlaylist(active);
+                        writeCache(appContext, active, refreshed);
+                    } catch (Exception ignored) {
+                        // Keep showing the last successful cache when the provider is offline.
+                    }
+                    return;
+                }
+                result = fetchPlaylist(active);
+                writeCache(appContext, active, result);
                 if (result.channels.isEmpty()) error = "A lista foi carregada, mas não contém canais de TV ao vivo.";
             } catch (Exception exception) {
                 error = readableError(exception);
@@ -99,6 +122,129 @@ final class IptvPlaylistLoader {
             String failure = error;
             MAIN.post(() -> callback.onLoaded(loaded, failure));
         });
+    }
+
+    static void preloadActive(Context context, Callback callback) {
+        Context appContext = context.getApplicationContext();
+        EXECUTOR.execute(() -> {
+            Result result = null;
+            String error = null;
+            try {
+                JSONObject active = findActive(appContext);
+                CachedResult cached = readCache(appContext, active);
+                if (cached != null && System.currentTimeMillis() - cached.savedAt < CACHE_TTL_MS) {
+                    result = cached.result;
+                } else {
+                    result = fetchPlaylist(active);
+                    writeCache(appContext, active, result);
+                }
+                if (result.channels.isEmpty()) error = "A lista foi carregada, mas não contém canais de TV ao vivo.";
+            } catch (Exception exception) {
+                error = readableError(exception);
+            }
+            Result loaded = result;
+            String failure = error;
+            MAIN.post(() -> { if (callback != null) callback.onLoaded(loaded, failure); });
+        });
+    }
+
+    private static Result fetchPlaylist(JSONObject active) throws Exception {
+        return "xtream".equals(active.optString("type", "m3u"))
+                ? loadXtream(active) : loadM3u(active);
+    }
+
+    private static final class CachedResult {
+        final Result result;
+        final long savedAt;
+        CachedResult(Result result, long savedAt) { this.result = result; this.savedAt = savedAt; }
+    }
+
+    private static CachedResult readCache(Context context, JSONObject source) {
+        File file = cacheFile(context, source);
+        if (!file.isFile()) return null;
+        try (InputStream input = new GZIPInputStream(new BufferedInputStream(new FileInputStream(file)));
+             BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
+            StringBuilder jsonText = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) jsonText.append(line);
+            JSONObject root = new JSONObject(jsonText.toString());
+            JSONArray entries = root.optJSONArray("channels");
+            if (entries == null) return null;
+            List<Channel> channels = new ArrayList<>();
+            for (int i = 0; i < entries.length(); i++) {
+                JSONObject entry = entries.optJSONObject(i);
+                if (entry == null) continue;
+                Map<String, String> headers = new HashMap<>();
+                JSONObject headerJson = entry.optJSONObject("headers");
+                if (headerJson != null) {
+                    Iterator<String> keys = headerJson.keys();
+                    while (keys.hasNext()) {
+                        String key = keys.next();
+                        headers.put(key, headerJson.optString(key));
+                    }
+                }
+                channels.add(new Channel(entry.optString("name", "Canal"),
+                        entry.optString("category", "Outros"), entry.optString("url", ""),
+                        entry.optString("logo", ""), entry.optString("epgId", ""),
+                        entry.optString("streamId", ""), headers));
+            }
+            String type = source.optString("type", "m3u");
+            Result result = new Result(source.optString("name", "Lista IPTV"), channels, type,
+                    root.optString("epgUrl", ""), source.optString("server", ""),
+                    source.optString("username", ""), source.optString("password", ""));
+            return new CachedResult(result, root.optLong("savedAt", 0));
+        } catch (Exception ignored) {
+            file.delete();
+            return null;
+        }
+    }
+
+    private static void writeCache(Context context, JSONObject source, Result result) throws Exception {
+        JSONObject root = new JSONObject();
+        root.put("savedAt", System.currentTimeMillis());
+        root.put("epgUrl", result.epgUrl);
+        JSONArray entries = new JSONArray();
+        for (Channel channel : result.channels) {
+            JSONObject entry = new JSONObject();
+            entry.put("name", channel.name);
+            entry.put("category", channel.category);
+            entry.put("url", channel.streamUrl);
+            entry.put("logo", channel.logoUrl);
+            entry.put("epgId", channel.epgId);
+            entry.put("streamId", channel.streamId);
+            JSONObject headers = new JSONObject();
+            for (Map.Entry<String, String> header : channel.headers.entrySet()) {
+                headers.put(header.getKey(), header.getValue());
+            }
+            entry.put("headers", headers);
+            entries.put(entry);
+        }
+        root.put("channels", entries);
+        File target = cacheFile(context, source);
+        File temporary = new File(target.getParentFile(), target.getName() + ".tmp");
+        try (GZIPOutputStream gzip = new GZIPOutputStream(new FileOutputStream(temporary));
+             BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(gzip,
+                     StandardCharsets.UTF_8))) {
+            writer.write(root.toString());
+        }
+        if (target.exists() && !target.delete()) throw new Exception("Não foi possível atualizar o cache da lista.");
+        if (!temporary.renameTo(target)) throw new Exception("Não foi possível guardar o cache da lista.");
+    }
+
+    private static File cacheFile(Context context, JSONObject source) {
+        String identity = source.optString("id", "") + "|" + source.optString("type", "m3u")
+                + "|" + source.optString("url", "") + "|" + source.optString("server", "")
+                + "|" + source.optString("username", "") + "|" + source.optString("password", "");
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(identity.getBytes(StandardCharsets.UTF_8));
+            StringBuilder name = new StringBuilder("iptv_channels_");
+            for (byte value : digest) name.append(String.format(java.util.Locale.ROOT, "%02x", value));
+            name.append(".json.gz");
+            return new File(context.getFilesDir(), name.toString());
+        } catch (Exception exception) {
+            return new File(context.getFilesDir(), "iptv_channels_cache.json.gz");
+        }
     }
 
     private static JSONObject findActive(Context context) throws Exception {
@@ -119,26 +265,59 @@ final class IptvPlaylistLoader {
         if (!(url.startsWith("http://") || url.startsWith("https://"))) {
             throw new Exception("A URL M3U guardada não é válida.");
         }
-        String contents = download(url);
-        List<Channel> channels = parseM3u(contents);
-        String epgUrl = match(EPG_URL, contents.substring(0, Math.min(contents.length(), 8192)));
-        if (epgUrl.contains(",")) epgUrl = epgUrl.substring(0, epgUrl.indexOf(',')).trim();
-        return new Result(item.optString("name", "Lista M3U"), channels, "m3u",
-                epgUrl, "", "", "");
+        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+        connection.setRequestMethod("GET");
+        connection.setConnectTimeout(30_000);
+        connection.setReadTimeout(180_000);
+        connection.setInstanceFollowRedirects(true);
+        connection.setRequestProperty("User-Agent", "TugaIPTV/1.0 Android");
+        connection.setRequestProperty("Accept", "*/*");
+        connection.setRequestProperty("Accept-Encoding", "gzip");
+        try {
+            int status = connection.getResponseCode();
+            if (status < 200 || status >= 300) {
+                throw new Exception("O servidor da lista respondeu com o erro HTTP " + status + ".");
+            }
+            InputStream input = connection.getInputStream();
+            String encoding = connection.getContentEncoding();
+            if ((encoding != null && encoding.equalsIgnoreCase("gzip"))
+                    || url.toLowerCase(java.util.Locale.ROOT).endsWith(".gz")) {
+                input = new GZIPInputStream(input);
+            }
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(input,
+                    StandardCharsets.UTF_8), 32 * 1024)) {
+                M3uContent content = parseM3u(reader);
+                return new Result(item.optString("name", "Lista M3U"), content.channels,
+                        "m3u", content.epgUrl, "", "", "");
+            }
+        } finally {
+            connection.disconnect();
+        }
     }
 
-    private static List<Channel> parseM3u(String text) throws Exception {
+    private static final class M3uContent {
+        final List<Channel> channels = new ArrayList<>();
+        String epgUrl = "";
+    }
+
+    private static M3uContent parseM3u(BufferedReader reader) throws Exception {
+        M3uContent content = new M3uContent();
         List<Channel> channels = new ArrayList<>();
         String name = "";
         String category = "";
         String logo = "";
         String epgId = "";
         Map<String, String> headers = new HashMap<>();
-        String[] lines = text.replace("\uFEFF", "").split("\\r?\\n");
-        for (String raw : lines) {
-            String line = raw.trim();
+        String raw;
+        while ((raw = reader.readLine()) != null) {
+            String line = raw.replace("\uFEFF", "").trim();
             if (line.isEmpty()) continue;
-            if (line.startsWith("#EXTINF:")) {
+            if (line.startsWith("#EXTM3U")) {
+                content.epgUrl = match(EPG_URL, line);
+                if (content.epgUrl.contains(",")) {
+                    content.epgUrl = content.epgUrl.substring(0, content.epgUrl.indexOf(',')).trim();
+                }
+            } else if (line.startsWith("#EXTINF:")) {
                 int comma = line.lastIndexOf(',');
                 name = comma >= 0 ? line.substring(comma + 1).trim() : "";
                 category = match(GROUP, line);
@@ -158,8 +337,10 @@ final class IptvPlaylistLoader {
                     }
                 } catch (JSONException ignored) { }
             } else if (!line.startsWith("#") && isStreamUrl(line)) {
-                channels.add(new Channel(name.isEmpty() ? "Canal " + (channels.size() + 1) : name,
-                        category.isEmpty() ? "Outros" : category, line, logo, epgId, "", headers));
+                if (!isVodEntry(category, line)) {
+                    channels.add(new Channel(name.isEmpty() ? "Canal " + (channels.size() + 1) : name,
+                            category.isEmpty() ? "Outros" : category, line, logo, epgId, "", headers));
+                }
                 if (channels.size() >= MAX_CHANNELS) break;
                 name = "";
                 category = "";
@@ -168,8 +349,23 @@ final class IptvPlaylistLoader {
                 headers = new HashMap<>();
             }
         }
-        if (channels.isEmpty()) throw new Exception("Não encontrei canais na lista. Confirma se o endereço devolve um ficheiro M3U válido.");
-        return channels;
+        if (channels.isEmpty()) throw new Exception("Não encontrei canais de TV ao vivo na lista. Filmes e séries são ignorados nesta secção.");
+        content.channels.addAll(channels);
+        return content;
+    }
+
+    private static boolean isVodEntry(String category, String url) {
+        String group = category == null ? "" : category.toLowerCase(java.util.Locale.ROOT);
+        String address = url == null ? "" : url.toLowerCase(java.util.Locale.ROOT);
+        if (group.contains("filme") || group.contains("movie") || group.contains("vod")
+                || group.contains("série") || group.contains("serie") || group.contains("series")
+                || group.contains("season") || group.contains("episód")) return true;
+        if (address.contains("/movie/") || address.contains("/movies/")
+                || address.contains("/series/") || address.contains("/vod/")) return true;
+        String path = address.split("\\?", 2)[0];
+        return path.endsWith(".mp4") || path.endsWith(".mkv") || path.endsWith(".avi")
+                || path.endsWith(".mov") || path.endsWith(".m4v") || path.endsWith(".wmv")
+                || path.endsWith(".flv");
     }
 
     private static void readVlcOption(String option, Map<String, String> headers) {

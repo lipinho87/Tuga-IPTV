@@ -55,6 +55,7 @@ public class PlaylistActivity extends Activity {
         buildScreen();
         TugaServiceClient.sync(this, (success, message) -> {
             if (success) renderPlaylists();
+            preloadActivePlaylist(false);
         });
     }
 
@@ -80,6 +81,7 @@ public class PlaylistActivity extends Activity {
         refresh.setOnClickListener(v -> TugaServiceClient.sync(this, (success, message) -> {
             renderPlaylists();
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+            if (success) preloadActivePlaylist(true);
         }));
         header.addView(refresh, new LinearLayout.LayoutParams(dp(130), dp(42)));
         Button add = button("＋  Adicionar lista");
@@ -160,11 +162,13 @@ public class PlaylistActivity extends Activity {
                         renderPlaylists();
                         Toast.makeText(this, success ? "Lista ativa: " + name : message,
                                 Toast.LENGTH_SHORT).show();
+                        if (success) preloadActivePlaylist(true);
                     });
                 } else {
                     prefs().edit().putString(ACTIVE, id).apply();
                     renderPlaylists();
                     Toast.makeText(this, "Lista ativa: " + name, Toast.LENGTH_SHORT).show();
+                    preloadActivePlaylist(true);
                 }
             });
             row.addView(activate, new LinearLayout.LayoutParams(dp(92), dp(40)));
@@ -316,14 +320,13 @@ public class PlaylistActivity extends Activity {
             JSONArray playlists = readPlaylists();
             playlists.put(playlist);
             SharedPreferences.Editor editor = prefs().edit().putString(ITEMS, playlists.toString());
-            if (prefs().getString(ACTIVE, "").isEmpty()) {
-                editor.putString(ACTIVE, playlist.getString("id"));
-            }
+            editor.putString(ACTIVE, playlist.getString("id"));
             editor.apply();
-            Toast.makeText(this, "Lista guardada neste dispositivo", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Lista guardada; a carregar em segundo plano…", Toast.LENGTH_SHORT).show();
             renderPlaylists();
             // Close the add form after saving.
             finishAddDialog();
+            preloadActivePlaylist(true);
         } catch (JSONException e) {
             Toast.makeText(this, "Não foi possível guardar a lista", Toast.LENGTH_SHORT).show();
         }
@@ -367,6 +370,19 @@ public class PlaylistActivity extends Activity {
         }
         editor.apply();
         renderPlaylists();
+    }
+
+    private void preloadActivePlaylist(boolean reportResult) {
+        IptvPlaylistLoader.preloadActive(this, (result, error) -> {
+            if (!reportResult) return;
+            if (result != null && error == null) {
+                Toast.makeText(this, "Lista carregada: " + result.channels.size()
+                        + " canais de TV ao vivo", Toast.LENGTH_LONG).show();
+            } else if (error != null && !error.isEmpty()) {
+                Toast.makeText(this, "Não foi possível carregar a lista: " + error,
+                        Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     private JSONArray readPlaylists() {
