@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="280" viewBox="0 0 880 280" role="img" aria-labelledby="title desc">
+  <title id="title">TugaIPTV</title>
+  <desc id="desc">Logotipo com um ecrã de televisão e símbolo de reprodução, em verde e vermelho.</desc>
+  <defs>
+    <linearGradient id="flag" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#16A34A" />
+      <stop offset="0.54" stop-color="#18A558" />
+      <stop offset="0.55" stop-color="#E63B43" />
+      <stop offset="1" stop-color="#C92F38" />
+    </linearGradient>
+  </defs>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M91 77 69 43" stroke="#16A34A" stroke-width="12" />
+    <path d="m155 77 27-35" stroke="#E63B43" stroke-width="12" />
+    <circle cx="66" cy="38" r="9" fill="#16A34A" stroke="none" />
+    <circle cx="187" cy="37" r="9" fill="#E63B43" stroke="none" />
+    <rect x="35" y="76" width="185" height="156" rx="33" stroke="url(#flag)" stroke-width="14" />
+  </g>
+  <path d="M105 118c0-9 7-14 15-9l66 40c8 5 8 15 0 20l-66 40c-8 5-15 0-15-9z" fill="url(#flag)" />
+  <text x="276" y="188" font-family="Arial, Helvetica, sans-serif" font-size="106" font-weight="700" letter-spacing="-4">
+    <tspan fill="#18A558">Tuga</tspan><tspan fill="#E23B43">IPTV</tspan>
+  </text>
+</svg>

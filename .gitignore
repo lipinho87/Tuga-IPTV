@@ -1,0 +1,23 @@
+# Android / Gradle build output
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+
+# Local service data and secrets
+service/data/
+service/.env
+service/.env.*
+!.env.example
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.key
+
+# Development-only files
+.codex-attachments/
+.idea/
+*.iml
+node_modules/
+npm-debug.log*

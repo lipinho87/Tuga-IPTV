@@ -1,0 +1,557 @@
+package pt.novoiptv.app;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.security.SecureRandom;
+import java.util.Date;
+import java.util.Locale;
+
+public class MainActivity extends Activity {
+    private static final int BG = Color.rgb(17, 18, 22);
+    private static final int PANEL = Color.rgb(57, 58, 64);
+    private static final int MUTED = Color.rgb(185, 186, 192);
+    private static final int ACCENT = Color.rgb(40, 215, 160);
+    private TextView codeValue;
+    private float uiScale = 1f;
+    private boolean homeVisible;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
+                WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        float heightDp = getResources().getDisplayMetrics().heightPixels
+                / getResources().getDisplayMetrics().density;
+        uiScale = Math.max(0.65f, Math.min(1f, heightDp / 480f));
+        showPairingScreen();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (homeVisible) {
+            showHomeScreen();
+            syncForHome();
+        }
+    }
+
+    private void showPairingScreen() {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(44), dp(28), dp(44), dp(26));
+        page.setBackgroundColor(BG);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView brandMark = new ImageView(this);
+        brandMark.setImageResource(R.drawable.tuga_iptv_mark);
+        brandMark.setContentDescription("Logótipo TugaIPTV");
+        header.addView(brandMark, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        TextView logo = label("TugaIPTV", 18, Color.WHITE, true);
+        logo.setLetterSpacing(0.08f);
+        LinearLayout.LayoutParams brandNameParams = new LinearLayout.LayoutParams(0, dp(52), 1);
+        brandNameParams.leftMargin = dp(10);
+        header.addView(logo, brandNameParams);
+        TextView online = label("●", 16, ACCENT, true);
+        online.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        header.addView(online, new LinearLayout.LayoutParams(dp(42), dp(52)));
+        page.addView(header);
+
+        LinearLayout columns = new LinearLayout(this);
+        columns.setOrientation(LinearLayout.HORIZONTAL);
+        columns.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams columnsParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
+        columnsParams.topMargin = dp(10);
+        page.addView(columns, columnsParams);
+
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.setGravity(Gravity.CENTER_VERTICAL);
+        columns.addView(left, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1.65f));
+
+        TextView title = label("Adiciona a tua primeira lista", 27, Color.WHITE, true);
+        left.addView(title);
+        TextView instructions = label(
+                "Acede ao website de gestão e introduz os dados abaixo para associares a tua lista.",
+                17, Color.rgb(235, 235, 238), true);
+        instructions.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams instructionParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        instructionParams.topMargin = dp(8);
+        instructionParams.bottomMargin = dp(24);
+        left.addView(instructions, instructionParams);
+
+        LinearLayout deviceRow = credentialRow("▣", "Endereço MAC", appMacAddress());
+        left.addView(deviceRow);
+        LinearLayout.LayoutParams rowParams = (LinearLayout.LayoutParams) deviceRow.getLayoutParams();
+        rowParams.bottomMargin = dp(8);
+        deviceRow.setLayoutParams(rowParams);
+
+        codeValue = label(deviceKey(), 16, Color.WHITE, true);
+        LinearLayout codeRow = credentialRow("▣", "Chave do dispositivo", "");
+        LinearLayout codeText = (LinearLayout) codeRow.getChildAt(1);
+        codeText.addView(codeValue);
+        left.addView(codeRow);
+        TextView macInfo = label("O Android não disponibiliza o MAC físico; este é um identificador próprio da app.",
+                11, Color.rgb(190, 192, 202), false);
+        LinearLayout.LayoutParams macInfoParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        macInfoParams.topMargin = dp(7);
+        left.addView(macInfo, macInfoParams);
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams buttonsParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+        buttonsParams.topMargin = dp(22);
+        left.addView(buttons, buttonsParams);
+        Button continueButton = outlineButton("Continuar");
+        Button refreshButton = outlineButton("Recarregar");
+        Button cancelButton = outlineButton("Cancelar");
+        addButton(buttons, continueButton);
+        addButton(buttons, refreshButton);
+        addButton(buttons, cancelButton);
+        continueButton.setOnClickListener(v -> {
+            showHomeScreen();
+            syncForHome();
+        });
+        cancelButton.setOnClickListener(v -> finish());
+
+        LinearLayout right = new LinearLayout(this);
+        right.setOrientation(LinearLayout.VERTICAL);
+        right.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams rightParams = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 0.9f);
+        rightParams.leftMargin = dp(26);
+        columns.addView(right, rightParams);
+
+        String configuredUrl = TugaServiceClient.baseUrl(this);
+        TextView website = label(configuredUrl.isEmpty()
+                ? "⌁  Configurar website" : "⌁  Abrir website de gestão", 17, ACCENT, true);
+        website.setGravity(Gravity.CENTER);
+        website.setPadding(dp(16), 0, dp(16), 0);
+        website.setBackground(rounded(Color.rgb(48, 49, 55), dp(24)));
+        website.setOnClickListener(v -> {
+            String url = TugaServiceClient.baseUrl(this);
+            if (url.isEmpty()) {
+                showServiceUrlDialog(website);
+            } else {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+                catch (Exception error) { showServiceUrlDialog(website); }
+            }
+        });
+        website.setOnLongClickListener(v -> {
+            showServiceUrlDialog(website);
+            return true;
+        });
+        refreshButton.setOnClickListener(v -> {
+            if (TugaServiceClient.baseUrl(this).isEmpty()) {
+                showServiceUrlDialog(website);
+                return;
+            }
+            TugaServiceClient.sync(this, (success, message) -> {
+                if (success) Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+                else new AlertDialog.Builder(this).setTitle("Sincronização")
+                        .setMessage(message)
+                        .setPositiveButton("OK", (d, w) -> d.dismiss()).show();
+            });
+        });
+        LinearLayout.LayoutParams websiteParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
+        websiteParams.bottomMargin = dp(16);
+        right.addView(website, websiteParams);
+
+        Button localPlaylistButton = outlineButton("＋  Adicionar lista pela aplicação");
+        LinearLayout.LayoutParams localPlaylistParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
+        localPlaylistParams.bottomMargin = dp(12);
+        right.addView(localPlaylistButton, localPlaylistParams);
+        localPlaylistButton.setOnClickListener(v -> openPlaylists());
+
+        TextView qrPlaceholder = label("O código QR será apresentado\nquando o website estiver disponível.",
+                14, Color.rgb(205, 207, 216), true);
+        qrPlaceholder.setGravity(Gravity.CENTER);
+        qrPlaceholder.setPadding(dp(18), dp(14), dp(18), dp(14));
+        qrPlaceholder.setBackground(rounded(PANEL, dp(18)));
+        right.addView(qrPlaceholder, new LinearLayout.LayoutParams(dp(250), dp(150)));
+
+        setContentView(page);
+        continueButton.requestFocus();
+    }
+
+    private LinearLayout credentialRow(String icon, String title, String value) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(8), dp(18), dp(8));
+        row.setBackground(rounded(PANEL, dp(11)));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(64));
+        row.setLayoutParams(params);
+
+        TextView iconView = label(icon, 22, Color.rgb(199, 61, 68), true);
+        iconView.setGravity(Gravity.CENTER);
+        iconView.setBackground(rounded(Color.WHITE, dp(28)));
+        row.addView(iconView, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        LinearLayout text = new LinearLayout(this);
+        text.setOrientation(LinearLayout.VERTICAL);
+        text.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1);
+        textParams.leftMargin = dp(15);
+        row.addView(text, textParams);
+        text.addView(label(title, 14, Color.rgb(245, 176, 75), true));
+        if (!value.isEmpty()) text.addView(label(value, 16, Color.WHITE, true));
+        return row;
+    }
+
+    private void addButton(LinearLayout row, Button button) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1);
+        params.rightMargin = dp(8);
+        row.addView(button, params);
+    }
+
+    private Button outlineButton(String text) {
+        Button button = new Button(this);
+        button.setText(text);
+        button.setTextColor(Color.WHITE);
+        button.setTextSize(13);
+        button.setAllCaps(false);
+        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        button.setBackground(rounded(BG, dp(25), Color.rgb(220, 221, 225), dp(2)));
+        button.setFocusable(true);
+        button.setFocusableInTouchMode(true);
+        button.setOnFocusChangeListener((v, focused) ->
+                button.setBackground(rounded(focused ? Color.rgb(40, 53, 51) : BG,
+                        dp(25), focused ? ACCENT : Color.rgb(220, 221, 225), dp(2))));
+        return button;
+    }
+
+    private TextView label(String value, int sizeSp, int color, boolean bold) {
+        TextView text = new TextView(this);
+        text.setText(value);
+        text.setTextColor(color);
+        text.setTextSize(sizeSp * uiScale);
+        if (bold) text.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return text;
+    }
+
+    private GradientDrawable rounded(int color, int radiusDp) {
+        return rounded(color, radiusDp, Color.TRANSPARENT, 0);
+    }
+
+    private GradientDrawable rounded(int color, int radiusDp, int strokeColor, int strokeDp) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radiusDp));
+        if (strokeDp > 0) shape.setStroke(dp(strokeDp), strokeColor);
+        return shape;
+    }
+
+    private String appMacAddress() {
+        android.content.SharedPreferences prefs = getSharedPreferences("tugaiptv_device", MODE_PRIVATE);
+        String mac = prefs.getString("mac", null);
+        if (mac != null) return mac;
+
+        byte[] address = new byte[6];
+        new SecureRandom().nextBytes(address);
+        // Locally administered unicast address; Android does not expose the hardware MAC.
+        address[0] = (byte) ((address[0] & 0xFE) | 0x02);
+        mac = String.format(Locale.ROOT, "%02X:%02X:%02X:%02X:%02X:%02X",
+                address[0] & 0xFF, address[1] & 0xFF, address[2] & 0xFF,
+                address[3] & 0xFF, address[4] & 0xFF, address[5] & 0xFF);
+        prefs.edit().putString("mac", mac).apply();
+        return mac;
+    }
+
+    private String deviceKey() {
+        android.content.SharedPreferences prefs = getSharedPreferences("tugaiptv_device", MODE_PRIVATE);
+        String key = prefs.getString("key", null);
+        if (key != null) return key;
+        key = String.format(Locale.ROOT, "%06d", 100000 + new SecureRandom().nextInt(900000));
+        prefs.edit().putString("key", key).apply();
+        return key;
+    }
+
+    private void showServiceUrlDialog(TextView websiteButton) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setTextSize(15);
+        input.setText(TugaServiceClient.baseUrl(this));
+        input.setHint("https://o-teu-dominio.pt");
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        input.setSelectAllOnFocus(true);
+        input.setPadding(dp(12), dp(8), dp(12), dp(8));
+        new AlertDialog.Builder(this)
+                .setTitle("Endereço do serviço TugaIPTV")
+                .setMessage("Introduz o endereço do website/serviço acessível pelo telemóvel.")
+                .setView(input)
+                .setNegativeButton("Cancelar", (dialog, which) -> dialog.dismiss())
+                .setPositiveButton("Guardar", (dialog, which) -> {
+                    String url = input.getText().toString().trim().replaceAll("/+$", "");
+                    if (!url.startsWith("https://")) {
+                        new AlertDialog.Builder(this).setMessage(
+                                "Usa um endereço https:// para proteger a chave e os dados da lista.")
+                                .setPositiveButton("OK", (d, w) -> d.dismiss()).show();
+                        return;
+                    }
+                    TugaServiceClient.setBaseUrl(this, url);
+                    websiteButton.setText("⌁  Abrir website de gestão");
+                    TugaServiceClient.sync(this, (success, message) -> {
+                        if (success) Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+                        else new AlertDialog.Builder(this).setTitle("Sincronização")
+                                .setMessage(message)
+                                .setPositiveButton("OK", (d, w) -> d.dismiss()).show();
+                    });
+                })
+                .show();
+    }
+
+    private void showHomeScreen() {
+        homeVisible = true;
+        int homeBg = Color.rgb(15, 17, 34);
+        int tileBg = Color.rgb(22, 23, 47);
+        int quickBg = Color.rgb(49, 64, 94);
+
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(28), dp(16), dp(28), dp(14));
+        page.setBackgroundColor(homeBg);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView brandMark = new ImageView(this);
+        brandMark.setImageResource(R.drawable.tuga_iptv_mark);
+        brandMark.setContentDescription("Logótipo TugaIPTV");
+        header.addView(brandMark, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        TextView logo = label("TugaIPTV", 18, Color.WHITE, true);
+        logo.setLetterSpacing(0.08f);
+        LinearLayout.LayoutParams brandNameParams = new LinearLayout.LayoutParams(0, dp(44), 1);
+        brandNameParams.leftMargin = dp(8);
+        header.addView(logo, brandNameParams);
+
+        String[] toolbarIcons = {"⌕", "♟", "♙", "↻", "⚙", "⏻"};
+        String[] toolbarNames = {"Pesquisar", "Notificações", "Perfil", "Atualizar", "Definições", "Sair"};
+        for (int i = 0; i < toolbarIcons.length; i++) {
+            TextView action = label(toolbarIcons[i], 22, Color.WHITE, true);
+            action.setGravity(Gravity.CENTER);
+            action.setBackground(rounded(Color.rgb(47, 49, 62), dp(24)));
+            action.setFocusable(true);
+            action.setClickable(true);
+            String name = toolbarNames[i];
+            action.setOnClickListener(v -> showSectionMessage(name));
+            LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(dp(42), dp(42));
+            actionParams.leftMargin = dp(7);
+            header.addView(action, actionParams);
+        }
+        TextView online = label("●", 12, ACCENT, true);
+        online.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams onlineParams = new LinearLayout.LayoutParams(dp(18), dp(42));
+        onlineParams.leftMargin = dp(4);
+        header.addView(online, onlineParams);
+        page.addView(header);
+
+        LinearLayout cards = new LinearLayout(this);
+        cards.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams cardsParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
+        cardsParams.topMargin = dp(10);
+        cardsParams.bottomMargin = dp(10);
+        page.addView(cards, cardsParams);
+
+        LinearLayout liveColumn = new LinearLayout(this);
+        liveColumn.setOrientation(LinearLayout.VERTICAL);
+        liveColumn.setGravity(Gravity.CENTER);
+        cards.addView(liveColumn, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        liveColumn.addView(categoryCard("📺", "TV ao vivo", tileBg),
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.MATCH_PARENT));
+
+        LinearLayout moviesColumn = new LinearLayout(this);
+        moviesColumn.setOrientation(LinearLayout.VERTICAL);
+        moviesColumn.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams moviesParams = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1);
+        moviesParams.leftMargin = dp(10);
+        cards.addView(moviesColumn, moviesParams);
+        LinearLayout.LayoutParams contentCardParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
+        contentCardParams.bottomMargin = dp(10);
+        moviesColumn.addView(categoryCard("🎬", "Filmes", tileBg), contentCardParams);
+        View playlistShortcut = shortcutButton("☷", "Listas de reprodução", quickBg);
+        playlistShortcut.setOnClickListener(v -> openPlaylists());
+        moviesColumn.addView(playlistShortcut,
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(50)));
+
+        LinearLayout seriesColumn = new LinearLayout(this);
+        seriesColumn.setOrientation(LinearLayout.VERTICAL);
+        seriesColumn.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams seriesParams = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1);
+        seriesParams.leftMargin = dp(10);
+        cards.addView(seriesColumn, seriesParams);
+        LinearLayout.LayoutParams seriesCardParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
+        seriesCardParams.bottomMargin = dp(10);
+        seriesColumn.addView(categoryCard("🎞️", "Série", tileBg), seriesCardParams);
+        LinearLayout quickRow = new LinearLayout(this);
+        quickRow.setGravity(Gravity.CENTER_VERTICAL);
+        seriesColumn.addView(quickRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(50)));
+        LinearLayout.LayoutParams quickParams = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1);
+        quickParams.rightMargin = dp(6);
+        quickRow.addView(shortcutButton("◴", "Alcançar", quickBg), quickParams);
+        LinearLayout.LayoutParams favoriteParams = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1);
+        favoriteParams.leftMargin = dp(6);
+        quickRow.addView(shortcutButton("▣", "Favoritos", quickBg), favoriteParams);
+
+        LinearLayout footer = new LinearLayout(this);
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout footerInfo = new LinearLayout(this);
+        footerInfo.setOrientation(LinearLayout.VERTICAL);
+        String currentPlaylist = activePlaylistName();
+        footerInfo.addView(label("Lista de reprodução atual: " + currentPlaylist, 13,
+                Color.WHITE, true));
+        footerInfo.addView(label(currentPlaylist.equals("Nenhuma")
+                        ? "Adiciona uma lista pelo site ou pela aplicação"
+                        : "Lista guardada neste dispositivo", 12,
+                Color.rgb(218, 219, 225), true));
+        footer.addView(footerInfo, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout clock = new LinearLayout(this);
+        clock.setOrientation(LinearLayout.VERTICAL);
+        clock.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        String currentTime = android.text.format.DateFormat.getTimeFormat(this).format(new Date());
+        String currentDate = android.text.format.DateFormat.getDateFormat(this).format(new Date());
+        clock.addView(label(currentTime, 18, Color.WHITE, true));
+        TextView date = label(currentDate, 13, Color.WHITE, false);
+        date.setGravity(Gravity.RIGHT);
+        clock.addView(date);
+        footer.addView(clock);
+        page.addView(footer, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+
+        setContentView(page);
+    }
+
+    private View categoryCard(String icon, String title, int background) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setBackground(rounded(background, dp(12)));
+        card.setFocusable(true);
+        card.setClickable(true);
+        TextView image = label(icon, 42, Color.WHITE, true);
+        image.setGravity(Gravity.CENTER);
+        card.addView(image);
+        TextView caption = label(title, 17, Color.WHITE, true);
+        caption.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams captionParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        captionParams.topMargin = dp(7);
+        card.addView(caption, captionParams);
+        card.setOnClickListener(v -> {
+            if ("TV ao vivo".equals(title)) {
+                startActivity(new Intent(MainActivity.this, LiveTvActivity.class));
+            } else if ("Filmes".equals(title) || "Série".equals(title)) {
+                Intent intent = new Intent(MainActivity.this, VideoLibraryActivity.class);
+                intent.putExtra(VideoLibraryActivity.EXTRA_KIND, title);
+                startActivity(intent);
+            } else {
+                showSectionMessage(title);
+            }
+        });
+        return card;
+    }
+
+    private View shortcutButton(String icon, String title, int background) {
+        LinearLayout button = new LinearLayout(this);
+        button.setGravity(Gravity.CENTER);
+        button.setBackground(rounded(background, dp(10)));
+        button.setFocusable(true);
+        button.setClickable(true);
+        TextView symbol = label(icon, 22, Color.WHITE, true);
+        button.addView(symbol);
+        TextView caption = label(title, 13, Color.WHITE, true);
+        caption.setSingleLine(true);
+        caption.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams captionParams = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        captionParams.leftMargin = dp(7);
+        button.addView(caption, captionParams);
+        button.setPadding(dp(10), 0, dp(8), 0);
+        button.setOnClickListener(v -> showSectionMessage(title));
+        return button;
+    }
+
+    private void showSectionMessage(String section) {
+        new AlertDialog.Builder(this)
+                .setTitle(section)
+                .setMessage("Esta área será ligada à lista quando criarmos o respetivo ecrã e a ligação ao website.")
+                .setPositiveButton("OK", (dialog, which) -> dialog.dismiss())
+                .show();
+    }
+
+    private void openPlaylists() {
+        startActivity(new Intent(this, PlaylistActivity.class));
+    }
+
+    private void syncForHome() {
+        if (TugaServiceClient.baseUrl(this).isEmpty()) return;
+        TugaServiceClient.sync(this, (success, message) -> {
+            if (success && homeVisible) showHomeScreen();
+        });
+    }
+
+    private String activePlaylistName() {
+        android.content.SharedPreferences prefs = getSharedPreferences("tugaiptv_playlists", MODE_PRIVATE);
+        String activeId = prefs.getString("active_id", "");
+        try {
+            JSONArray playlists = new JSONArray(prefs.getString("items", "[]"));
+            for (int i = 0; i < playlists.length(); i++) {
+                JSONObject item = playlists.optJSONObject(i);
+                if (item != null && activeId.equals(item.optString("id"))) {
+                    return item.optString("name", "Lista IPTV");
+                }
+            }
+        } catch (JSONException ignored) {
+            // An empty label is shown when local playlist data is missing or invalid.
+        }
+        return "Nenhuma";
+    }
+
+    private int dp(int value) {
+        return Math.round(value * uiScale * getResources().getDisplayMetrics().density);
+    }
+
+}
