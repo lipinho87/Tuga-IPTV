@@ -472,6 +472,7 @@ public class LiveTvActivity extends Activity {
 
     private void openPlayer() {
         if (selectedChannel == null) return;
+        PlayerActivity.setChannelQueue(channels, channels.indexOf(selectedChannel));
         Intent intent = new Intent(this, PlayerActivity.class);
         intent.putExtra(PlayerActivity.EXTRA_CHANNEL_NAME, selectedChannel.name);
         intent.putExtra(PlayerActivity.EXTRA_STREAM_URL, selectedChannel.streamUrl);

@@ -15,6 +15,7 @@ import android.widget.TextView;
 
 import androidx.media3.common.MediaItem;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.ui.AspectRatioFrameLayout;
@@ -24,12 +25,29 @@ import org.json.JSONObject;
 
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 public class PlayerActivity extends Activity {
     public static final String EXTRA_CHANNEL_NAME = "channel_name";
     public static final String EXTRA_STREAM_URL = "stream_url";
     public static final String EXTRA_STREAM_HEADERS = "stream_headers";
+
+    private static final class QueueItem {
+        final String name;
+        final String streamUrl;
+        final Map<String, String> headers;
+
+        QueueItem(IptvPlaylistLoader.Channel channel) {
+            name = channel.name;
+            streamUrl = channel.streamUrl;
+            headers = new HashMap<>(channel.headers);
+        }
+    }
+
+    private static ArrayList<QueueItem> pendingQueue;
+    private static int pendingQueueIndex;
 
     private ExoPlayer player;
     private PlayerView playerView;
@@ -39,6 +57,15 @@ public class PlayerActivity extends Activity {
     private boolean fullscreen = true;
     private float uiScale = 1f;
     private String channelName;
+    private TextView channelLabel;
+    private final ArrayList<QueueItem> channelQueue = new ArrayList<>();
+    private int currentChannelIndex = -1;
+
+    static void setChannelQueue(List<IptvPlaylistLoader.Channel> channels, int selectedIndex) {
+        pendingQueue = new ArrayList<>();
+        for (IptvPlaylistLoader.Channel channel : channels) pendingQueue.add(new QueueItem(channel));
+        pendingQueueIndex = selectedIndex;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -54,6 +81,11 @@ public class PlayerActivity extends Activity {
         uiScale = Math.max(0.65f, Math.min(1f, heightDp / 480f));
         channelName = getIntent().getStringExtra(EXTRA_CHANNEL_NAME);
         if (channelName == null) channelName = "Canal";
+        if (pendingQueue != null && !pendingQueue.isEmpty()) {
+            channelQueue.addAll(pendingQueue);
+            currentChannelIndex = Math.max(0, Math.min(pendingQueueIndex, channelQueue.size() - 1));
+        }
+        pendingQueue = null;
         buildPlayer();
     }
 
@@ -67,28 +99,14 @@ public class PlayerActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
         root.addView(playerView, videoParams);
 
-        Map<String, String> requestHeaders = new HashMap<>();
-        try {
-            JSONObject json = new JSONObject(getIntent().getStringExtra(EXTRA_STREAM_HEADERS));
-            Iterator<String> keys = json.keys();
-            while (keys.hasNext()) {
-                String key = keys.next();
-                requestHeaders.put(key, json.optString(key));
-            }
-        } catch (Exception ignored) { }
-        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
-                .setAllowCrossProtocolRedirects(true);
-        if (!requestHeaders.isEmpty()) httpFactory.setDefaultRequestProperties(requestHeaders);
-        DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(this)
-                .setDataSourceFactory(httpFactory);
-        player = new ExoPlayer.Builder(this).setMediaSourceFactory(mediaSourceFactory).build();
+        player = new ExoPlayer.Builder(this).build();
         playerView.setPlayer(player);
 
         String streamUrl = getIntent().getStringExtra(EXTRA_STREAM_URL);
-        if (streamUrl != null && !streamUrl.trim().isEmpty()) {
-            player.setMediaItem(MediaItem.fromUri(Uri.parse(streamUrl)));
-            player.prepare();
-            player.play();
+        if (!channelQueue.isEmpty()) {
+            playChannel(currentChannelIndex);
+        } else if (streamUrl != null && !streamUrl.trim().isEmpty()) {
+            playStream(channelName, streamUrl, readIntentHeaders());
         } else {
             TextView waiting = label("Sem transmissão ligada\n\nAdiciona uma lista IPTV para reproduzir canais.",
                     17, Color.WHITE, true);
@@ -151,7 +169,7 @@ public class PlayerActivity extends Activity {
                 Gravity.CENTER);
         center.addView(playback, playbackParams);
         TextView previous = control("|◀", 22, true);
-        previous.setOnClickListener(v -> showMessage("Canal anterior", "Ainda não há outros canais carregados."));
+        previous.setOnClickListener(v -> moveChannel(-1));
         playback.addView(previous, new LinearLayout.LayoutParams(dp(56), dp(56)));
         playPause = control(player.getMediaItemCount() > 0 ? "Ⅱ" : "▶", 26, true);
         playPause.setOnClickListener(v -> togglePlayback());
@@ -160,13 +178,13 @@ public class PlayerActivity extends Activity {
         playParams.rightMargin = dp(48);
         playback.addView(playPause, playParams);
         TextView next = control("▶|", 22, true);
-        next.setOnClickListener(v -> showMessage("Canal seguinte", "Ainda não há outros canais carregados."));
+        next.setOnClickListener(v -> moveChannel(1));
         playback.addView(next, new LinearLayout.LayoutParams(dp(56), dp(56)));
 
         LinearLayout bottom = new LinearLayout(this);
         bottom.setOrientation(LinearLayout.VERTICAL);
-        TextView channel = label("1   " + channelName, 19, Color.WHITE, true);
-        bottom.addView(channel);
+        channelLabel = label(channelNumberAndName(), 19, Color.WHITE, true);
+        bottom.addView(channelLabel);
         bottom.addView(label("Sem informação de programação", 12, Color.WHITE, false));
         LinearLayout.LayoutParams timelineParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(3));
@@ -207,6 +225,58 @@ public class PlayerActivity extends Activity {
             player.play();
             playPause.setText("Ⅱ");
         }
+    }
+
+    private void moveChannel(int direction) {
+        if (channelQueue.size() < 2) {
+            showMessage(direction > 0 ? "Canal seguinte" : "Canal anterior",
+                    "Abre um canal a partir da lista TV ao vivo para mudar de canal neste player.");
+            return;
+        }
+        int nextIndex = (currentChannelIndex + direction + channelQueue.size()) % channelQueue.size();
+        playChannel(nextIndex);
+    }
+
+    private void playChannel(int index) {
+        if (index < 0 || index >= channelQueue.size()) return;
+        currentChannelIndex = index;
+        QueueItem item = channelQueue.get(index);
+        channelName = item.name;
+        if (channelLabel != null) channelLabel.setText(channelNumberAndName());
+        playStream(item.name, item.streamUrl, item.headers);
+    }
+
+    private void playStream(String name, String streamUrl, Map<String, String> headers) {
+        if (streamUrl == null || streamUrl.trim().isEmpty()) return;
+        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true);
+        if (headers != null && !headers.isEmpty()) httpFactory.setDefaultRequestProperties(headers);
+        DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(this)
+                .setDataSourceFactory(httpFactory);
+        MediaSource mediaSource = mediaSourceFactory.createMediaSource(
+                MediaItem.fromUri(Uri.parse(streamUrl)));
+        player.setMediaSource(mediaSource);
+        player.prepare();
+        player.play();
+        if (playPause != null) playPause.setText("Ⅱ");
+    }
+
+    private Map<String, String> readIntentHeaders() {
+        Map<String, String> headers = new HashMap<>();
+        try {
+            JSONObject json = new JSONObject(getIntent().getStringExtra(EXTRA_STREAM_HEADERS));
+            Iterator<String> keys = json.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                headers.put(key, json.optString(key));
+            }
+        } catch (Exception ignored) { }
+        return headers;
+    }
+
+    private String channelNumberAndName() {
+        int number = currentChannelIndex >= 0 ? currentChannelIndex + 1 : 1;
+        return number + "   " + channelName;
     }
 
     private void toggleControls() {
