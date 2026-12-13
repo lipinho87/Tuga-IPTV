@@ -38,6 +38,7 @@ public class LiveTvActivity extends Activity {
     private static final int SELECTED = Color.rgb(190, 31, 38);
     private static final int ACCENT = Color.rgb(244, 171, 63);
     private static final int WHITE = Color.WHITE;
+    private static final int CHANNEL_PAGE_SIZE = 120;
     private float uiScale = 1f;
     private String selectedCategory = "Todas";
     private IptvPlaylistLoader.Channel selectedChannel;
@@ -53,6 +54,11 @@ public class LiveTvActivity extends Activity {
     private EditText channelSearch;
     private LinearLayout categoryRows;
     private LinearLayout channelRows;
+    private ScrollView channelScroll;
+    private final List<IptvPlaylistLoader.Channel> filteredChannels = new ArrayList<>();
+    private int renderedChannelCount;
+    private boolean appendingChannelRows;
+    private TextView loadMoreChannels;
     private LinearLayout rightPanel;
     private ExoPlayer previewPlayer;
     private TextView previewStatus;
@@ -70,8 +76,29 @@ public class LiveTvActivity extends Activity {
         float heightDp = getResources().getDisplayMetrics().heightPixels
                 / getResources().getDisplayMetrics().density;
         uiScale = Math.max(0.65f, Math.min(1f, heightDp / 480f));
+        IptvPlaylistLoader.Result cached = IptvPlaylistLoader.peekActive(this);
+        if (cached != null) {
+            activePlaylist = cached;
+            activePlaylistName = cached.playlistName;
+            channels.addAll(cached.channels);
+            selectedChannel = channels.isEmpty() ? null : channels.get(0);
+        }
         buildScreen();
-        loadActivePlaylist();
+        if (cached == null) {
+            loadActivePlaylist();
+        } else {
+            IptvPlaylistLoader.preloadActive(this, (result, error) -> {
+                if (result == null || result == activePlaylist) return;
+                activePlaylist = result;
+                activePlaylistName = result.playlistName;
+                channels.clear();
+                channels.addAll(result.channels);
+                selectedChannel = channels.isEmpty() ? null : channels.get(0);
+                renderCategories(categorySearch.getText().toString());
+                renderChannels(channelSearch.getText().toString());
+                renderPreview();
+            });
+        }
     }
 
     private void buildScreen() {
@@ -138,13 +165,18 @@ public class LiveTvActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(34)));
         channelRows = new LinearLayout(this);
         channelRows.setOrientation(LinearLayout.VERTICAL);
-        ScrollView channelScroll = new ScrollView(this);
+        channelScroll = new ScrollView(this);
         channelScroll.setFillViewport(false);
         channelScroll.addView(channelRows);
         LinearLayout.LayoutParams channelScrollParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
         channelScrollParams.topMargin = dp(5);
         channelColumn.addView(channelScroll, channelScrollParams);
+        channelScroll.setOnScrollChangeListener((View view, int x, int y, int oldX, int oldY) -> {
+            if (y + channelScroll.getHeight() >= channelRows.getHeight() - dp(80)) {
+                appendChannelPage();
+            }
+        });
 
         rightPanel = new LinearLayout(this);
         rightPanel.setOrientation(LinearLayout.VERTICAL);
@@ -194,33 +226,17 @@ public class LiveTvActivity extends Activity {
     private void renderChannels(String query) {
         if (channelRows == null) return;
         channelRows.removeAllViews();
+        filteredChannels.clear();
+        renderedChannelCount = 0;
+        loadMoreChannels = null;
         for (IptvPlaylistLoader.Channel channel : channels) {
             String name = channel.name;
             if (!"Todas".equals(selectedCategory) && !channel.category.equals(selectedCategory)) continue;
             if (!name.toLowerCase(java.util.Locale.ROOT)
                     .contains(query.toLowerCase(java.util.Locale.ROOT))) continue;
-            TextView row = label("▮  " + name, 12, WHITE, true);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(8), 0, dp(6), 0);
-            row.setSingleLine(true);
-            row.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            row.setBackground(rounded(channel == selectedChannel ? SELECTED : ROW, dp(5)));
-            row.setOnClickListener(v -> {
-                selectedChannel = channel;
-                showingGuide = false;
-                epgProgrammes.clear();
-                epgError = "";
-                loadingEpg = false;
-                UserMediaStore.addHistory(this, UserMediaStore.channelItem(channel));
-                renderChannels(channelSearch.getText().toString());
-                renderPreview();
-            });
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(28));
-            params.bottomMargin = dp(3);
-            channelRows.addView(row, params);
+            filteredChannels.add(channel);
         }
-        if (channelRows.getChildCount() == 0) {
+        if (filteredChannels.isEmpty()) {
             String text = loadingChannels ? "A carregar canais…"
                     : !channelLoadError.isEmpty() ? channelLoadError
                     : channels.isEmpty() ? "Sem canais. Adiciona ou ativa uma lista IPTV."
@@ -231,6 +247,62 @@ public class LiveTvActivity extends Activity {
             empty.setPadding(dp(8), dp(6), dp(8), dp(6));
             channelRows.addView(empty, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dp(72)));
+            return;
+        }
+        appendChannelPage();
+        if (channelScroll != null) channelScroll.scrollTo(0, 0);
+    }
+
+    private void appendChannelPage() {
+        if (appendingChannelRows || channelRows == null
+                || renderedChannelCount >= filteredChannels.size()) return;
+        appendingChannelRows = true;
+        if (loadMoreChannels != null) {
+            channelRows.removeView(loadMoreChannels);
+            loadMoreChannels = null;
+        }
+        int end = Math.min(renderedChannelCount + CHANNEL_PAGE_SIZE, filteredChannels.size());
+        while (renderedChannelCount < end) {
+            IptvPlaylistLoader.Channel channel = filteredChannels.get(renderedChannelCount++);
+            TextView row = label("▮  " + channel.name, 12, WHITE, true);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(8), 0, dp(6), 0);
+            row.setSingleLine(true);
+            row.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            row.setTag(channel);
+            row.setBackground(rounded(channel == selectedChannel ? SELECTED : ROW, dp(5)));
+            row.setOnClickListener(v -> {
+                selectedChannel = channel;
+                showingGuide = false;
+                epgProgrammes.clear();
+                epgError = "";
+                loadingEpg = false;
+                UserMediaStore.addHistory(this, UserMediaStore.channelItem(channel));
+                updateSelectedChannelRow();
+                renderPreview();
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(28));
+            params.bottomMargin = dp(3);
+            channelRows.addView(row, params);
+        }
+        if (renderedChannelCount < filteredChannels.size()) {
+            loadMoreChannels = label("A carregar mais canais…  " + renderedChannelCount
+                    + " / " + filteredChannels.size(), 10, Color.rgb(195, 197, 205), false);
+            loadMoreChannels.setGravity(Gravity.CENTER);
+            channelRows.addView(loadMoreChannels, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(32)));
+        }
+        appendingChannelRows = false;
+    }
+
+    private void updateSelectedChannelRow() {
+        for (int i = 0; i < channelRows.getChildCount(); i++) {
+            View child = channelRows.getChildAt(i);
+            Object tag = child.getTag();
+            if (tag instanceof IptvPlaylistLoader.Channel) {
+                child.setBackground(rounded(tag == selectedChannel ? SELECTED : ROW, dp(5)));
+            }
         }
     }
 
@@ -544,11 +616,7 @@ public class LiveTvActivity extends Activity {
             renderChannels(channelSearch.getText().toString());
             renderPreview();
         });
-        if (TugaServiceClient.baseUrl(this).isEmpty()) {
-            load.run();
-        } else {
-            TugaServiceClient.sync(this, (success, message) -> load.run());
-        }
+        load.run();
     }
 
     private void showMessage(String title, String message) {

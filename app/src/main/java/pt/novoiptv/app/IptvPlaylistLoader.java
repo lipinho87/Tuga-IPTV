@@ -82,6 +82,9 @@ final class IptvPlaylistLoader {
 
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static volatile String lastResultKey = "";
+    private static volatile Result lastResult;
+    private static volatile long lastResultSavedAt;
     private static final int MAX_CHANNELS = 20_000;
     private static final long CACHE_TTL_MS = 6L * 60L * 60L * 1000L;
     private static final Pattern GROUP = Pattern.compile("(?:^|\\s)group-title=\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
@@ -91,8 +94,27 @@ final class IptvPlaylistLoader {
 
     private IptvPlaylistLoader() { }
 
+    static Result peekActive(Context context) {
+        try {
+            JSONObject active = findActive(context.getApplicationContext());
+            if (sourceIdentity(active).equals(lastResultKey)
+                    && lastResult != null) {
+                return lastResult;
+            }
+        } catch (Exception ignored) { }
+        return null;
+    }
+
     static void loadActive(Context context, Callback callback) {
         Context appContext = context.getApplicationContext();
+        Result memory = peekActive(appContext);
+        if (memory != null) {
+            callback.onLoaded(memory, null);
+            if (System.currentTimeMillis() - lastResultSavedAt >= CACHE_TTL_MS) {
+                EXECUTOR.execute(() -> refreshStaleCache(appContext));
+            }
+            return;
+        }
         EXECUTOR.execute(() -> {
             Result result = null;
             String error = null;
@@ -126,6 +148,11 @@ final class IptvPlaylistLoader {
 
     static void preloadActive(Context context, Callback callback) {
         Context appContext = context.getApplicationContext();
+        Result memory = peekActive(appContext);
+        if (memory != null && System.currentTimeMillis() - lastResultSavedAt < CACHE_TTL_MS) {
+            if (callback != null) callback.onLoaded(memory, null);
+            return;
+        }
         EXECUTOR.execute(() -> {
             Result result = null;
             String error = null;
@@ -153,10 +180,26 @@ final class IptvPlaylistLoader {
                 ? loadXtream(active) : loadM3u(active);
     }
 
+    private static void refreshStaleCache(Context context) {
+        try {
+            JSONObject active = findActive(context);
+            Result refreshed = fetchPlaylist(active);
+            writeCache(context, active, refreshed);
+        } catch (Exception ignored) {
+            // Stale data remains available if the provider is offline.
+        }
+    }
+
     private static final class CachedResult {
         final Result result;
         final long savedAt;
         CachedResult(Result result, long savedAt) { this.result = result; this.savedAt = savedAt; }
+    }
+
+    private static void remember(JSONObject source, Result result, long savedAt) {
+        lastResult = result;
+        lastResultKey = sourceIdentity(source);
+        lastResultSavedAt = savedAt;
     }
 
     private static CachedResult readCache(Context context, JSONObject source) {
@@ -188,11 +231,14 @@ final class IptvPlaylistLoader {
                         entry.optString("logo", ""), entry.optString("epgId", ""),
                         entry.optString("streamId", ""), headers));
             }
-            String type = source.optString("type", "m3u");
+            String type = root.optString("type", source.optString("type", "m3u"));
             Result result = new Result(source.optString("name", "Lista IPTV"), channels, type,
-                    root.optString("epgUrl", ""), source.optString("server", ""),
-                    source.optString("username", ""), source.optString("password", ""));
-            return new CachedResult(result, root.optLong("savedAt", 0));
+                    root.optString("epgUrl", ""), root.optString("server", source.optString("server", "")),
+                    root.optString("username", source.optString("username", "")),
+                    root.optString("password", source.optString("password", "")));
+            long savedAt = root.optLong("savedAt", 0);
+            remember(source, result, savedAt);
+            return new CachedResult(result, savedAt);
         } catch (Exception ignored) {
             file.delete();
             return null;
@@ -203,6 +249,10 @@ final class IptvPlaylistLoader {
         JSONObject root = new JSONObject();
         root.put("savedAt", System.currentTimeMillis());
         root.put("epgUrl", result.epgUrl);
+        root.put("type", result.type);
+        root.put("server", result.server);
+        root.put("username", result.username);
+        root.put("password", result.password);
         JSONArray entries = new JSONArray();
         for (Channel channel : result.channels) {
             JSONObject entry = new JSONObject();
@@ -229,21 +279,25 @@ final class IptvPlaylistLoader {
         }
         if (target.exists() && !target.delete()) throw new Exception("Não foi possível atualizar o cache da lista.");
         if (!temporary.renameTo(target)) throw new Exception("Não foi possível guardar o cache da lista.");
+        remember(source, result, System.currentTimeMillis());
     }
 
     private static File cacheFile(Context context, JSONObject source) {
+        return new File(context.getFilesDir(), "iptv_channels_" + sourceIdentity(source) + ".json.gz");
+    }
+
+    private static String sourceIdentity(JSONObject source) {
         String identity = source.optString("id", "") + "|" + source.optString("type", "m3u")
                 + "|" + source.optString("url", "") + "|" + source.optString("server", "")
                 + "|" + source.optString("username", "") + "|" + source.optString("password", "");
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(identity.getBytes(StandardCharsets.UTF_8));
-            StringBuilder name = new StringBuilder("iptv_channels_");
+            StringBuilder name = new StringBuilder();
             for (byte value : digest) name.append(String.format(java.util.Locale.ROOT, "%02x", value));
-            name.append(".json.gz");
-            return new File(context.getFilesDir(), name.toString());
+            return name.toString();
         } catch (Exception exception) {
-            return new File(context.getFilesDir(), "iptv_channels_cache.json.gz");
+            return Integer.toHexString(identity.hashCode());
         }
     }
 
@@ -265,6 +319,8 @@ final class IptvPlaylistLoader {
         if (!(url.startsWith("http://") || url.startsWith("https://"))) {
             throw new Exception("A URL M3U guardada não é válida.");
         }
+        Result xtream = loadXtreamFromM3uPlus(item, url);
+        if (xtream != null) return xtream;
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         connection.setRequestMethod("GET");
         connection.setConnectTimeout(30_000);
@@ -293,6 +349,29 @@ final class IptvPlaylistLoader {
         } finally {
             connection.disconnect();
         }
+    }
+
+    private static Result loadXtreamFromM3uPlus(JSONObject playlist, String address) throws Exception {
+        Uri uri = Uri.parse(address);
+        String format = uri.getQueryParameter("type");
+        String username = uri.getQueryParameter("username");
+        String password = uri.getQueryParameter("password");
+        String path = uri.getPath();
+        if (format == null || !format.equalsIgnoreCase("m3u_plus")
+                || username == null || username.isEmpty() || password == null || password.isEmpty()
+                || path == null || !path.toLowerCase(java.util.Locale.ROOT).endsWith("/get.php")) {
+            return null;
+        }
+        String prefix = path.substring(0, path.length() - "/get.php".length());
+        String server = uri.getScheme() + "://" + uri.getAuthority() + prefix;
+        JSONObject xtreamPlaylist = new JSONObject();
+        xtreamPlaylist.put("id", playlist.optString("id"));
+        xtreamPlaylist.put("name", playlist.optString("name", "Lista IPTV"));
+        xtreamPlaylist.put("type", "xtream");
+        xtreamPlaylist.put("server", server);
+        xtreamPlaylist.put("username", username);
+        xtreamPlaylist.put("password", password);
+        return loadXtream(xtreamPlaylist);
     }
 
     private static final class M3uContent {

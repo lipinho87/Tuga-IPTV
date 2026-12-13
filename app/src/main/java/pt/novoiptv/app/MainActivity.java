@@ -537,7 +537,10 @@ public class MainActivity extends Activity {
     }
 
     private void syncForHome() {
-        if (TugaServiceClient.baseUrl(this).isEmpty()) return;
+        if (TugaServiceClient.baseUrl(this).isEmpty()) {
+            IptvPlaylistLoader.preloadActive(this, (result, error) -> { });
+            return;
+        }
         TugaServiceClient.sync(this, (success, message) -> {
             if (success) {
                 IptvPlaylistLoader.preloadActive(this, (result, error) -> { });
