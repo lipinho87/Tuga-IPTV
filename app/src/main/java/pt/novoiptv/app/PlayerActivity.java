@@ -15,6 +15,10 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.C;
+import androidx.media3.common.Format;
+import androidx.media3.common.TrackSelectionOverride;
+import androidx.media3.common.Tracks;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
@@ -58,6 +62,23 @@ public class PlayerActivity extends Activity {
     private TextView favoriteTopAction;
     private final ArrayList<QueueItem> channelQueue = new ArrayList<>();
     private int currentChannelIndex = -1;
+
+    private static final class TrackOption {
+        final Tracks.Group group;
+        final int trackIndex;
+        final boolean automatic;
+        final boolean disabled;
+        final String label;
+
+        TrackOption(Tracks.Group group, int trackIndex, boolean automatic, boolean disabled,
+                    String label) {
+            this.group = group;
+            this.trackIndex = trackIndex;
+            this.automatic = automatic;
+            this.disabled = disabled;
+            this.label = label;
+        }
+    }
 
     static void setChannelQueue(List<IptvPlaylistLoader.Channel> channels, int selectedIndex) {
         pendingQueue = new ArrayList<>();
@@ -136,14 +157,18 @@ public class PlayerActivity extends Activity {
         top.addView(back, new LinearLayout.LayoutParams(dp(42), dp(42)));
         TextView spacer = new TextView(this);
         top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
-        String[] icons = {"▤", "♥", "▣", "⌕", "□"};
-        String[] titles = {"Programação", "Favoritos", "Bloquear", "Pesquisar", "Ecrã inteiro"};
+        String[] icons = {"▤", "♫", "CC", "♥", "▣", "⌕", "□"};
+        String[] titles = {"Programação", "Áudio", "Legendas", "Favoritos", "Bloquear", "Pesquisar", "Ecrã inteiro"};
         for (int i = 0; i < icons.length; i++) {
-            TextView action = control(icons[i], 20, false);
+            TextView action = control(icons[i], "CC".equals(icons[i]) ? 13 : 20, false);
             String actionTitle = titles[i];
             action.setContentDescription(actionTitle);
             if ("Ecrã inteiro".equals(actionTitle)) {
                 action.setOnClickListener(v -> toggleFullscreen());
+            } else if ("Áudio".equals(actionTitle)) {
+                action.setOnClickListener(v -> showTrackSelectionDialog(C.TRACK_TYPE_AUDIO));
+            } else if ("Legendas".equals(actionTitle)) {
+                action.setOnClickListener(v -> showTrackSelectionDialog(C.TRACK_TYPE_TEXT));
             } else if ("Favoritos".equals(actionTitle)) {
                 favoriteTopAction = action;
                 refreshFavoriteIcon();
@@ -302,6 +327,84 @@ public class PlayerActivity extends Activity {
                 UserMediaStore.channelItem(channelQueue.get(currentChannelIndex).channel));
         favoriteTopAction.setText(favorite ? "♥" : "♡");
         favoriteTopAction.setContentDescription(favorite ? "Remover dos favoritos" : "Adicionar aos favoritos");
+    }
+
+    private void showTrackSelectionDialog(int trackType) {
+        if (player == null || player.getMediaItemCount() == 0) {
+            Toast.makeText(this, "Não há vídeo a reproduzir.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        boolean subtitles = trackType == C.TRACK_TYPE_TEXT;
+        String title = subtitles ? "Legendas" : "Áudio";
+        ArrayList<TrackOption> options = new ArrayList<>();
+        options.add(new TrackOption(null, -1, true, false, "Automático"));
+        if (subtitles) {
+            options.add(new TrackOption(null, -1, false, true, "Desativadas"));
+        }
+
+        Tracks currentTracks = player.getCurrentTracks();
+        for (Tracks.Group group : currentTracks.getGroups()) {
+            if (group.getType() != trackType) continue;
+            for (int i = 0; i < group.length; i++) {
+                if (!group.isTrackSupported(i)) continue;
+                Format format = group.getTrackFormat(i);
+                String label = format.label;
+                if (label == null || label.trim().isEmpty()) label = format.language;
+                if (label == null || label.trim().isEmpty()) {
+                    label = (subtitles ? "Legenda" : "Faixa de áudio") + " " + (options.size());
+                }
+                if (format.language != null && !format.language.trim().isEmpty()
+                        && !format.language.equalsIgnoreCase(label)) {
+                    label += " (" + format.language + ")";
+                }
+                options.add(new TrackOption(group, i, false, false, label));
+            }
+        }
+
+        if (options.size() <= (subtitles ? 2 : 1)) {
+            boolean buffering = player.getPlaybackState() == androidx.media3.common.Player.STATE_BUFFERING;
+            String message = buffering ? "O vídeo ainda está a carregar as faixas. Tenta novamente dentro de momentos."
+                    : subtitles ? "Este vídeo não disponibiliza legendas."
+                    : "Este vídeo não disponibiliza outras faixas de áudio.";
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        String[] labels = new String[options.size()];
+        for (int i = 0; i < options.size(); i++) {
+            TrackOption option = options.get(i);
+            labels[i] = (isTrackOptionSelected(option, trackType) ? "✓  " : "") + option.label;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(title)
+                .setItems(labels, (dialog, which) -> applyTrackOption(options.get(which), trackType))
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
+    private boolean isTrackOptionSelected(TrackOption option, int trackType) {
+        if (option.automatic) {
+            return false;
+        }
+        if (option.disabled) {
+            return player.getTrackSelectionParameters().disabledTrackTypes.contains(trackType);
+        }
+        return option.group != null && option.group.isTrackSelected(option.trackIndex);
+    }
+
+    private void applyTrackOption(TrackOption option, int trackType) {
+        androidx.media3.common.TrackSelectionParameters.Builder builder =
+                player.getTrackSelectionParameters().buildUpon()
+                        .clearOverridesOfType(trackType)
+                        .setTrackTypeDisabled(trackType, option.disabled);
+        if (!option.automatic && !option.disabled && option.group != null) {
+            builder.addOverride(new TrackSelectionOverride(
+                    option.group.getMediaTrackGroup(), option.trackIndex));
+        }
+        player.setTrackSelectionParameters(builder.build());
+        Toast.makeText(this, option.disabled ? "Legendas desativadas" : "Faixa atualizada",
+                Toast.LENGTH_SHORT).show();
     }
 
     private void toggleControls() {
