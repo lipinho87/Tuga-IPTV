@@ -24,15 +24,21 @@ import org.json.JSONObject;
 import android.graphics.BitmapFactory;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.LruCache;
 
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -45,6 +51,13 @@ public class VideoLibraryActivity extends Activity {
     private static final int ACCENT = Color.rgb(244, 171, 63);
     private static final ExecutorService POSTER_EXECUTOR = Executors.newFixedThreadPool(3);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final Set<String> POSTERS_LOADING = ConcurrentHashMap.newKeySet();
+    private static final LruCache<String, android.graphics.Bitmap> POSTER_MEMORY_CACHE =
+            new LruCache<String, android.graphics.Bitmap>(Math.max(4, (int) (Runtime.getRuntime().maxMemory() / 1024 / 16))) {
+                @Override protected int sizeOf(String key, android.graphics.Bitmap bitmap) {
+                    return Math.max(1, bitmap.getByteCount() / 1024);
+                }
+            };
 
     private float uiScale = 1f;
     private String kind = "Filmes";
@@ -61,6 +74,8 @@ public class VideoLibraryActivity extends Activity {
     private final List<IptvVideoLoader.Media> remoteItems = new ArrayList<>();
     private String selectedCategoryId = "__all__";
     private boolean loadingCatalog;
+    private int categoriesLoadId;
+    private int catalogLoadId;
     private String catalogError = "";
     private int remoteDisplayLimit = 100;
 
@@ -304,11 +319,12 @@ public class VideoLibraryActivity extends Activity {
     }
 
     private void loadRemoteCategories() {
+        int requestId = ++categoriesLoadId;
         loadingCatalog = true;
         catalogError = "";
         renderGrid("");
         IptvVideoLoader.loadCategories(this, kind, (result, error) -> {
-            loadingCatalog = false;
+            if (requestId != categoriesLoadId || result == null && error == null) return;
             remoteCategories.clear();
             categoryIds.clear();
             if (result != null) remoteCategories.addAll(result);
@@ -323,18 +339,23 @@ public class VideoLibraryActivity extends Activity {
             }
             categories = names.toArray(new String[0]);
             if (error != null) {
+                loadingCatalog = false;
                 catalogError = error;
                 renderCategories(categorySearch.getText().toString());
                 renderGrid(titleSearch.getText().toString());
                 return;
             }
             if (!remoteCategories.isEmpty()) {
-                selectedCategory = remoteCategories.get(0).name;
-                selectedCategoryId = remoteCategories.get(0).id;
+                boolean chooseInitialCategory = "__all__".equals(selectedCategoryId);
+                if (chooseInitialCategory) {
+                    selectedCategory = remoteCategories.get(0).name;
+                    selectedCategoryId = remoteCategories.get(0).id;
+                }
                 selectedCategoryTitle.setText(selectedCategory);
                 renderCategories(categorySearch.getText().toString());
-                loadRemoteItems();
+                if (chooseInitialCategory) loadRemoteItems();
             } else {
+                loadingCatalog = false;
                 catalogError = "O servidor não devolveu categorias de " + kind.toLowerCase(Locale.ROOT) + ".";
                 renderCategories(categorySearch.getText().toString());
                 renderGrid(titleSearch.getText().toString());
@@ -343,13 +364,16 @@ public class VideoLibraryActivity extends Activity {
     }
 
     private void loadRemoteItems() {
+        int requestId = ++catalogLoadId;
         loadingCatalog = true;
         catalogError = "";
         remoteItems.clear();
         remoteDisplayLimit = 100;
         renderGrid(titleSearch.getText().toString());
         IptvVideoLoader.loadItems(this, kind, selectedCategoryId, (result, error) -> {
+            if (requestId != catalogLoadId) return;
             loadingCatalog = false;
+            remoteItems.clear();
             if (result != null) remoteItems.addAll(result);
             catalogError = error == null ? "" : error;
             renderCategories(categorySearch.getText().toString());
@@ -500,25 +524,69 @@ public class VideoLibraryActivity extends Activity {
     }
 
     private void loadPosterImage(ImageView target, TextView fallbackTitle, String address) {
+        android.graphics.Bitmap cached = POSTER_MEMORY_CACHE.get(address);
+        if (cached != null) {
+            target.setImageBitmap(cached);
+            fallbackTitle.setVisibility(View.GONE);
+            return;
+        }
+        if (!POSTERS_LOADING.add(address)) return;
         POSTER_EXECUTOR.execute(() -> {
+            android.graphics.Bitmap bitmap = null;
             try {
-                HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
-                connection.setConnectTimeout(8_000);
-                connection.setReadTimeout(8_000);
-                connection.setInstanceFollowRedirects(true);
-                connection.setRequestProperty("User-Agent", "TugaIPTV/1.0 Android");
-                android.graphics.Bitmap bitmap;
-                try (java.io.InputStream input = connection.getInputStream()) {
-                    bitmap = BitmapFactory.decodeStream(input);
-                } finally { connection.disconnect(); }
-                if (bitmap != null) MAIN.post(() -> {
+                File diskCache = posterCacheFile(address);
+                if (diskCache.isFile()) {
+                    bitmap = decodePoster(diskCache);
+                }
+                if (bitmap == null) {
+                    HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
+                    connection.setConnectTimeout(8_000);
+                    connection.setReadTimeout(8_000);
+                    connection.setInstanceFollowRedirects(true);
+                    connection.setRequestProperty("User-Agent", "TugaIPTV/1.0 Android");
+                    try (java.io.InputStream input = connection.getInputStream()) {
+                        android.graphics.BitmapFactory.Options options = new BitmapFactory.Options();
+                        options.inSampleSize = 2;
+                        bitmap = BitmapFactory.decodeStream(input, null, options);
+                    } finally { connection.disconnect(); }
+                    if (bitmap != null) {
+                        File temporary = new File(diskCache.getParentFile(), diskCache.getName() + ".tmp");
+                        try (FileOutputStream output = new FileOutputStream(temporary)) {
+                            bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, output);
+                        }
+                        if (!temporary.renameTo(diskCache)) temporary.delete();
+                    }
+                }
+                if (bitmap != null) {
+                    POSTER_MEMORY_CACHE.put(address, bitmap);
+                    android.graphics.Bitmap image = bitmap;
+                    MAIN.post(() -> {
                     if (address.equals(target.getTag())) {
-                        target.setImageBitmap(bitmap);
+                        target.setImageBitmap(image);
                         fallbackTitle.setVisibility(View.GONE);
                     }
-                });
-            } catch (Exception ignored) { }
+                    });
+                }
+            } catch (Exception ignored) {
+            } finally {
+                POSTERS_LOADING.remove(address);
+            }
         });
+    }
+
+    private android.graphics.Bitmap decodePoster(File file) {
+        android.graphics.BitmapFactory.Options options = new android.graphics.BitmapFactory.Options();
+        options.inSampleSize = 2;
+        return BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+    }
+
+    private File posterCacheFile(String address) throws Exception {
+        File directory = new File(getCacheDir(), "iptv_posters");
+        if (!directory.exists()) directory.mkdirs();
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(address.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        StringBuilder name = new StringBuilder(digest.length * 2);
+        for (byte value : digest) name.append(String.format(Locale.ROOT, "%02x", value & 0xff));
+        return new File(directory, name + ".jpg");
     }
 
     private void openDetails(int index) {
