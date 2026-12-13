@@ -269,9 +269,16 @@ public class LiveTvActivity extends Activity {
         inlinePlayerView.setFocusable(false);
         previewFrame.addView(inlinePlayerView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        View fullscreenTapTarget = new View(this);
+        fullscreenTapTarget.setClickable(true);
+        fullscreenTapTarget.setContentDescription("Abrir o canal em ecrã inteiro");
+        fullscreenTapTarget.setOnClickListener(v -> openPlayer());
+        previewFrame.addView(fullscreenTapTarget, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         previewStatus = label("A carregar pré-visualização…", 13, Color.WHITE, true);
         previewStatus.setGravity(Gravity.CENTER);
         previewStatus.setBackgroundColor(0x66000000);
+        previewStatus.setOnClickListener(v -> openPlayer());
         FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER);
