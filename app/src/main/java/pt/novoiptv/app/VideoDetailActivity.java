@@ -11,17 +11,26 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.TextView;
 
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 import java.util.Locale;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 public class VideoDetailActivity extends Activity {
     public static final String EXTRA_KIND = "video_kind";
     public static final String EXTRA_TITLE = "video_title";
     public static final String EXTRA_RATING = "video_rating";
     public static final String EXTRA_GENRE = "video_genre";
+    public static final String EXTRA_ID = "video_id";
+    public static final String EXTRA_STREAM_URL = "video_stream_url";
+    public static final String EXTRA_POSTER = "video_poster";
+    public static final String EXTRA_DESCRIPTION = "video_description";
     private static final int ACCENT = Color.rgb(249, 183, 63);
     private static final int WHITE = Color.WHITE;
 
@@ -30,6 +39,14 @@ public class VideoDetailActivity extends Activity {
     private String title = "";
     private String genre = "";
     private float rating = 0f;
+    private String mediaId = "";
+    private String streamUrl = "";
+    private String posterUrl = "";
+    private String description = "";
+    private String selectedEpisodeUrl = "";
+    private TextView playButton;
+    private LinearLayout episodeRows;
+    private final List<String> seriesSeasons = new ArrayList<>();
     private boolean favorite;
     private TextView favoriteButton;
 
@@ -51,6 +68,10 @@ public class VideoDetailActivity extends Activity {
         genre = getIntent().getStringExtra(EXTRA_GENRE) == null ? genre
                 : getIntent().getStringExtra(EXTRA_GENRE);
         rating = getIntent().getFloatExtra(EXTRA_RATING, 0f);
+        mediaId = getIntent().getStringExtra(EXTRA_ID) == null ? "" : getIntent().getStringExtra(EXTRA_ID);
+        streamUrl = getIntent().getStringExtra(EXTRA_STREAM_URL) == null ? "" : getIntent().getStringExtra(EXTRA_STREAM_URL);
+        posterUrl = getIntent().getStringExtra(EXTRA_POSTER) == null ? "" : getIntent().getStringExtra(EXTRA_POSTER);
+        description = getIntent().getStringExtra(EXTRA_DESCRIPTION) == null ? "" : getIntent().getStringExtra(EXTRA_DESCRIPTION);
         if (title.trim().isEmpty()) {
             buildEmptyScreen();
             return;
@@ -59,6 +80,7 @@ public class VideoDetailActivity extends Activity {
         favorite = UserMediaStore.isFavorite(this, media);
         UserMediaStore.addHistory(this, media);
         buildScreen();
+        if ("Série".equals(kind) && !mediaId.isEmpty()) loadSeriesEpisodes();
     }
 
     private void buildEmptyScreen() {
@@ -143,8 +165,8 @@ public class VideoDetailActivity extends Activity {
         metadataParams.topMargin = dp(7);
         details.addView(metadata, metadataParams);
 
-        String description = "Detalhes deste conteúdo indisponíveis.";
-        TextView synopsis = label(description, 14, WHITE, true);
+        TextView synopsis = label(description.isEmpty()
+                ? "Detalhes deste conteúdo indisponíveis." : description, 14, WHITE, true);
         synopsis.setMaxLines(4);
         synopsis.setLineSpacing(dp(2), 1f);
         LinearLayout.LayoutParams synopsisParams = new LinearLayout.LayoutParams(
@@ -156,9 +178,14 @@ public class VideoDetailActivity extends Activity {
         actions.setGravity(Gravity.CENTER_VERTICAL);
         details.addView(actions, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(38)));
-        TextView play = action("▶  Reproduzir");
-        play.setOnClickListener(v -> openPlayer());
-        actions.addView(play, new LinearLayout.LayoutParams(dp(112), dp(36)));
+        playButton = action("▶  Reproduzir");
+        playButton.setOnClickListener(v -> {
+            String url = "Série".equals(kind) ? selectedEpisodeUrl : streamUrl;
+            if (url.isEmpty()) {
+                showMessage("Reprodução", "Seleciona um episódio ou confirma se a lista fornece o endereço de vídeo.");
+            } else openPlayer(url);
+        });
+        actions.addView(playButton, new LinearLayout.LayoutParams(dp(112), dp(36)));
         TextView trailer = action("▷  Trailer");
         trailer.setOnClickListener(v -> showMessage("Trailer",
                 "O trailer ficará disponível quando existir um endereço associado a este título."));
@@ -175,6 +202,20 @@ public class VideoDetailActivity extends Activity {
         favoriteParams.leftMargin = dp(8);
         actions.addView(favoriteButton, favoriteParams);
 
+        if ("Série".equals(kind)) {
+            episodeRows = new LinearLayout(this);
+            episodeRows.setGravity(Gravity.CENTER_VERTICAL);
+            TextView waiting = label("A carregar episódios…", 12, Color.rgb(210, 212, 221), false);
+            episodeRows.addView(waiting);
+            HorizontalScrollView episodeScroll = new HorizontalScrollView(this);
+            episodeScroll.setHorizontalScrollBarEnabled(false);
+            episodeScroll.addView(episodeRows);
+            LinearLayout.LayoutParams episodeParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(54));
+            episodeParams.topMargin = dp(4);
+            page.addView(episodeScroll, episodeParams);
+        }
+
         setContentView(page);
     }
 
@@ -186,10 +227,70 @@ public class VideoDetailActivity extends Activity {
         return button;
     }
 
-    private void openPlayer() {
+    private void openPlayer(String url) {
         Intent intent = new Intent(this, PlayerActivity.class);
         intent.putExtra(PlayerActivity.EXTRA_CHANNEL_NAME, title);
+        intent.putExtra(PlayerActivity.EXTRA_STREAM_URL, url);
         startActivity(intent);
+    }
+
+    private void loadSeriesEpisodes() {
+        IptvVideoLoader.loadSeriesInfo(this, mediaId, (info, error) -> {
+            episodeRows.removeAllViews();
+            if (error != null || info == null) {
+                episodeRows.addView(label(error == null ? "Não foi possível carregar episódios." : error,
+                        11, Color.rgb(210, 212, 221), false));
+                return;
+            }
+            JSONObject episodeMap = info.optJSONObject("episodes");
+            if (episodeMap == null) {
+                episodeRows.addView(label("Esta série não tem episódios disponíveis.", 11,
+                        Color.rgb(210, 212, 221), false));
+                return;
+            }
+            List<String> seasons = new ArrayList<>();
+            java.util.Iterator<String> keys = episodeMap.keys();
+            while (keys.hasNext()) seasons.add(keys.next());
+            Collections.sort(seasons, (a, b) -> {
+                try { return Integer.compare(Integer.parseInt(a), Integer.parseInt(b)); }
+                catch (NumberFormatException ignored) { return a.compareTo(b); }
+            });
+            for (String season : seasons) {
+                JSONArray episodes = episodeMap.optJSONArray(season);
+                if (episodes == null) continue;
+                for (int i = 0; i < episodes.length(); i++) {
+                    JSONObject episode = episodes.optJSONObject(i);
+                    if (episode == null) continue;
+                    String episodeId = episode.optString("id", "");
+                    if (episodeId.isEmpty()) continue;
+                    String extension = episode.optString("container_extension", "mp4");
+                    String episodeNumber = episode.optString("episode_num", String.valueOf(i + 1));
+                    String episodeTitle = episode.optString("title", "Episódio " + episodeNumber);
+                    String label = "T" + season + " · E" + episodeNumber + "  " + episodeTitle;
+                    TextView chip = action(label);
+                    LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT, dp(38));
+                    chipParams.rightMargin = dp(7);
+                    episodeRows.addView(chip, chipParams);
+                    String url;
+                    try { url = IptvVideoLoader.seriesStreamUrl(this, episodeId, extension); }
+                    catch (Exception ignored) { url = ""; }
+                    String episodeUrl = url;
+                    chip.setOnClickListener(v -> {
+                        selectedEpisodeUrl = episodeUrl;
+                        playButton.setText("▶  Reproduzir " + episodeNumber);
+                    });
+                    if (selectedEpisodeUrl.isEmpty() && !url.isEmpty()) {
+                        selectedEpisodeUrl = url;
+                        playButton.setText("▶  Reproduzir " + episodeNumber);
+                    }
+                }
+            }
+            if (episodeRows.getChildCount() == 0) {
+                episodeRows.addView(label("Esta série não tem episódios disponíveis.", 11,
+                        Color.rgb(210, 212, 221), false));
+            }
+        });
     }
 
     private void showMessage(String title, String message) {

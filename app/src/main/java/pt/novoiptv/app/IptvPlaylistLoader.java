@@ -86,7 +86,7 @@ final class IptvPlaylistLoader {
     private static volatile Result lastResult;
     private static volatile long lastResultSavedAt;
     private static final int MAX_CHANNELS = 20_000;
-    private static final int CACHE_VERSION = 2;
+    private static final int CACHE_VERSION = 3;
     private static final long CACHE_TTL_MS = 6L * 60L * 60L * 1000L;
     private static final Pattern GROUP = Pattern.compile("(?:^|\\s)group-title=\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
     private static final Pattern LOGO = Pattern.compile("(?:^|\\s)tvg-logo=\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
@@ -494,7 +494,7 @@ final class IptvPlaylistLoader {
             String group = categories.get(categoryId);
             String extension = stream.optString("container_extension", "ts");
             if (extension.isEmpty()) extension = "ts";
-            String streamUrl = server + "/" + Uri.encode(username) + "/" + Uri.encode(password)
+            String streamUrl = server + "/live/" + Uri.encode(username) + "/" + Uri.encode(password)
                     + "/" + Uri.encode(streamId) + "." + Uri.encode(extension);
             String epgId = stream.optString("epg_channel_id", "");
             channels.add(new Channel(title, group == null || group.isEmpty() ? "Outros" : group,

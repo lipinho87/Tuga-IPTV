@@ -1,0 +1,269 @@
+package pt.novoiptv.app;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+final class IptvVideoLoader {
+    interface Callback<T> { void onLoaded(T result, String error); }
+
+    static final class Category {
+        final String id;
+        final String name;
+        Category(String id, String name) { this.id = id; this.name = name; }
+    }
+
+    static final class Media {
+        final String id;
+        final String title;
+        final String kind;
+        final String categoryId;
+        final String category;
+        final String poster;
+        final String plot;
+        final String streamUrl;
+        final String extension;
+        final float rating;
+
+        Media(String id, String title, String kind, String categoryId, String category,
+              String poster, String plot, String streamUrl, String extension, float rating) {
+            this.id = id;
+            this.title = title;
+            this.kind = kind;
+            this.categoryId = categoryId;
+            this.category = category;
+            this.poster = poster;
+            this.plot = plot;
+            this.streamUrl = streamUrl;
+            this.extension = extension;
+            this.rating = rating;
+        }
+    }
+
+    private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final Map<String, List<Category>> CATEGORY_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, List<Media>> MEDIA_CACHE = new ConcurrentHashMap<>();
+
+    private IptvVideoLoader() { }
+
+    static void loadCategories(Context context, String kind, Callback<List<Category>> callback) {
+        Context app = context.getApplicationContext();
+        EXECUTOR.execute(() -> {
+            List<Category> result = null;
+            String error = null;
+            try {
+                JSONObject source = activeXtreamSource(app);
+                String key = sourceKey(source, kind);
+                result = CATEGORY_CACHE.get(key);
+                if (result == null) {
+                    String action = "Série".equals(kind) ? "get_series_categories" : "get_vod_categories";
+                    JSONArray array = requestArray(source, action, null);
+                    result = new ArrayList<>();
+                    for (int i = 0; i < array.length(); i++) {
+                        JSONObject item = array.optJSONObject(i);
+                        if (item == null) continue;
+                        String id = item.optString("category_id", "");
+                        String name = item.optString("category_name", "").trim();
+                        if (!id.isEmpty() && !name.isEmpty()) result.add(new Category(id, name));
+                    }
+                    CATEGORY_CACHE.put(key, result);
+                }
+            } catch (Exception exception) { error = readableError(exception); }
+            List<Category> loaded = result;
+            String failure = error;
+            MAIN.post(() -> callback.onLoaded(loaded, failure));
+        });
+    }
+
+    static void loadItems(Context context, String kind, String categoryId,
+                          Callback<List<Media>> callback) {
+        Context app = context.getApplicationContext();
+        EXECUTOR.execute(() -> {
+            List<Media> result = null;
+            String error = null;
+            try {
+                JSONObject source = activeXtreamSource(app);
+                String key = sourceKey(source, kind) + "|" + categoryId;
+                result = MEDIA_CACHE.get(key);
+                if (result == null) {
+                    boolean series = "Série".equals(kind);
+                    String action = series ? "get_series" : "get_vod_streams";
+                    JSONArray array = requestArray(source, action,
+                            "__all__".equals(categoryId) ? null : categoryId);
+                    Map<String, String> categories = new ConcurrentHashMap<>();
+                    for (Category category : CATEGORY_CACHE.getOrDefault(sourceKey(source, kind),
+                            Collections.emptyList())) categories.put(category.id, category.name);
+                    String server = source.optString("server").replaceAll("/+$", "");
+                    String user = Uri.encode(source.optString("username"));
+                    String pass = Uri.encode(source.optString("password"));
+                    result = new ArrayList<>();
+                    for (int i = 0; i < array.length(); i++) {
+                        JSONObject item = array.optJSONObject(i);
+                        if (item == null) continue;
+                        String id = item.optString(series ? "series_id" : "stream_id", "");
+                        String title = item.optString("name", "").trim();
+                        if (id.isEmpty() || title.isEmpty()) continue;
+                        String groupId = item.optString("category_id", "");
+                        String extension = item.optString("container_extension", series ? "mp4" : "mp4");
+                        if (extension.isEmpty()) extension = "mp4";
+                        String url = series ? "" : server + "/movie/" + user + "/" + pass + "/"
+                                + Uri.encode(id) + "." + Uri.encode(extension);
+                        float rating = (float) item.optDouble("rating", 0d);
+                        result.add(new Media(id, title, kind, groupId,
+                                categories.getOrDefault(groupId, "Outros"),
+                                item.optString(series ? "cover" : "stream_icon", ""),
+                                item.optString("plot", ""), url, extension, rating));
+                    }
+                    MEDIA_CACHE.put(key, result);
+                }
+            } catch (Exception exception) { error = readableError(exception); }
+            List<Media> loaded = result;
+            String failure = error;
+            MAIN.post(() -> callback.onLoaded(loaded, failure));
+        });
+    }
+
+    static void loadSeriesInfo(Context context, String seriesId, Callback<JSONObject> callback) {
+        Context app = context.getApplicationContext();
+        EXECUTOR.execute(() -> {
+            JSONObject result = null;
+            String error = null;
+            try {
+                JSONObject source = activeXtreamSource(app);
+                String url = apiUrl(source, "get_series_info", null) + "&series_id=" + Uri.encode(seriesId);
+                result = new JSONObject(download(url));
+            } catch (Exception exception) { error = readableError(exception); }
+            JSONObject loaded = result;
+            String failure = error;
+            MAIN.post(() -> callback.onLoaded(loaded, failure));
+        });
+    }
+
+    static String seriesStreamUrl(Context context, String episodeId, String extension) throws Exception {
+        JSONObject source = activeXtreamSource(context.getApplicationContext());
+        String ext = extension == null || extension.isEmpty() ? "mp4" : extension;
+        return source.optString("server").replaceAll("/+$", "") + "/series/"
+                + Uri.encode(source.optString("username")) + "/"
+                + Uri.encode(source.optString("password")) + "/"
+                + Uri.encode(episodeId) + "." + Uri.encode(ext);
+    }
+
+    private static JSONObject activeXtreamSource(Context context) throws Exception {
+        SharedPreferences prefs = context.getSharedPreferences("tugaiptv_playlists", Context.MODE_PRIVATE);
+        String activeId = prefs.getString("active_id", "");
+        JSONArray playlists = new JSONArray(prefs.getString("items", "[]"));
+        for (int i = 0; i < playlists.length(); i++) {
+            JSONObject item = playlists.optJSONObject(i);
+            if (item == null || !activeId.equals(item.optString("id"))) continue;
+            if ("xtream".equals(item.optString("type"))) return item;
+            String address = item.optString("url", "");
+            Uri uri = Uri.parse(address);
+            if ("m3u_plus".equalsIgnoreCase(uri.getQueryParameter("type"))) {
+                String user = uri.getQueryParameter("username");
+                String pass = uri.getQueryParameter("password");
+                String path = uri.getPath();
+                if (user != null && !user.isEmpty() && pass != null && !pass.isEmpty()
+                        && path != null && path.toLowerCase(Locale.ROOT).endsWith("/get.php")) {
+                    String prefix = path.substring(0, path.length() - "/get.php".length());
+                    JSONObject source = new JSONObject();
+                    source.put("id", item.optString("id"));
+                    source.put("name", item.optString("name", "Lista IPTV"));
+                    source.put("server", uri.getScheme() + "://" + uri.getAuthority() + prefix);
+                    source.put("username", user);
+                    source.put("password", pass);
+                    return source;
+                }
+            }
+            throw new Exception("A lista ativa não disponibiliza o catálogo Xtream. Adiciona-a como Xtream Codes ou usa um endereço M3U Plus.");
+        }
+        throw new Exception("Não há uma lista IPTV ativa.");
+    }
+
+    private static String sourceKey(JSONObject source, String kind) {
+        return source.optString("id") + "|" + kind;
+    }
+
+    private static JSONArray requestArray(JSONObject source, String action, String categoryId) throws Exception {
+        String address = apiUrl(source, action, categoryId);
+        int maxResponse = categoryId == null && ("get_vod_streams".equals(action)
+                || "get_series".equals(action)) ? 15_000_000 : 50_000_000;
+        String response = download(address, maxResponse).trim();
+        if (response.startsWith("[")) return new JSONArray(response);
+        JSONObject root = new JSONObject(response);
+        JSONArray array = root.optJSONArray("data");
+        if (array != null) return array;
+        throw new Exception("O servidor Xtream não devolveu a lista de " + action + ".");
+    }
+
+    private static String apiUrl(JSONObject source, String action, String categoryId) {
+        String address = source.optString("server").replaceAll("/+$", "")
+                + "/player_api.php?username=" + Uri.encode(source.optString("username"))
+                + "&password=" + Uri.encode(source.optString("password"))
+                + "&action=" + Uri.encode(action);
+        if (categoryId != null && !categoryId.isEmpty() && !"__all__".equals(categoryId)) {
+            address += "&category_id=" + Uri.encode(categoryId);
+        }
+        return address;
+    }
+
+    private static String download(String address) throws Exception {
+        return download(address, 50_000_000);
+    }
+
+    private static String download(String address, int maxCharacters) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
+        connection.setRequestMethod("GET");
+        connection.setConnectTimeout(20_000);
+        connection.setReadTimeout(90_000);
+        connection.setInstanceFollowRedirects(true);
+        connection.setRequestProperty("User-Agent", "TugaIPTV/1.0 Android");
+        connection.setRequestProperty("Accept", "application/json");
+        try {
+            int status = connection.getResponseCode();
+            if (status < 200 || status >= 300) {
+                throw new Exception("O servidor da lista respondeu com o erro HTTP " + status + ".");
+            }
+            StringBuilder text = new StringBuilder();
+            try (InputStream input = connection.getInputStream();
+                 BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    text.append(line);
+                    if (text.length() > maxCharacters) {
+                        throw new Exception("O catálogo completo é demasiado grande para carregar de uma vez. Escolhe uma categoria para ver os títulos.");
+                    }
+                }
+            }
+            return text.toString();
+        } finally { connection.disconnect(); }
+    }
+
+    private static String readableError(Exception error) {
+        if (error instanceof java.net.UnknownHostException) return "Não foi possível encontrar o servidor da lista.";
+        if (error instanceof java.net.SocketTimeoutException) return "O servidor demorou demasiado a responder.";
+        if (error instanceof java.net.ConnectException) return "Não foi possível ligar ao servidor da lista.";
+        String message = error.getMessage();
+        return message == null || message.isEmpty() ? "Não foi possível carregar o catálogo." : message;
+    }
+}
