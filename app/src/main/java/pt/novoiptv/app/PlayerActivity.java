@@ -12,6 +12,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.media3.common.MediaItem;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -35,14 +36,10 @@ public class PlayerActivity extends Activity {
     public static final String EXTRA_STREAM_HEADERS = "stream_headers";
 
     private static final class QueueItem {
-        final String name;
-        final String streamUrl;
-        final Map<String, String> headers;
+        final IptvPlaylistLoader.Channel channel;
 
         QueueItem(IptvPlaylistLoader.Channel channel) {
-            name = channel.name;
-            streamUrl = channel.streamUrl;
-            headers = new HashMap<>(channel.headers);
+            this.channel = channel;
         }
     }
 
@@ -58,6 +55,7 @@ public class PlayerActivity extends Activity {
     private float uiScale = 1f;
     private String channelName;
     private TextView channelLabel;
+    private TextView favoriteTopAction;
     private final ArrayList<QueueItem> channelQueue = new ArrayList<>();
     private int currentChannelIndex = -1;
 
@@ -146,6 +144,10 @@ public class PlayerActivity extends Activity {
             action.setContentDescription(actionTitle);
             if ("Ecrã inteiro".equals(actionTitle)) {
                 action.setOnClickListener(v -> toggleFullscreen());
+            } else if ("Favoritos".equals(actionTitle)) {
+                favoriteTopAction = action;
+                refreshFavoriteIcon();
+                action.setOnClickListener(v -> toggleCurrentFavorite());
             } else {
                 action.setOnClickListener(v -> showMessage(actionTitle,
                         "Esta opção será ligada numa próxima etapa."));
@@ -241,9 +243,11 @@ public class PlayerActivity extends Activity {
         if (index < 0 || index >= channelQueue.size()) return;
         currentChannelIndex = index;
         QueueItem item = channelQueue.get(index);
-        channelName = item.name;
+        channelName = item.channel.name;
         if (channelLabel != null) channelLabel.setText(channelNumberAndName());
-        playStream(item.name, item.streamUrl, item.headers);
+        playStream(item.channel.name, item.channel.streamUrl, item.channel.headers);
+        UserMediaStore.addHistory(this, UserMediaStore.channelItem(item.channel));
+        refreshFavoriteIcon();
     }
 
     private void playStream(String name, String streamUrl, Map<String, String> headers) {
@@ -277,6 +281,27 @@ public class PlayerActivity extends Activity {
     private String channelNumberAndName() {
         int number = currentChannelIndex >= 0 ? currentChannelIndex + 1 : 1;
         return number + "   " + channelName;
+    }
+
+    private void toggleCurrentFavorite() {
+        if (currentChannelIndex < 0 || currentChannelIndex >= channelQueue.size()) {
+            Toast.makeText(this, "Abre um canal pela lista TV ao vivo primeiro.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        boolean added = UserMediaStore.toggleFavorite(this,
+                UserMediaStore.channelItem(channelQueue.get(currentChannelIndex).channel));
+        refreshFavoriteIcon();
+        Toast.makeText(this, added ? "Adicionado aos favoritos" : "Removido dos favoritos",
+                Toast.LENGTH_SHORT).show();
+    }
+
+    private void refreshFavoriteIcon() {
+        if (favoriteTopAction == null) return;
+        boolean favorite = currentChannelIndex >= 0 && currentChannelIndex < channelQueue.size()
+                && UserMediaStore.isFavorite(this,
+                UserMediaStore.channelItem(channelQueue.get(currentChannelIndex).channel));
+        favoriteTopAction.setText(favorite ? "♥" : "♡");
+        favoriteTopAction.setContentDescription(favorite ? "Remover dos favoritos" : "Adicionar aos favoritos");
     }
 
     private void toggleControls() {

@@ -429,11 +429,15 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams quickParams = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.MATCH_PARENT, 1);
         quickParams.rightMargin = dp(6);
-        quickRow.addView(shortcutButton("◴", "Alcançar", quickBg), quickParams);
+        View historyShortcut = shortcutButton("◴", "Alcançar", quickBg);
+        historyShortcut.setOnClickListener(v -> openSavedMedia(SavedMediaActivity.TAB_HISTORY));
+        quickRow.addView(historyShortcut, quickParams);
         LinearLayout.LayoutParams favoriteParams = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.MATCH_PARENT, 1);
         favoriteParams.leftMargin = dp(6);
-        quickRow.addView(shortcutButton("▣", "Favoritos", quickBg), favoriteParams);
+        View favoritesShortcut = shortcutButton("▣", "Favoritos", quickBg);
+        favoritesShortcut.setOnClickListener(v -> openSavedMedia(SavedMediaActivity.TAB_FAVORITES));
+        quickRow.addView(favoritesShortcut, favoriteParams);
 
         LinearLayout footer = new LinearLayout(this);
         footer.setGravity(Gravity.CENTER_VERTICAL);
@@ -524,6 +528,12 @@ public class MainActivity extends Activity {
 
     private void openPlaylists() {
         startActivity(new Intent(this, PlaylistActivity.class));
+    }
+
+    private void openSavedMedia(String tab) {
+        Intent intent = new Intent(this, SavedMediaActivity.class);
+        intent.putExtra(SavedMediaActivity.EXTRA_TAB, tab);
+        startActivity(intent);
     }
 
     private void syncForHome() {

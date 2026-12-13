@@ -17,6 +17,9 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -41,6 +44,14 @@ public class VideoLibraryActivity extends Activity {
     private LinearLayout gridRows;
     private TextView selectedCategoryTitle;
     private String[] categories;
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (categoryRows != null) {
+            renderCategories(categorySearch.getText().toString());
+            renderGrid(titleSearch.getText().toString());
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -185,8 +196,9 @@ public class VideoLibraryActivity extends Activity {
         for (String category : categories) {
             if (!category.toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT))) continue;
             int count = category.equals("Todo") ? sourceTitles().length
-                    : category.equals("Favorito") || category.startsWith("Retomar")
-                    || category.startsWith("Visualizado") ? 0 : countGenre(category);
+                    : category.equals("Favorito") ? storedCount(UserMediaStore.favorites(this))
+                    : category.startsWith("Retomar") || category.startsWith("Visualizado")
+                    ? storedCount(UserMediaStore.history(this)) : countGenre(category);
             TextView row = label(category + "   " + count, 11, WHITE, true);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(8), 0, dp(5), 0);
@@ -209,6 +221,14 @@ public class VideoLibraryActivity extends Activity {
     private void renderGrid(String query) {
         if (gridRows == null) return;
         gridRows.removeAllViews();
+        if (selectedCategory.equals("Favorito")) {
+            renderStoredItems(UserMediaStore.favorites(this), query);
+            return;
+        }
+        if (selectedCategory.startsWith("Retomar") || selectedCategory.startsWith("Visualizado")) {
+            renderStoredItems(UserMediaStore.history(this), query);
+            return;
+        }
         List<Integer> indices = new ArrayList<>();
         String[] titles = sourceTitles();
         String[] genres = sourceGenres();
@@ -246,6 +266,74 @@ public class VideoLibraryActivity extends Activity {
                 line.addView(new View(this), new LinearLayout.LayoutParams(0, dp(1), 1));
             }
         }
+    }
+
+    private int storedCount(JSONArray items) {
+        int count = 0;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item != null && kind.equals(item.optString("kind"))) count++;
+        }
+        return count;
+    }
+
+    private void renderStoredItems(JSONArray items, String query) {
+        List<JSONObject> matches = new ArrayList<>();
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null || !kind.equals(item.optString("kind"))) continue;
+            if (!item.optString("title").toLowerCase(Locale.ROOT)
+                    .contains(query.toLowerCase(Locale.ROOT))) continue;
+            matches.add(item);
+        }
+        if (matches.isEmpty()) {
+            TextView empty = label("Ainda não tens conteúdos nesta lista.", 13,
+                    Color.rgb(195, 197, 205), false);
+            empty.setPadding(dp(12), dp(14), dp(12), 0);
+            gridRows.addView(empty);
+            return;
+        }
+        for (int start = 0; start < matches.size(); start += 5) {
+            LinearLayout line = new LinearLayout(this);
+            LinearLayout.LayoutParams lineParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lineParams.bottomMargin = dp(8);
+            gridRows.addView(line, lineParams);
+            int end = Math.min(start + 5, matches.size());
+            for (int i = start; i < end; i++) {
+                JSONObject item = matches.get(i);
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setGravity(Gravity.CENTER);
+                card.setPadding(dp(7), dp(8), dp(7), dp(6));
+                card.setBackground(rounded(Color.rgb(31, 35, 54), dp(5)));
+                TextView title = label(item.optString("title"), 12, WHITE, true);
+                title.setGravity(Gravity.CENTER);
+                title.setMaxLines(3);
+                title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                card.addView(title, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+                TextView genre = label(item.optString("category", ""), 10, ACCENT, false);
+                genre.setGravity(Gravity.CENTER);
+                card.addView(genre);
+                card.setOnClickListener(v -> openDetails(item));
+                LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(0, dp(170), 1);
+                cardParams.leftMargin = dp(3);
+                cardParams.rightMargin = dp(3);
+                line.addView(card, cardParams);
+            }
+            for (int i = end - start; i < 5; i++) {
+                line.addView(new View(this), new LinearLayout.LayoutParams(0, dp(1), 1));
+            }
+        }
+    }
+
+    private void openDetails(JSONObject item) {
+        Intent intent = new Intent(this, VideoDetailActivity.class);
+        intent.putExtra(VideoDetailActivity.EXTRA_KIND, kind);
+        intent.putExtra(VideoDetailActivity.EXTRA_TITLE, item.optString("title"));
+        intent.putExtra(VideoDetailActivity.EXTRA_GENRE, item.optString("category", ""));
+        startActivity(intent);
     }
 
     private View posterCard(int index) {

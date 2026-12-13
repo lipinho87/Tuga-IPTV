@@ -56,6 +56,7 @@ public class LiveTvActivity extends Activity {
     private LinearLayout rightPanel;
     private ExoPlayer previewPlayer;
     private TextView previewStatus;
+    private TextView favoriteButton;
     private boolean showingGuide;
 
     @Override
@@ -210,6 +211,7 @@ public class LiveTvActivity extends Activity {
                 epgProgrammes.clear();
                 epgError = "";
                 loadingEpg = false;
+                UserMediaStore.addHistory(this, UserMediaStore.channelItem(channel));
                 renderChannels(channelSearch.getText().toString());
                 renderPreview();
             });
@@ -336,8 +338,13 @@ public class LiveTvActivity extends Activity {
             loadEpg();
             renderPreview();
         }), weightedButton());
-        buttons.addView(actionButton("♡  Favoritos", () -> showMessage(
-                "Favoritos", "Os favoritos serão guardados quando ligarmos a lista.")), weightedButton());
+        JSONObject savedChannel = UserMediaStore.channelItem(selectedChannel);
+        boolean isFavorite = UserMediaStore.isFavorite(this, savedChannel);
+        favoriteButton = actionButton(isFavorite ? "♥  Favoritos" : "♡  Favoritos", () -> {
+            boolean added = UserMediaStore.toggleFavorite(this, savedChannel);
+            favoriteButton.setText(added ? "♥  Nos favoritos" : "♡  Favoritos");
+        });
+        buttons.addView(favoriteButton, weightedButton());
         buttons.addView(actionButton("▣  Bloquear", () -> showMessage(
                 "Bloquear canal", "O controlo parental será configurado numa próxima etapa.")), weightedButton());
         buttons.addView(actionButton("⛶  Ecrã inteiro", this::openPlayer), weightedButton());
@@ -525,6 +532,9 @@ public class LiveTvActivity extends Activity {
                 activePlaylistName = result.playlistName;
                 channels.addAll(result.channels);
                 selectedChannel = channels.isEmpty() ? null : channels.get(0);
+                if (selectedChannel != null) {
+                    UserMediaStore.addHistory(this, UserMediaStore.channelItem(selectedChannel));
+                }
             } else {
                 activePlaylist = null;
                 selectedChannel = null;

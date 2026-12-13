@@ -13,6 +13,8 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import org.json.JSONObject;
+
 import java.util.Locale;
 
 public class VideoDetailActivity extends Activity {
@@ -53,6 +55,9 @@ public class VideoDetailActivity extends Activity {
             buildEmptyScreen();
             return;
         }
+        JSONObject media = UserMediaStore.videoItem(kind, title, genre);
+        favorite = UserMediaStore.isFavorite(this, media);
+        UserMediaStore.addHistory(this, media);
         buildScreen();
     }
 
@@ -160,9 +165,10 @@ public class VideoDetailActivity extends Activity {
         LinearLayout.LayoutParams trailerParams = new LinearLayout.LayoutParams(dp(100), dp(36));
         trailerParams.leftMargin = dp(8);
         actions.addView(trailer, trailerParams);
-        favoriteButton = action("♡  Favoritos");
+        favoriteButton = action(favorite ? "♥  Nos favoritos" : "♡  Favoritos");
         favoriteButton.setOnClickListener(v -> {
-            favorite = !favorite;
+            favorite = UserMediaStore.toggleFavorite(this,
+                    UserMediaStore.videoItem(kind, title, genre));
             favoriteButton.setText(favorite ? "♥  Nos favoritos" : "♡  Favoritos");
         });
         LinearLayout.LayoutParams favoriteParams = new LinearLayout.LayoutParams(dp(132), dp(36));
