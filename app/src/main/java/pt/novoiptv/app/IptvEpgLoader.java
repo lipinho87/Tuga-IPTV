@@ -77,12 +77,12 @@ final class IptvEpgLoader {
 
     private static List<Programme> loadXtream(IptvPlaylistLoader.Result playlist,
                                                IptvPlaylistLoader.Channel channel) throws Exception {
-        if (channel.epgId == null || channel.epgId.isEmpty()) {
-            throw new Exception("Este canal não tem um identificador EPG no servidor Xtream.");
+        if (channel.streamId == null || channel.streamId.isEmpty()) {
+            throw new Exception("Este canal não tem um identificador de transmissão Xtream.");
         }
         String base = playlist.server.replaceAll("/+$", "") + "/player_api.php?username="
                 + Uri.encode(playlist.username) + "&password=" + Uri.encode(playlist.password)
-                + "&action=get_short_epg&stream_id=" + Uri.encode(channel.epgId) + "&limit=20";
+                + "&action=get_short_epg&stream_id=" + Uri.encode(channel.streamId) + "&limit=20";
         JSONArray entries = new JSONArray(downloadText(base));
         List<Programme> programmes = new ArrayList<>();
         long now = System.currentTimeMillis();

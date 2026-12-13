@@ -35,15 +35,17 @@ final class IptvPlaylistLoader {
         final String streamUrl;
         final String logoUrl;
         final String epgId;
+        final String streamId;
         final Map<String, String> headers;
 
         Channel(String name, String category, String streamUrl, String logoUrl,
-                String epgId, Map<String, String> headers) {
+                String epgId, String streamId, Map<String, String> headers) {
             this.name = name;
             this.category = category;
             this.streamUrl = streamUrl;
             this.logoUrl = logoUrl;
             this.epgId = epgId;
+            this.streamId = streamId;
             this.headers = new HashMap<>(headers);
         }
     }
@@ -157,7 +159,7 @@ final class IptvPlaylistLoader {
                 } catch (JSONException ignored) { }
             } else if (!line.startsWith("#") && isStreamUrl(line)) {
                 channels.add(new Channel(name.isEmpty() ? "Canal " + (channels.size() + 1) : name,
-                        category.isEmpty() ? "Outros" : category, line, logo, epgId, headers));
+                        category.isEmpty() ? "Outros" : category, line, logo, epgId, "", headers));
                 if (channels.size() >= MAX_CHANNELS) break;
                 name = "";
                 category = "";
@@ -214,9 +216,9 @@ final class IptvPlaylistLoader {
             String streamUrl = server + "/" + Uri.encode(username) + "/" + Uri.encode(password)
                     + "/" + Uri.encode(streamId) + "." + Uri.encode(extension);
             String epgId = stream.optString("epg_channel_id", "");
-            if (epgId.isEmpty()) epgId = streamId;
             channels.add(new Channel(title, group == null || group.isEmpty() ? "Outros" : group,
-                    streamUrl, stream.optString("stream_icon", ""), epgId, new HashMap<>()));
+                    streamUrl, stream.optString("stream_icon", ""), epgId, streamId,
+                    new HashMap<>()));
         }
         if (channels.isEmpty()) throw new Exception("O servidor Xtream não devolveu canais ao vivo para estas credenciais.");
         return new Result(item.optString("name", "Lista Xtream"), channels, "xtream", "",
