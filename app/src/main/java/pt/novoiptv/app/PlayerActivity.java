@@ -1,6 +1,7 @@
 package pt.novoiptv.app;
 
 import android.app.Activity;
+import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -9,8 +10,10 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
+import android.media.AudioManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -60,6 +63,7 @@ public class PlayerActivity extends Activity {
     private String channelName;
     private TextView channelLabel;
     private TextView favoriteTopAction;
+    private AudioManager audioManager;
     private final ArrayList<QueueItem> channelQueue = new ArrayList<>();
     private int currentChannelIndex = -1;
 
@@ -143,12 +147,16 @@ public class PlayerActivity extends Activity {
     }
 
     private View buildOverlay() {
-        LinearLayout overlay = new LinearLayout(this);
-        overlay.setOrientation(LinearLayout.VERTICAL);
-        overlay.setPadding(dp(18), dp(12), dp(18), dp(10));
+        FrameLayout overlay = new FrameLayout(this);
         overlay.setBackground(new android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0x99000000, 0x00000000, 0x00000000, 0xCC000000}));
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(18), dp(12), dp(18), dp(10));
+        overlay.addView(content, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
@@ -181,13 +189,13 @@ public class PlayerActivity extends Activity {
             actionParams.leftMargin = dp(6);
             top.addView(action, actionParams);
         }
-        overlay.addView(top, new LinearLayout.LayoutParams(
+        content.addView(top, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(44)));
 
         FrameLayout center = new FrameLayout(this);
         LinearLayout.LayoutParams centerParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
-        overlay.addView(center, centerParams);
+        content.addView(center, centerParams);
 
         LinearLayout playback = new LinearLayout(this);
         playback.setGravity(Gravity.CENTER);
@@ -227,8 +235,96 @@ public class PlayerActivity extends Activity {
         TextView resolution = label("  ·  Qualidade indisponível", 11, Color.WHITE, false);
         status.addView(resolution);
         bottom.addView(status);
-        overlay.addView(bottom);
+        content.addView(bottom);
+
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        addSideSlider(overlay, true);
+        addSideSlider(overlay, false);
         return overlay;
+    }
+
+    private void addSideSlider(FrameLayout overlay, boolean volume) {
+        LinearLayout side = new LinearLayout(this);
+        side.setOrientation(LinearLayout.VERTICAL);
+        side.setGravity(Gravity.CENTER_HORIZONTAL);
+        side.setPadding(dp(5), dp(9), dp(5), dp(9));
+        side.setBackground(rounded(0x66000000, dp(22)));
+
+        TextView icon = control(volume ? "♪" : "☼", 20, false);
+        icon.setContentDescription(volume ? "Volume" : "Brilho do ecrã");
+        side.addView(icon, new LinearLayout.LayoutParams(dp(38), dp(34)));
+
+        TextView value = label("", 10, Color.WHITE, false);
+        value.setGravity(Gravity.CENTER);
+        side.addView(value, new LinearLayout.LayoutParams(dp(38), dp(20)));
+
+        SeekBar slider = new SeekBar(this);
+        slider.setMax(100);
+        slider.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
+        slider.setThumbTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
+        FrameLayout sliderBox = new FrameLayout(this);
+        int sliderLength = dp(172);
+        FrameLayout.LayoutParams rotatedParams = new FrameLayout.LayoutParams(sliderLength,
+                dp(34), Gravity.CENTER);
+        slider.setRotation(270f);
+        sliderBox.addView(slider, rotatedParams);
+        side.addView(sliderBox, new LinearLayout.LayoutParams(dp(42), sliderLength));
+
+        if (volume) {
+            int maxVolume = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+            int currentVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+            slider.setProgress(Math.round(currentVolume * 100f / maxVolume));
+            value.setText(slider.getProgress() + "%");
+            slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    value.setText(progress + "%");
+                    if (fromUser) {
+                        int streamMax = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                        int streamVolume = Math.round(progress * streamMax / 100f);
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, streamVolume, 0);
+                    }
+                }
+                @Override public void onStartTrackingTouch(SeekBar seekBar) { }
+                @Override public void onStopTrackingTouch(SeekBar seekBar) { }
+            });
+        } else {
+            slider.setProgress(getInitialBrightnessProgress());
+            value.setText(slider.getProgress() + "%");
+            slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    value.setText(progress + "%");
+                    if (fromUser) setWindowBrightness(progress);
+                }
+                @Override public void onStartTrackingTouch(SeekBar seekBar) { }
+                @Override public void onStopTrackingTouch(SeekBar seekBar) { }
+            });
+        }
+
+        FrameLayout.LayoutParams sideParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                (volume ? Gravity.LEFT : Gravity.RIGHT) | Gravity.CENTER_VERTICAL);
+        sideParams.leftMargin = dp(8);
+        sideParams.rightMargin = dp(8);
+        overlay.addView(side, sideParams);
+    }
+
+    private int getInitialBrightnessProgress() {
+        float brightness = getWindow().getAttributes().screenBrightness;
+        if (brightness < 0f) {
+            try {
+                brightness = android.provider.Settings.System.getInt(getContentResolver(),
+                        android.provider.Settings.System.SCREEN_BRIGHTNESS) / 255f;
+            } catch (Exception ignored) {
+                brightness = 0.5f;
+            }
+        }
+        return Math.max(1, Math.min(100, Math.round(brightness * 100f)));
+    }
+
+    private void setWindowBrightness(int progress) {
+        WindowManager.LayoutParams params = getWindow().getAttributes();
+        params.screenBrightness = Math.max(0.01f, progress / 100f);
+        getWindow().setAttributes(params);
     }
 
     private TextView control(String text, int size, boolean circular) {
