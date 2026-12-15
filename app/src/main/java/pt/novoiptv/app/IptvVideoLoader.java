@@ -82,6 +82,15 @@ final class IptvVideoLoader {
         boolean isFresh() { return System.currentTimeMillis() - savedAt < CACHE_TTL_MS; }
     }
 
+    private static final class ItemsLoadResult {
+        final List<Media> items;
+        final String error;
+        ItemsLoadResult(List<Media> items, String error) {
+            this.items = items;
+            this.error = error;
+        }
+    }
+
     private IptvVideoLoader() { }
 
     static void loadCategories(Context context, String kind, Callback<List<Category>> callback) {
@@ -147,45 +156,103 @@ final class IptvVideoLoader {
                     if (diskCache.isFresh()) return;
                 }
                 if (result == null || diskCache != null) {
-                    boolean series = "Série".equals(kind);
-                    String action = series ? "get_series" : "get_vod_streams";
-                    JSONArray array = requestArray(source, action,
-                            "__all__".equals(categoryId) ? null : categoryId);
-                    Map<String, String> categories = new ConcurrentHashMap<>();
-                    for (Category category : CATEGORY_CACHE.getOrDefault(sourceKey(source, kind),
-                            Collections.emptyList())) categories.put(category.id, category.name);
-                    String server = source.optString("server").replaceAll("/+$", "");
-                    String user = Uri.encode(source.optString("username"));
-                    String pass = Uri.encode(source.optString("password"));
-                    result = new ArrayList<>();
-                    for (int i = 0; i < array.length(); i++) {
-                        JSONObject item = array.optJSONObject(i);
-                        if (item == null) continue;
-                        String id = item.optString(series ? "series_id" : "stream_id", "");
-                        String title = item.optString("name", "").trim();
-                        if (id.isEmpty() || title.isEmpty()) continue;
-                        String groupId = item.optString("category_id", "");
-                        String extension = item.optString("container_extension", series ? "mp4" : "mp4");
-                        if (extension.isEmpty()) extension = "mp4";
-                        String url = series ? "" : server + "/movie/" + user + "/" + pass + "/"
-                                + Uri.encode(id) + "." + Uri.encode(extension);
-                        float rating = (float) item.optDouble("rating", 0d);
-                        result.add(new Media(id, title, kind, groupId,
-                                categories.getOrDefault(groupId, "Outros"),
-                                item.optString(series ? "cover" : "stream_icon", ""),
-                                item.optString("plot", ""), url, extension, rating));
+                    if ("__all__".equals(categoryId)) {
+                        ItemsLoadResult allItems = loadAllItemsByCategory(app, source, kind);
+                        result = allItems.items;
+                        if (error == null) error = allItems.error;
+                    } else {
+                        boolean series = "Série".equals(kind);
+                        String action = series ? "get_series" : "get_vod_streams";
+                        JSONArray array = requestArray(source, action, categoryId);
+                        result = parseRemoteItems(array, source, kind);
                     }
                     MEDIA_CACHE.put(key, result);
-                    JSONArray cacheData = serializeMedia(result);
-                    CACHE_EXECUTOR.execute(() -> writeCache(app, "items|" + key, cacheData));
+                    if (!"__all__".equals(categoryId)) {
+                        JSONArray cacheData = serializeMedia(result);
+                        CACHE_EXECUTOR.execute(() -> writeCache(app, "items|" + key, cacheData));
+                    }
                 }
             } catch (Exception exception) {
-                if (result == null) error = readableError(exception);
+                if (error == null) error = readableError(exception);
             }
             List<Media> loaded = result;
             String failure = error;
             MAIN.post(() -> callback.onLoaded(loaded, failure));
         });
+    }
+
+    private static ItemsLoadResult loadAllItemsByCategory(Context context, JSONObject source,
+                                                          String kind) throws Exception {
+        List<Category> categories = CATEGORY_CACHE.getOrDefault(sourceKey(source, kind),
+                Collections.emptyList());
+        if (categories.isEmpty()) {
+            String categoryAction = "Série".equals(kind)
+                    ? "get_series_categories" : "get_vod_categories";
+            categories = parseCategories(requestArray(source, categoryAction, null));
+            CATEGORY_CACHE.put(sourceKey(source, kind), categories);
+        }
+
+        List<Media> allItems = new ArrayList<>();
+        String firstError = null;
+        for (Category category : categories) {
+            String categoryKey = sourceKey(source, kind) + "|" + category.id;
+            List<Media> cached = MEDIA_CACHE.get(categoryKey);
+            CacheRecord diskCache = null;
+            if (cached == null) {
+                diskCache = readCache(context, "items|" + categoryKey);
+                if (diskCache != null) {
+                    cached = parseMedia(diskCache.data);
+                    MEDIA_CACHE.put(categoryKey, cached);
+                }
+            }
+            if (diskCache != null && diskCache.isFresh()) {
+                allItems.addAll(cached);
+                continue;
+            }
+
+            try {
+                String action = "Série".equals(kind) ? "get_series" : "get_vod_streams";
+                JSONArray array = requestArray(source, action, category.id);
+                List<Media> categoryItems = parseRemoteItems(array, source, kind);
+                MEDIA_CACHE.put(categoryKey, categoryItems);
+                allItems.addAll(categoryItems);
+                JSONArray cacheData = serializeMedia(categoryItems);
+                CACHE_EXECUTOR.execute(() -> writeCache(context, "items|" + categoryKey, cacheData));
+            } catch (Exception exception) {
+                if (cached != null) allItems.addAll(cached);
+                if (firstError == null) firstError = readableError(exception);
+            }
+        }
+        return new ItemsLoadResult(allItems, firstError);
+    }
+
+    private static List<Media> parseRemoteItems(JSONArray array, JSONObject source, String kind) {
+        boolean series = "Série".equals(kind);
+        Map<String, String> categories = new ConcurrentHashMap<>();
+        for (Category category : CATEGORY_CACHE.getOrDefault(sourceKey(source, kind),
+                Collections.emptyList())) categories.put(category.id, category.name);
+        String server = source.optString("server").replaceAll("/+$", "");
+        String user = Uri.encode(source.optString("username"));
+        String pass = Uri.encode(source.optString("password"));
+        List<Media> result = new ArrayList<>();
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject item = array.optJSONObject(i);
+            if (item == null) continue;
+            String id = item.optString(series ? "series_id" : "stream_id", "");
+            String title = item.optString("name", "").trim();
+            if (id.isEmpty() || title.isEmpty()) continue;
+            String groupId = item.optString("category_id", "");
+            String extension = item.optString("container_extension", "mp4");
+            if (extension.isEmpty()) extension = "mp4";
+            String url = series ? "" : server + "/movie/" + user + "/" + pass + "/"
+                    + Uri.encode(id) + "." + Uri.encode(extension);
+            float rating = (float) item.optDouble("rating", 0d);
+            result.add(new Media(id, title, kind, groupId,
+                    categories.getOrDefault(groupId, "Outros"),
+                    item.optString(series ? "cover" : "stream_icon", ""),
+                    item.optString("plot", ""), url, extension, rating));
+        }
+        return result;
     }
 
     private static List<Category> parseCategories(JSONArray array) {
