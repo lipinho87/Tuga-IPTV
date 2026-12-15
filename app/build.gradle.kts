@@ -2,7 +2,8 @@ plugins {
     id("com.android.application")
 }
 
-val tugaApiBaseUrl = (project.findProperty("tugaApiBaseUrl") as String? ?: "")
+val tugaApiBaseUrl = (project.findProperty("tugaApiBaseUrl") as String?
+    ?: "https://tugaiptv-portal.tugaiptv.workers.dev")
     .trim().trimEnd('/')
 
 android {

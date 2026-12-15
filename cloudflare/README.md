@@ -2,6 +2,10 @@
 
 Esta configuração publica os ficheiros em `../site`, serve a API pelo Worker e guarda dispositivos, sessões e listas numa base Cloudflare D1. O serviço local em `../service` continua disponível para desenvolvimento.
 
+## Portal publicado
+
+O portal está publicado em <https://tugaiptv-portal.tugaiptv.workers.dev>. A aplicação Android usa este endereço como serviço predefinido; também pode ser configurado no ecrã inicial através de **Configurar website**.
+
 ## Preparar a conta e a base de dados
 
 É necessária uma conta Cloudflare gratuita. Não é necessário comprar um domínio: o Worker recebe um endereço `workers.dev`.
