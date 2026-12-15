@@ -1,0 +1,64 @@
+# Publicar o portal TugaIPTV gratuitamente na Cloudflare
+
+Esta configuração publica os ficheiros em `../site`, serve a API pelo Worker e guarda dispositivos, sessões e listas numa base Cloudflare D1. O serviço local em `../service` continua disponível para desenvolvimento.
+
+## Preparar a conta e a base de dados
+
+É necessária uma conta Cloudflare gratuita. Não é necessário comprar um domínio: o Worker recebe um endereço `workers.dev`.
+
+Na pasta `cloudflare`, executa:
+
+```powershell
+npm install
+npx wrangler login
+npx wrangler d1 create tugaiptv
+```
+
+O comando da base de dados mostra o `database_id`. Substitui `SUBSTITUIR_PELO_ID_DA_BASE_D1` por esse valor em `wrangler.jsonc`.
+
+## Criar o segredo
+
+O segredo protege os dados Xtream e as chaves dos dispositivos. Gera-o e guarda uma cópia segura: a mesma chave tem de ser mantida nas futuras publicações.
+
+```powershell
+$tugaSecret = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$tugaSecret | npx wrangler secret put TUGA_ENCRYPTION_KEY
+Remove-Variable tugaSecret
+```
+
+Se precisares de publicar novamente, configura o mesmo segredo; não geres outro. Alterá-lo sem migrar os dados impede desencriptar listas guardadas e validar chaves existentes.
+
+## Migrar a base de dados e publicar
+
+```powershell
+npx wrangler d1 migrations apply tugaiptv --remote
+npx wrangler deploy
+```
+
+O endereço será mostrado no fim do `deploy`, normalmente `https://tugaiptv-portal.<conta>.workers.dev`. Testa `https://<endereço>/api/health`; deve responder `{"ok":true,"service":"TugaIPTV"}`.
+
+Na aplicação, abre **Configurar website** e guarda esse endereço. A sincronização do site e da app usa a mesma API e base de dados.
+
+## Desenvolvimento local
+
+Cria `cloudflare/.dev.vars` (não é enviado ao Git) com um segredo de teste base64 de 32 bytes:
+
+```text
+TUGA_ENCRYPTION_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+```
+
+Depois executa:
+
+```powershell
+npm run db:migrate:local
+npx wrangler dev
+```
+
+O Wrangler fornece bindings locais para D1 e os ficheiros do portal. A base local é separada da base publicada.
+
+## Notas de segurança e dados
+
+- Não coloques `TUGA_ENCRYPTION_KEY` no repositório, no `wrangler.jsonc` nem em mensagens. Usa `wrangler secret`.
+- A base D1 criada pela Cloudflare começa vazia. Os dispositivos autenticados depois da publicação registam-se no primeiro acesso; listas que só existam na base local não são copiadas automaticamente.
+- As chaves de dispositivo são guardadas como HMAC com segredo do serviço; os dados Xtream/M3U são cifrados com AES-GCM.
+- O plano gratuito tem limites diários de pedidos e operações D1. Se esses limites forem excedidos, a API pode parar até ao reset diário.

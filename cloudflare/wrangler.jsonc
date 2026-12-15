@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tugaiptv-portal",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-15",
+  "workers_dev": true,
+  "assets": {
+    "directory": "../site",
+    "binding": "ASSETS"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tugaiptv",
+      "database_id": "5c15b537-bc91-440e-a9ca-ef6f3e83497a",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

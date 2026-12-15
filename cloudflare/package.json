@@ -1,0 +1,19 @@
+{
+  "name": "tugaiptv-cloudflare",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:create": "wrangler d1 create tugaiptv",
+    "db:migrate:local": "wrangler d1 migrations apply tugaiptv --local",
+    "db:migrate:remote": "wrangler d1 migrations apply tugaiptv --remote"
+  },
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261208.1": true
+  }
+}
