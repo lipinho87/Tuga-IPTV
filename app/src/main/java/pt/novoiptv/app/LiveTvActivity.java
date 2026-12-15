@@ -62,6 +62,7 @@ public class LiveTvActivity extends Activity {
     private LinearLayout rightPanel;
     private ExoPlayer previewPlayer;
     private TextView previewStatus;
+    private TextView previewProgramme;
     private TextView favoriteButton;
     private boolean showingGuide;
 
@@ -84,6 +85,7 @@ public class LiveTvActivity extends Activity {
             selectedChannel = channels.isEmpty() ? null : channels.get(0);
         }
         buildScreen();
+        if (selectedChannel != null) loadEpg();
         if (cached == null) {
             loadActivePlaylist();
         } else {
@@ -94,9 +96,13 @@ public class LiveTvActivity extends Activity {
                 channels.clear();
                 channels.addAll(result.channels);
                 selectedChannel = channels.isEmpty() ? null : channels.get(0);
+                epgProgrammes.clear();
+                epgError = "";
+                loadingEpg = false;
                 renderCategories(categorySearch.getText().toString());
                 renderChannels(channelSearch.getText().toString());
                 renderPreview();
+                loadEpg();
             });
         }
     }
@@ -280,6 +286,7 @@ public class LiveTvActivity extends Activity {
                 UserMediaStore.addHistory(this, UserMediaStore.channelItem(channel));
                 updateSelectedChannelRow();
                 renderPreview();
+                loadEpg();
             });
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dp(28));
@@ -394,12 +401,14 @@ public class LiveTvActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.42f));
         TextView channelTitle = label("▶  " + selectedChannel.name, 16, ACCENT, true);
         details.addView(channelTitle);
-        TextView programme = label(previewProgrammeText(), 12,
+        previewProgramme = label(previewProgrammeText(), 13,
                 Color.rgb(235, 235, 238), false);
+        previewProgramme.setMaxLines(3);
+        previewProgramme.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams programmeParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
         programmeParams.topMargin = dp(5);
-        details.addView(programme, programmeParams);
+        details.addView(previewProgramme, programmeParams);
 
         LinearLayout buttons = new LinearLayout(this);
         buttons.setGravity(Gravity.CENTER_VERTICAL);
@@ -407,8 +416,8 @@ public class LiveTvActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(32)));
         buttons.addView(actionButton("EPG", () -> {
             showingGuide = true;
-            loadEpg();
-            renderPreview();
+            if (epgProgrammes.isEmpty() && !loadingEpg) loadEpg();
+            else renderPreview();
         }), weightedButton());
         JSONObject savedChannel = UserMediaStore.channelItem(selectedChannel);
         boolean isFavorite = UserMediaStore.isFavorite(this, savedChannel);
@@ -495,25 +504,43 @@ public class LiveTvActivity extends Activity {
 
     private void loadEpg() {
         if (selectedChannel == null || loadingEpg) return;
+        IptvPlaylistLoader.Channel requestedChannel = selectedChannel;
+        IptvPlaylistLoader.Result requestedPlaylist = activePlaylist;
         loadingEpg = true;
         epgError = "";
-        renderPreview();
-        IptvEpgLoader.load(activePlaylist, selectedChannel, (programmes, error) -> {
+        updatePreviewProgramme();
+        if (showingGuide) renderPreview();
+        IptvEpgLoader.load(requestedPlaylist, requestedChannel, (programmes, error) -> {
+            if (selectedChannel != requestedChannel) return;
             loadingEpg = false;
             epgProgrammes.clear();
             if (programmes != null) epgProgrammes.addAll(programmes);
             epgError = error == null ? "" : error;
             if (showingGuide) renderPreview();
+            else updatePreviewProgramme();
         });
     }
 
     private String previewProgrammeText() {
         if (loadingEpg) return "A carregar programação…";
         if (!epgProgrammes.isEmpty()) {
-            IptvEpgLoader.Programme programme = epgProgrammes.get(0);
-            return formatProgrammeTime(programme) + "  ·  " + programme.title;
+            long now = System.currentTimeMillis();
+            IptvEpgLoader.Programme current = epgProgrammes.get(0);
+            String state = current.startMillis > now ? "A SEGUIR" : "NO AR";
+            StringBuilder summary = new StringBuilder(state).append("  ·  ")
+                    .append(formatProgrammeTime(current)).append("  ·  ").append(current.title);
+            if (epgProgrammes.size() > 1 && current.startMillis <= now) {
+                IptvEpgLoader.Programme next = epgProgrammes.get(1);
+                summary.append("\nA seguir: ").append(formatProgrammeTime(next))
+                        .append("  ·  ").append(next.title);
+            }
+            return summary.toString();
         }
-        return epgError.isEmpty() ? "Toca em EPG para carregar a programação" : epgError;
+        return epgError.isEmpty() ? "Ainda não há informação EPG para este canal." : epgError;
+    }
+
+    private void updatePreviewProgramme() {
+        if (previewProgramme != null) previewProgramme.setText(previewProgrammeText());
     }
 
     private String formatProgrammeTime(IptvEpgLoader.Programme programme) {
@@ -586,6 +613,7 @@ public class LiveTvActivity extends Activity {
             previewPlayer = null;
         }
         previewStatus = null;
+        previewProgramme = null;
     }
 
     @Override
@@ -630,6 +658,7 @@ public class LiveTvActivity extends Activity {
             renderCategories(categorySearch.getText().toString());
             renderChannels(channelSearch.getText().toString());
             renderPreview();
+            if (selectedChannel != null) loadEpg();
         });
         load.run();
     }
