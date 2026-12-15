@@ -30,6 +30,11 @@ import java.util.concurrent.Executors;
 
 final class IptvVideoLoader {
     interface Callback<T> { void onLoaded(T result, String error); }
+    interface CatalogProgressCallback { void onProgress(String kind, int completed, int total); }
+    interface CatalogPreloadCallback {
+        void onLoaded(List<Media> movies, String moviesError,
+                      List<Media> series, String seriesError);
+    }
 
     static final class Category {
         final String id;
@@ -93,6 +98,41 @@ final class IptvVideoLoader {
 
     private IptvVideoLoader() { }
 
+    static void preloadAll(Context context, CatalogPreloadCallback callback) {
+        preloadAll(context, null, callback);
+    }
+
+    static void preloadAll(Context context, CatalogProgressCallback progress,
+                           CatalogPreloadCallback callback) {
+        Context app = context.getApplicationContext();
+        preloadCatalog(app, "Filmes", progress, (movies, moviesError) -> {
+            preloadCatalog(app, "Série", progress, (series, seriesError) ->
+                    callback.onLoaded(movies, moviesError, series, seriesError));
+        });
+    }
+
+    private static void preloadCatalog(Context context, String kind,
+                                       CatalogProgressCallback progress,
+                                       Callback<List<Media>> callback) {
+        loadCategories(context, kind, (categories, categoryError) -> {
+            if (categoryError != null) {
+                callback.onLoaded(null, categoryError);
+                return;
+            }
+            int total = categories == null ? 0 : categories.size();
+            reportCatalogProgress(progress, kind, 0, total);
+            loadItemsInternal(context, kind, "__all__", (items, error) -> {
+                reportCatalogProgress(progress, kind, total, total);
+                callback.onLoaded(items, error);
+            }, progress);
+        });
+    }
+
+    private static void reportCatalogProgress(CatalogProgressCallback progress, String kind,
+                                              int completed, int total) {
+        if (progress != null) MAIN.post(() -> progress.onProgress(kind, completed, total));
+    }
+
     static void loadCategories(Context context, String kind, Callback<List<Category>> callback) {
         Context app = context.getApplicationContext();
         EXECUTOR.execute(() -> {
@@ -134,6 +174,12 @@ final class IptvVideoLoader {
 
     static void loadItems(Context context, String kind, String categoryId,
                           Callback<List<Media>> callback) {
+        loadItemsInternal(context, kind, categoryId, callback, null);
+    }
+
+    private static void loadItemsInternal(Context context, String kind, String categoryId,
+                                          Callback<List<Media>> callback,
+                                          CatalogProgressCallback progress) {
         Context app = context.getApplicationContext();
         EXECUTOR.execute(() -> {
             List<Media> result = null;
@@ -157,7 +203,7 @@ final class IptvVideoLoader {
                 }
                 if (result == null || diskCache != null) {
                     if ("__all__".equals(categoryId)) {
-                        ItemsLoadResult allItems = loadAllItemsByCategory(app, source, kind);
+                        ItemsLoadResult allItems = loadAllItemsByCategory(app, source, kind, progress);
                         result = allItems.items;
                         if (error == null) error = allItems.error;
                     } else {
@@ -182,7 +228,8 @@ final class IptvVideoLoader {
     }
 
     private static ItemsLoadResult loadAllItemsByCategory(Context context, JSONObject source,
-                                                          String kind) throws Exception {
+                                                          String kind,
+                                                          CatalogProgressCallback progress) throws Exception {
         List<Category> categories = CATEGORY_CACHE.getOrDefault(sourceKey(source, kind),
                 Collections.emptyList());
         if (categories.isEmpty()) {
@@ -194,6 +241,8 @@ final class IptvVideoLoader {
 
         List<Media> allItems = new ArrayList<>();
         String firstError = null;
+        int completed = 0;
+        int total = categories.size();
         for (Category category : categories) {
             String categoryKey = sourceKey(source, kind) + "|" + category.id;
             List<Media> cached = MEDIA_CACHE.get(categoryKey);
@@ -207,6 +256,7 @@ final class IptvVideoLoader {
             }
             if (diskCache != null && diskCache.isFresh()) {
                 allItems.addAll(cached);
+                reportCatalogProgress(progress, kind, ++completed, total);
                 continue;
             }
 
@@ -222,6 +272,7 @@ final class IptvVideoLoader {
                 if (cached != null) allItems.addAll(cached);
                 if (firstError == null) firstError = readableError(exception);
             }
+            reportCatalogProgress(progress, kind, ++completed, total);
         }
         return new ItemsLoadResult(allItems, firstError);
     }

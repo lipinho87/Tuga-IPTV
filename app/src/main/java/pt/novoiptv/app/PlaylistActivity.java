@@ -7,13 +7,18 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -40,6 +45,13 @@ public class PlaylistActivity extends Activity {
     private EditText serverInput;
     private EditText usernameInput;
     private EditText passwordInput;
+    private View playlistScreen;
+    private FrameLayout loadingScreen;
+    private TextView loadingMessage;
+    private TextView loadingPercent;
+    private ProgressBar loadingProgress;
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private int loadingProgressValue;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -106,6 +118,7 @@ public class PlaylistActivity extends Activity {
         scroll.addView(playlistRows);
         page.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        playlistScreen = page;
         setContentView(page);
         renderPlaylists();
     }
@@ -334,7 +347,8 @@ public class PlaylistActivity extends Activity {
             SharedPreferences.Editor editor = prefs().edit().putString(ITEMS, playlists.toString());
             editor.putString(ACTIVE, playlist.getString("id"));
             editor.apply();
-            Toast.makeText(this, "Lista guardada; a carregar em segundo plano…", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Lista guardada; a carregar canais, filmes e séries…",
+                    Toast.LENGTH_SHORT).show();
             renderPlaylists();
             // Close the add form after saving.
             finishAddDialog();
@@ -385,16 +399,131 @@ public class PlaylistActivity extends Activity {
     }
 
     private void preloadActivePlaylist(boolean reportResult) {
+        if (reportResult) showLoadingScreen();
+        updateLoadingScreen(5, "A carregar canais de TV ao vivo…");
         IptvPlaylistLoader.preloadActive(this, (result, error) -> {
-            if (!reportResult) return;
-            if (result != null && error == null) {
-                Toast.makeText(this, "Lista carregada: " + result.channels.size()
-                        + " canais de TV ao vivo", Toast.LENGTH_LONG).show();
-            } else if (error != null && !error.isEmpty()) {
-                Toast.makeText(this, "Não foi possível carregar a lista: " + error,
-                        Toast.LENGTH_LONG).show();
-            }
+            updateLoadingScreen(25, "A carregar filmes…");
+            IptvVideoLoader.preloadAll(this, this::updateCatalogProgress,
+                    (movies, moviesError, series, seriesError) -> {
+                        if (isFinishing()) return;
+                        int channelCount = result == null ? 0 : result.channels.size();
+                        String summary = "Carregados " + channelCount + " canais, "
+                                + (movies == null ? 0 : movies.size()) + " filmes e "
+                                + (series == null ? 0 : series.size()) + " séries.";
+                        String failure = error;
+                        if (failure == null || failure.isEmpty()) {
+                            failure = moviesError != null ? moviesError : seriesError;
+                        }
+                        boolean m3uWithoutCatalog = failure != null
+                                && failure.contains("não disponibiliza o catálogo Xtream");
+                        String message = m3uWithoutCatalog
+                                ? "Carregados " + channelCount + " canais. Esta lista não fornece "
+                                + "um catálogo Xtream de filmes e séries."
+                                : failure == null || failure.isEmpty() ? summary
+                                : "Carregamento parcial. " + summary + " " + failure;
+                        updateLoadingScreen(100, message);
+                        if (reportResult) {
+                            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+                            uiHandler.postDelayed(this::hideLoadingScreen, 1_200);
+                        }
+                    });
         });
+    }
+
+    private void updateCatalogProgress(String kind, int completed, int total) {
+        int percent;
+        String title;
+        if ("Série".equals(kind)) {
+            title = "A carregar séries…";
+            percent = total <= 0 ? 95 : 60 + Math.round(35f * completed / total);
+        } else {
+            title = "A carregar filmes…";
+            percent = total <= 0 ? 60 : 25 + Math.round(35f * completed / total);
+        }
+        updateLoadingScreen(percent, title + "  " + completed + " / " + total + " categorias");
+    }
+
+    private void showLoadingScreen() {
+        loadingProgressValue = 0;
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.rgb(15, 17, 34));
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+        content.setPadding(dp(24), dp(24), dp(24), dp(24));
+        FrameLayout.LayoutParams contentParams = new FrameLayout.LayoutParams(
+                dp(390), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        root.addView(content, contentParams);
+
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.tuga_iptv_mark);
+        content.addView(mark, new LinearLayout.LayoutParams(dp(82), dp(82)));
+        TextView brand = label("Tuga IPTV", 23, Color.WHITE, true);
+        brand.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams brandParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        brandParams.topMargin = dp(8);
+        content.addView(brand, brandParams);
+
+        FrameLayout spinnerHolder = new FrameLayout(this);
+        LinearLayout.LayoutParams spinnerParams = new LinearLayout.LayoutParams(dp(74), dp(74));
+        spinnerParams.topMargin = dp(26);
+        content.addView(spinnerHolder, spinnerParams);
+        ProgressBar spinner = new ProgressBar(this);
+        spinner.setIndeterminate(true);
+        spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        spinnerHolder.addView(spinner, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        loadingPercent = label("0%", 15, Color.WHITE, true);
+        loadingPercent.setGravity(Gravity.CENTER);
+        spinnerHolder.addView(loadingPercent, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        loadingMessage = label("A preparar a lista…", 14, Color.rgb(215, 217, 226), false);
+        loadingMessage.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        messageParams.topMargin = dp(20);
+        content.addView(loadingMessage, messageParams);
+
+        loadingProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        loadingProgress.setMax(100);
+        loadingProgress.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        loadingProgress.setProgressBackgroundTintList(
+                android.content.res.ColorStateList.valueOf(Color.rgb(54, 57, 72)));
+        LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(7));
+        barParams.topMargin = dp(15);
+        content.addView(loadingProgress, barParams);
+
+        TextView note = label("Na primeira carga, o catálogo completo pode demorar alguns minutos.",
+                11, Color.rgb(155, 158, 171), false);
+        note.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        noteParams.topMargin = dp(12);
+        content.addView(note, noteParams);
+
+        loadingScreen = root;
+        setContentView(root);
+    }
+
+    private void updateLoadingScreen(int progress, String message) {
+        if (loadingScreen == null || isFinishing()) return;
+        loadingProgressValue = Math.max(loadingProgressValue, Math.max(0, Math.min(100, progress)));
+        if (loadingProgress != null) loadingProgress.setProgress(loadingProgressValue);
+        if (loadingPercent != null) loadingPercent.setText(loadingProgressValue + "%");
+        if (loadingMessage != null) loadingMessage.setText(message);
+    }
+
+    private void hideLoadingScreen() {
+        if (isFinishing() || playlistScreen == null) return;
+        setContentView(playlistScreen);
+        loadingScreen = null;
+        loadingMessage = null;
+        loadingPercent = null;
+        loadingProgress = null;
     }
 
     private JSONArray readPlaylists() {
