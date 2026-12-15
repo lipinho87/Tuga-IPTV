@@ -2,6 +2,8 @@ package pt.novoiptv.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -148,6 +150,7 @@ public class MainActivity extends Activity {
         left.addView(instructions, instructionParams);
 
         LinearLayout deviceRow = credentialRow("▣", "Endereço MAC", appMacAddress());
+        addCopyButton(deviceRow, appMacAddress(), "MAC");
         left.addView(deviceRow);
         LinearLayout.LayoutParams rowParams = (LinearLayout.LayoutParams) deviceRow.getLayoutParams();
         rowParams.bottomMargin = dp(8);
@@ -157,6 +160,7 @@ public class MainActivity extends Activity {
         LinearLayout codeRow = credentialRow("▣", "Chave do dispositivo", "");
         LinearLayout codeText = (LinearLayout) codeRow.getChildAt(1);
         codeText.addView(codeValue);
+        addCopyButton(codeRow, deviceKey(), "código");
         left.addView(codeRow);
         TextView macInfo = label("O Android não disponibiliza o MAC físico; este é um identificador próprio da app.",
                 11, Color.rgb(190, 192, 202), false);
@@ -269,6 +273,30 @@ public class MainActivity extends Activity {
         text.addView(label(title, 14, Color.rgb(245, 176, 75), true));
         if (!value.isEmpty()) text.addView(label(value, 16, Color.WHITE, true));
         return row;
+    }
+
+    private void addCopyButton(LinearLayout row, String value, String itemName) {
+        TextView copyButton = label("⧉  Copiar", 12, Color.WHITE, true);
+        copyButton.setGravity(Gravity.CENTER);
+        copyButton.setPadding(dp(10), 0, dp(10), 0);
+        copyButton.setBackground(rounded(Color.rgb(73, 74, 82), dp(10)));
+        copyButton.setFocusable(true);
+        copyButton.setClickable(true);
+        copyButton.setContentDescription("Copiar " + itemName);
+        LinearLayout.LayoutParams copyParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(40));
+        copyParams.leftMargin = dp(10);
+        row.addView(copyButton, copyParams);
+        copyButton.setOnClickListener(v -> {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText(itemName, value));
+                Toast.makeText(this, itemName + " copiado", Toast.LENGTH_SHORT).show();
+            }
+        });
+        copyButton.setOnFocusChangeListener((v, focused) -> copyButton.setBackground(
+                rounded(focused ? Color.rgb(40, 53, 51) : Color.rgb(73, 74, 82),
+                        dp(10), focused ? ACCENT : Color.TRANSPARENT, dp(focused ? 2 : 0))));
     }
 
     private void addButton(LinearLayout row, Button button) {
