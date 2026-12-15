@@ -10,9 +10,12 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.TextView;
+import android.os.Handler;
+import android.os.Looper;
 
 import org.json.JSONObject;
 import org.json.JSONArray;
@@ -21,6 +24,10 @@ import java.util.Locale;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.net.HttpURLConnection;
+import java.net.URL;
 
 public class VideoDetailActivity extends Activity {
     public static final String EXTRA_KIND = "video_kind";
@@ -33,6 +40,8 @@ public class VideoDetailActivity extends Activity {
     public static final String EXTRA_DESCRIPTION = "video_description";
     private static final int ACCENT = Color.rgb(249, 183, 63);
     private static final int WHITE = Color.WHITE;
+    private static final ExecutorService POSTER_EXECUTOR = Executors.newFixedThreadPool(2);
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private float uiScale = 1f;
     private String kind = "Filmes";
@@ -45,6 +54,11 @@ public class VideoDetailActivity extends Activity {
     private String description = "";
     private String selectedEpisodeUrl = "";
     private TextView playButton;
+    private TextView metadataText;
+    private TextView synopsisText;
+    private TextView ratingText;
+    private TextView posterFallback;
+    private ImageView posterImage;
     private LinearLayout episodeRows;
     private final List<String> seriesSeasons = new ArrayList<>();
     private boolean favorite;
@@ -80,7 +94,10 @@ public class VideoDetailActivity extends Activity {
         favorite = UserMediaStore.isFavorite(this, media);
         UserMediaStore.addHistory(this, media);
         buildScreen();
-        if ("Série".equals(kind) && !mediaId.isEmpty()) loadSeriesEpisodes();
+        if (!mediaId.isEmpty()) {
+            if ("Série".equals(kind)) loadSeriesEpisodes();
+            else loadMovieDetails();
+        }
     }
 
     private void buildEmptyScreen() {
@@ -133,11 +150,18 @@ public class VideoDetailActivity extends Activity {
                 new int[]{0xff174951, 0xff283a53, 0xff171326});
         posterBackground.setCornerRadius(dp(5));
         poster.setBackground(posterBackground);
-        TextView posterText = label(title.toUpperCase(Locale.ROOT), 18, WHITE, true);
-        posterText.setGravity(Gravity.CENTER);
-        posterText.setPadding(dp(6), dp(8), dp(6), dp(8));
-        poster.addView(posterText, new FrameLayout.LayoutParams(
+        posterImage = new ImageView(this);
+        posterImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        posterImage.setTag(posterUrl);
+        poster.addView(posterImage, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        posterFallback = label(title.toUpperCase(Locale.ROOT), 18, WHITE, true);
+        posterFallback.setGravity(Gravity.CENTER);
+        posterFallback.setPadding(dp(6), dp(8), dp(6), dp(8));
+        posterFallback.setBackgroundColor(0x55000000);
+        poster.addView(posterFallback, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        if (!posterUrl.isEmpty()) loadPosterImage(posterUrl);
         hero.addView(poster, new LinearLayout.LayoutParams(dp(142), dp(190)));
 
         LinearLayout details = new LinearLayout(this);
@@ -152,27 +176,26 @@ public class VideoDetailActivity extends Activity {
         TextView heading = label(title, 22, ACCENT, true);
         titleLine.addView(heading, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        if (rating > 0) {
-            titleLine.addView(label("★  " + String.format(Locale.ROOT, "%.1f", rating),
-                    14, ACCENT, true));
-        }
+        ratingText = label("", 14, ACCENT, true);
+        ratingText.setVisibility(View.GONE);
+        titleLine.addView(ratingText);
+        updateRating();
         details.addView(titleLine);
 
-        TextView metadata = label(genre,
-                12, Color.rgb(218, 219, 225), true);
+        metadataText = label(genre, 12, Color.rgb(218, 219, 225), true);
         LinearLayout.LayoutParams metadataParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         metadataParams.topMargin = dp(7);
-        details.addView(metadata, metadataParams);
+        details.addView(metadataText, metadataParams);
 
-        TextView synopsis = label(description.isEmpty()
+        synopsisText = label(description.isEmpty()
                 ? "Detalhes deste conteúdo indisponíveis." : description, 14, WHITE, true);
-        synopsis.setMaxLines(4);
-        synopsis.setLineSpacing(dp(2), 1f);
+        synopsisText.setMaxLines(5);
+        synopsisText.setLineSpacing(dp(2), 1f);
         LinearLayout.LayoutParams synopsisParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
         synopsisParams.topMargin = dp(8);
-        details.addView(synopsis, synopsisParams);
+        details.addView(synopsisText, synopsisParams);
 
         LinearLayout actions = new LinearLayout(this);
         actions.setGravity(Gravity.CENTER_VERTICAL);
@@ -234,8 +257,118 @@ public class VideoDetailActivity extends Activity {
         startActivity(intent);
     }
 
+    private void loadMovieDetails() {
+        IptvVideoLoader.loadMovieInfo(this, mediaId, (info, error) -> {
+            if (info != null) applyFullDetails(info);
+        });
+    }
+
+    private void applyFullDetails(JSONObject response) {
+        JSONObject info = response.optJSONObject("info");
+        if (info == null) info = response;
+
+        String fullGenre = firstInfoValue(info, response, "genre", "category");
+        String releaseDate = firstInfoValue(info, response, "releasedate", "releaseDate",
+                "release_date", "year");
+        String duration = firstInfoValue(info, response, "duration", "runtime");
+        String director = firstInfoValue(info, response, "director");
+        String cast = firstInfoValue(info, response, "cast", "actors");
+        String plot = firstInfoValue(info, response, "plot", "description", "overview");
+        String fullPoster = firstInfoValue(info, response, "movie_image", "cover_big", "cover",
+                "stream_icon", "poster");
+        String fullRating = firstInfoValue(info, response, "rating", "rating_5based", "tmdb_rating");
+
+        if (!fullGenre.isEmpty()) genre = fullGenre;
+        List<String> metadata = new ArrayList<>();
+        if (!genre.isEmpty()) metadata.add(genre);
+        if (!releaseDate.isEmpty()) metadata.add(releaseDate);
+        if (!duration.isEmpty()) metadata.add(duration);
+        if (!director.isEmpty()) metadata.add("Realização: " + director);
+        if (metadataText != null && !metadata.isEmpty()) metadataText.setText(join(metadata, "  ·  "));
+
+        if (!plot.isEmpty()) description = plot;
+        StringBuilder text = new StringBuilder(description.isEmpty()
+                ? "Detalhes deste conteúdo indisponíveis." : description);
+        if (!cast.isEmpty()) text.append("\n\nElenco: ").append(cast);
+        if (synopsisText != null) synopsisText.setText(text.toString());
+
+        if (!fullRating.isEmpty()) {
+            try { rating = Float.parseFloat(fullRating); }
+            catch (NumberFormatException ignored) { }
+            updateRating();
+        }
+        if (!fullPoster.isEmpty() && !fullPoster.equals(posterUrl)) {
+            posterUrl = fullPoster;
+            if (posterImage != null) loadPosterImage(fullPoster);
+        }
+    }
+
+    private String firstInfoValue(JSONObject info, JSONObject response, String... keys) {
+        String value = firstString(info, keys);
+        return value.isEmpty() ? firstString(response, keys) : value;
+    }
+
+    private String firstString(JSONObject object, String... keys) {
+        for (String key : keys) {
+            Object value = object.opt(key);
+            if (value == null || value == JSONObject.NULL) continue;
+            String text = String.valueOf(value).trim();
+            if (!text.isEmpty() && !"null".equalsIgnoreCase(text) && !"0".equals(text)) return text;
+        }
+        return "";
+    }
+
+    private String join(List<String> values, String separator) {
+        StringBuilder result = new StringBuilder();
+        for (String value : values) {
+            if (result.length() > 0) result.append(separator);
+            result.append(value);
+        }
+        return result.toString();
+    }
+
+    private void updateRating() {
+        if (ratingText == null) return;
+        if (rating > 0) {
+            ratingText.setText("★  " + String.format(Locale.ROOT, "%.1f", rating));
+            ratingText.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void loadPosterImage(String address) {
+        if (posterImage == null || address == null || address.trim().isEmpty()) return;
+        posterImage.setTag(address);
+        POSTER_EXECUTOR.execute(() -> {
+            android.graphics.Bitmap bitmap = null;
+            HttpURLConnection connection = null;
+            try {
+                connection = (HttpURLConnection) new URL(address).openConnection();
+                connection.setConnectTimeout(8_000);
+                connection.setReadTimeout(8_000);
+                connection.setInstanceFollowRedirects(true);
+                connection.setRequestProperty("User-Agent", "TugaIPTV/1.0 Android");
+                android.graphics.BitmapFactory.Options options = new android.graphics.BitmapFactory.Options();
+                options.inSampleSize = 2;
+                try (java.io.InputStream input = connection.getInputStream()) {
+                    bitmap = android.graphics.BitmapFactory.decodeStream(input, null, options);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+            android.graphics.Bitmap image = bitmap;
+            if (image != null) MAIN.post(() -> {
+                if (address.equals(posterImage.getTag())) {
+                    posterImage.setImageBitmap(image);
+                    posterFallback.setVisibility(View.GONE);
+                }
+            });
+        });
+    }
+
     private void loadSeriesEpisodes() {
         IptvVideoLoader.loadSeriesInfo(this, mediaId, (info, error) -> {
+            if (info != null) applyFullDetails(info);
             episodeRows.removeAllViews();
             if (error != null || info == null) {
                 episodeRows.addView(label(error == null ? "Não foi possível carregar episódios." : error,

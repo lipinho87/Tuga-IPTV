@@ -234,8 +234,8 @@ public class VideoLibraryActivity extends Activity {
                     : category.equals("Favorito") ? String.valueOf(storedCount(UserMediaStore.favorites(this)))
                     : category.startsWith("Retomar") || category.startsWith("Visualizado")
                     ? String.valueOf(storedCount(UserMediaStore.history(this)))
-                    : category.equals(selectedCategory) && !remoteItems.isEmpty()
-                    ? String.valueOf(remoteItems.size()) : "";
+                    : categoryIds.containsKey(category)
+                    ? String.valueOf(countRemoteCategory(categoryIds.get(category))) : "";
             TextView row = label(category + (count.isEmpty() ? "" : "   " + count), 11, WHITE, true);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(8), 0, dp(5), 0);
@@ -253,7 +253,8 @@ public class VideoLibraryActivity extends Activity {
                 } else {
                     selectedCategoryId = "Todo".equals(category)
                             ? "__all__" : categoryIds.getOrDefault(category, "__all__");
-                    loadRemoteItems();
+                    remoteDisplayLimit = 100;
+                    renderGrid(titleSearch.getText().toString());
                 }
             });
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
@@ -276,6 +277,8 @@ public class VideoLibraryActivity extends Activity {
         }
         List<IptvVideoLoader.Media> matches = new ArrayList<>();
         for (IptvVideoLoader.Media item : remoteItems) {
+            if (!"__all__".equals(selectedCategoryId)
+                    && !selectedCategoryId.equals(item.categoryId)) continue;
             if (item.title.toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT))) matches.add(item);
         }
         if (sortAlphabetically) matches.sort((a, b) -> a.title.compareToIgnoreCase(b.title));
@@ -348,17 +351,17 @@ public class VideoLibraryActivity extends Activity {
             if (!remoteCategories.isEmpty()) {
                 boolean chooseInitialCategory = "__all__".equals(selectedCategoryId);
                 if (chooseInitialCategory) {
-                    selectedCategory = remoteCategories.get(0).name;
-                    selectedCategoryId = remoteCategories.get(0).id;
+                    selectedCategory = "Todo";
                 }
                 selectedCategoryTitle.setText(selectedCategory);
                 renderCategories(categorySearch.getText().toString());
                 if (chooseInitialCategory) loadRemoteItems();
             } else {
-                loadingCatalog = false;
-                catalogError = "O servidor não devolveu categorias de " + kind.toLowerCase(Locale.ROOT) + ".";
+                selectedCategory = "Todo";
+                selectedCategoryId = "__all__";
+                selectedCategoryTitle.setText(selectedCategory);
                 renderCategories(categorySearch.getText().toString());
-                renderGrid(titleSearch.getText().toString());
+                loadRemoteItems();
             }
         });
     }
@@ -370,7 +373,7 @@ public class VideoLibraryActivity extends Activity {
         remoteItems.clear();
         remoteDisplayLimit = 100;
         renderGrid(titleSearch.getText().toString());
-        IptvVideoLoader.loadItems(this, kind, selectedCategoryId, (result, error) -> {
+        IptvVideoLoader.loadItems(this, kind, "__all__", (result, error) -> {
             if (requestId != catalogLoadId) return;
             loadingCatalog = false;
             remoteItems.clear();
@@ -379,6 +382,14 @@ public class VideoLibraryActivity extends Activity {
             renderCategories(categorySearch.getText().toString());
             renderGrid(titleSearch.getText().toString());
         });
+    }
+
+    private int countRemoteCategory(String categoryId) {
+        int count = 0;
+        for (IptvVideoLoader.Media item : remoteItems) {
+            if (categoryId.equals(item.categoryId)) count++;
+        }
+        return count;
     }
 
     private int storedCount(JSONArray items) {
@@ -429,7 +440,7 @@ public class VideoLibraryActivity extends Activity {
                 TextView genre = label(item.optString("category", ""), 10, ACCENT, false);
                 genre.setGravity(Gravity.CENTER);
                 card.addView(genre);
-                card.setOnClickListener(v -> openDetails(item));
+                card.setOnClickListener(v -> openStoredDetails(item));
                 LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(0, dp(170), 1);
                 cardParams.leftMargin = dp(3);
                 cardParams.rightMargin = dp(3);
@@ -446,7 +457,22 @@ public class VideoLibraryActivity extends Activity {
         intent.putExtra(VideoDetailActivity.EXTRA_KIND, kind);
         intent.putExtra(VideoDetailActivity.EXTRA_TITLE, item.optString("title"));
         intent.putExtra(VideoDetailActivity.EXTRA_GENRE, item.optString("category", ""));
+        intent.putExtra(VideoDetailActivity.EXTRA_ID, item.optString("id", ""));
+        intent.putExtra(VideoDetailActivity.EXTRA_STREAM_URL, item.optString("streamUrl", ""));
+        intent.putExtra(VideoDetailActivity.EXTRA_POSTER, item.optString("poster", ""));
+        intent.putExtra(VideoDetailActivity.EXTRA_DESCRIPTION, item.optString("plot", ""));
         startActivity(intent);
+    }
+
+    private void openStoredDetails(JSONObject item) {
+        String title = item.optString("title", "");
+        for (IptvVideoLoader.Media media : remoteItems) {
+            if (media.title.equalsIgnoreCase(title)) {
+                openDetails(media);
+                return;
+            }
+        }
+        openDetails(item);
     }
 
     private View posterCard(int index) {

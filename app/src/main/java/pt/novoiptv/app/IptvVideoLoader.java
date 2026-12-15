@@ -70,6 +70,7 @@ final class IptvVideoLoader {
     private static final long CACHE_TTL_MS = 6L * 60L * 60L * 1000L;
     private static final Map<String, List<Category>> CATEGORY_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, List<Media>> MEDIA_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, JSONObject> INFO_CACHE = new ConcurrentHashMap<>();
 
     private static final class CacheRecord {
         final JSONArray data;
@@ -287,14 +288,29 @@ final class IptvVideoLoader {
     }
 
     static void loadSeriesInfo(Context context, String seriesId, Callback<JSONObject> callback) {
+        loadTitleInfo(context, "get_series_info", "series_id", seriesId, callback);
+    }
+
+    static void loadMovieInfo(Context context, String movieId, Callback<JSONObject> callback) {
+        loadTitleInfo(context, "get_vod_info", "vod_id", movieId, callback);
+    }
+
+    private static void loadTitleInfo(Context context, String action, String idParameter,
+                                      String mediaId, Callback<JSONObject> callback) {
         Context app = context.getApplicationContext();
         EXECUTOR.execute(() -> {
             JSONObject result = null;
             String error = null;
             try {
                 JSONObject source = activeXtreamSource(app);
-                String url = apiUrl(source, "get_series_info", null) + "&series_id=" + Uri.encode(seriesId);
-                result = new JSONObject(download(url));
+                String key = sourceKey(source, action) + "|" + mediaId;
+                result = INFO_CACHE.get(key);
+                if (result == null) {
+                    String url = apiUrl(source, action, null) + "&" + idParameter + "="
+                            + Uri.encode(mediaId);
+                    result = new JSONObject(download(url));
+                    INFO_CACHE.put(key, result);
+                }
             } catch (Exception exception) { error = readableError(exception); }
             JSONObject loaded = result;
             String failure = error;
