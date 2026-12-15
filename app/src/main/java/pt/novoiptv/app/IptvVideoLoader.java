@@ -8,7 +8,10 @@ import android.os.Looper;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
+import android.util.JsonReader;
+import android.util.JsonToken;
 
+import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -21,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -238,6 +242,179 @@ final class IptvVideoLoader {
             categories = parseCategories(requestArray(source, categoryAction, null));
             CATEGORY_CACHE.put(sourceKey(source, kind), categories);
         }
+
+        ItemsLoadResult completeCache = readCompleteItemsCache(context, source, kind, progress);
+        if (completeCache != null) return completeCache;
+
+        reportCatalogProgress(progress, kind, 0, categories.size());
+        try {
+            List<Media> allItems = fetchAllItemsStreaming(source, kind);
+            if (!allItems.isEmpty()) {
+                cacheAllItemsByCategory(context, source, kind, categories, allItems);
+                reportCatalogProgress(progress, kind, categories.size(), categories.size());
+                return new ItemsLoadResult(allItems, null);
+            }
+        } catch (Exception ignored) {
+            // Some providers reject the full-catalog endpoint; use their category endpoints below.
+        }
+
+        return loadCategoriesIndividually(context, source, kind, categories, progress);
+    }
+
+    private static ItemsLoadResult readCompleteItemsCache(Context context, JSONObject source,
+                                                          String kind,
+                                                          CatalogProgressCallback progress) {
+        String baseKey = sourceKey(source, kind);
+        CacheRecord marker = readCache(context, "complete-items|" + baseKey);
+        if (marker == null || !marker.isFresh()) return null;
+
+        List<Media> allItems = new ArrayList<>();
+        int total = marker.data.length();
+        for (int i = 0; i < total; i++) {
+            String bucketId = marker.data.optString(i, "");
+            String bucketKey = baseKey + "|" + bucketId;
+            CacheRecord bucket = readCache(context, "items|" + bucketKey);
+            if (bucket == null || !bucket.isFresh()) return null;
+            List<Media> items = parseMedia(bucket.data);
+            MEDIA_CACHE.put(bucketKey, items);
+            allItems.addAll(items);
+            reportCatalogProgress(progress, kind, i + 1, total);
+        }
+        return new ItemsLoadResult(allItems, null);
+    }
+
+    private static void cacheAllItemsByCategory(Context context, JSONObject source, String kind,
+                                                List<Category> categories, List<Media> allItems) {
+        String baseKey = sourceKey(source, kind);
+        Map<String, List<Media>> buckets = new java.util.LinkedHashMap<>();
+        for (Category category : categories) buckets.put(category.id, new ArrayList<>());
+        for (Media item : allItems) {
+            buckets.computeIfAbsent(item.categoryId, ignored -> new ArrayList<>()).add(item);
+        }
+
+        JSONArray bucketIds = new JSONArray();
+        for (Map.Entry<String, List<Media>> entry : buckets.entrySet()) {
+            String bucketKey = baseKey + "|" + entry.getKey();
+            List<Media> items = entry.getValue();
+            MEDIA_CACHE.put(bucketKey, items);
+            JSONArray data = serializeMedia(items);
+            CACHE_EXECUTOR.execute(() -> writeCache(context, "items|" + bucketKey, data));
+            bucketIds.put(entry.getKey());
+        }
+        CACHE_EXECUTOR.execute(() -> writeCache(context, "complete-items|" + baseKey, bucketIds));
+    }
+
+    private static List<Media> fetchAllItemsStreaming(JSONObject source, String kind) throws Exception {
+        String action = "Série".equals(kind) ? "get_series" : "get_vod_streams";
+        HttpURLConnection connection = (HttpURLConnection) new URL(apiUrl(source, action, null)).openConnection();
+        connection.setRequestMethod("GET");
+        connection.setConnectTimeout(20_000);
+        connection.setReadTimeout(90_000);
+        connection.setInstanceFollowRedirects(true);
+        connection.setRequestProperty("User-Agent", "TugaIPTV/1.0 Android");
+        connection.setRequestProperty("Accept", "application/json");
+
+        try {
+            int status = connection.getResponseCode();
+            if (status < 200 || status >= 300) {
+                throw new Exception("O servidor da lista respondeu com o erro HTTP " + status + ".");
+            }
+            Map<String, String> categoryNames = new HashMap<>();
+            for (Category category : CATEGORY_CACHE.getOrDefault(sourceKey(source, kind),
+                    Collections.emptyList())) categoryNames.put(category.id, category.name);
+            List<Media> result = new ArrayList<>();
+            boolean foundArray = false;
+            try (JsonReader reader = new JsonReader(new InputStreamReader(
+                    new BufferedInputStream(connection.getInputStream()), StandardCharsets.UTF_8))) {
+                reader.setLenient(true);
+                if (reader.peek() == JsonToken.BEGIN_ARRAY) {
+                    foundArray = true;
+                    readMediaArray(reader, result, source, kind, categoryNames);
+                } else if (reader.peek() == JsonToken.BEGIN_OBJECT) {
+                    reader.beginObject();
+                    while (reader.hasNext()) {
+                        String name = reader.nextName();
+                        if ("data".equals(name) && reader.peek() == JsonToken.BEGIN_ARRAY) {
+                            foundArray = true;
+                            readMediaArray(reader, result, source, kind, categoryNames);
+                        } else {
+                            reader.skipValue();
+                        }
+                    }
+                    reader.endObject();
+                }
+            }
+            if (!foundArray) throw new Exception("O servidor não devolveu a lista completa de "
+                    + kind.toLowerCase(Locale.ROOT) + ".");
+            return result;
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private static void readMediaArray(JsonReader reader, List<Media> result, JSONObject source,
+                                       String kind, Map<String, String> categoryNames) throws Exception {
+        reader.beginArray();
+        while (reader.hasNext()) {
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                reader.skipValue();
+                continue;
+            }
+            boolean series = "Série".equals(kind);
+            String id = "";
+            String title = "";
+            String categoryId = "";
+            String extension = "mp4";
+            String poster = "";
+            String plot = "";
+            String ratingValue = "";
+            reader.beginObject();
+            while (reader.hasNext()) {
+                String name = reader.nextName();
+                switch (name) {
+                    case "series_id":
+                    case "stream_id": id = readJsonString(reader); break;
+                    case "name": title = readJsonString(reader).trim(); break;
+                    case "category_id": categoryId = readJsonString(reader); break;
+                    case "container_extension": extension = readJsonString(reader); break;
+                    case "cover":
+                    case "stream_icon": poster = readJsonString(reader); break;
+                    case "plot": plot = readJsonString(reader); break;
+                    case "rating": ratingValue = readJsonString(reader); break;
+                    default: reader.skipValue();
+                }
+            }
+            reader.endObject();
+            if (id.isEmpty() || title.isEmpty()) continue;
+            if (extension.isEmpty()) extension = "mp4";
+            String url = series ? "" : source.optString("server").replaceAll("/+$", "")
+                    + "/movie/" + Uri.encode(source.optString("username")) + "/"
+                    + Uri.encode(source.optString("password")) + "/"
+                    + Uri.encode(id) + "." + Uri.encode(extension);
+            float rating = 0f;
+            try { rating = Float.parseFloat(ratingValue); }
+            catch (NumberFormatException ignored) { }
+            result.add(new Media(id, title, kind, categoryId,
+                    categoryNames.getOrDefault(categoryId, "Outros"), poster, plot, url, extension, rating));
+        }
+        reader.endArray();
+    }
+
+    private static String readJsonString(JsonReader reader) throws Exception {
+        JsonToken token = reader.peek();
+        if (token == JsonToken.NULL) {
+            reader.nextNull();
+            return "";
+        }
+        if (token == JsonToken.STRING || token == JsonToken.NUMBER) return reader.nextString();
+        if (token == JsonToken.BOOLEAN) return String.valueOf(reader.nextBoolean());
+        reader.skipValue();
+        return "";
+    }
+
+    private static ItemsLoadResult loadCategoriesIndividually(Context context, JSONObject source,
+                                                               String kind, List<Category> categories,
+                                                               CatalogProgressCallback progress) {
 
         List<Media> allItems = new ArrayList<>();
         String firstError = null;

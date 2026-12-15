@@ -440,7 +440,7 @@ public class PlaylistActivity extends Activity {
             title = "A carregar filmes…";
             percent = total <= 0 ? 60 : 25 + Math.round(35f * completed / total);
         }
-        updateLoadingScreen(percent, title + "  " + completed + " / " + total + " categorias");
+        updateLoadingScreen(percent, title);
     }
 
     private void showLoadingScreen() {
