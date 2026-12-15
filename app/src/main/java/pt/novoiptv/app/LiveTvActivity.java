@@ -432,19 +432,31 @@ public class LiveTvActivity extends Activity {
                 12, ACCENT, true);
         dates.setPadding(dp(10), dp(4), dp(10), dp(8));
         rightPanel.addView(dates);
+
+        LinearLayout programmeRows = new LinearLayout(this);
+        programmeRows.setOrientation(LinearLayout.VERTICAL);
+        ScrollView programmeScroll = new ScrollView(this);
+        programmeScroll.setFillViewport(false);
+        programmeScroll.addView(programmeRows);
+        LinearLayout.LayoutParams programmeScrollParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
+        programmeScrollParams.bottomMargin = dp(5);
+        rightPanel.addView(programmeScroll, programmeScrollParams);
+
         if (epgProgrammes.isEmpty() && !loadingEpg) {
             TextView empty = label(epgError.isEmpty()
                             ? "Ainda não há informação EPG para este canal. Toca em atualizar para tentar novamente."
                             : epgError,
                     13, Color.rgb(220, 221, 228), false);
             empty.setGravity(Gravity.CENTER);
-            rightPanel.addView(empty, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+            empty.setPadding(dp(16), dp(10), dp(16), dp(10));
+            programmeRows.addView(empty, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(90)));
         }
         for (IptvEpgLoader.Programme programme : epgProgrammes) {
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
-            item.setPadding(dp(8), dp(4), dp(8), dp(4));
+            item.setPadding(dp(8), dp(6), dp(8), dp(6));
             item.setBackground(rounded(ROW, dp(5)));
             item.addView(label(programme.title, 12, WHITE, true));
             item.addView(label(formatProgrammeTime(programme), 10,
@@ -454,14 +466,17 @@ public class LiveTvActivity extends Activity {
                         Color.rgb(205, 206, 214), false);
                 description.setMaxLines(2);
                 description.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                item.addView(description);
+                LinearLayout.LayoutParams descriptionParams = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                descriptionParams.topMargin = dp(2);
+                item.addView(description, descriptionParams);
             }
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             params.leftMargin = dp(7);
             params.rightMargin = dp(7);
             params.bottomMargin = dp(4);
-            rightPanel.addView(item, params);
+            programmeRows.addView(item, params);
         }
         TextView back = actionButton("‹  Voltar ao canal", () -> {
             showingGuide = false;
