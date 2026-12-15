@@ -42,6 +42,8 @@ public class PlayerActivity extends Activity {
     public static final String EXTRA_CHANNEL_NAME = "channel_name";
     public static final String EXTRA_STREAM_URL = "stream_url";
     public static final String EXTRA_STREAM_HEADERS = "stream_headers";
+    public static final String EXTRA_EPISODE_CODE = "episode_code";
+    public static final String EXTRA_EPISODE_TITLE = "episode_title";
 
     private static final class QueueItem {
         final IptvPlaylistLoader.Channel channel;
@@ -62,6 +64,8 @@ public class PlayerActivity extends Activity {
     private boolean fullscreen = true;
     private float uiScale = 1f;
     private String channelName;
+    private String episodeCode = "";
+    private String episodeTitle = "";
     private TextView channelLabel;
     private TextView favoriteTopAction;
     private AudioManager audioManager;
@@ -105,6 +109,10 @@ public class PlayerActivity extends Activity {
         uiScale = Math.max(0.65f, Math.min(1f, heightDp / 480f));
         channelName = getIntent().getStringExtra(EXTRA_CHANNEL_NAME);
         if (channelName == null) channelName = "Canal";
+        episodeCode = getIntent().getStringExtra(EXTRA_EPISODE_CODE);
+        if (episodeCode == null) episodeCode = "";
+        episodeTitle = getIntent().getStringExtra(EXTRA_EPISODE_TITLE);
+        if (episodeTitle == null) episodeTitle = "";
         if (pendingQueue != null && !pendingQueue.isEmpty()) {
             channelQueue.addAll(pendingQueue);
             currentChannelIndex = Math.max(0, Math.min(pendingQueueIndex, channelQueue.size() - 1));
@@ -225,7 +233,9 @@ public class PlayerActivity extends Activity {
         bottom.setOrientation(LinearLayout.VERTICAL);
         channelLabel = label(channelNumberAndName(), 19, Color.WHITE, true);
         bottom.addView(channelLabel);
-        bottom.addView(label("Sem informação de programação", 12, Color.WHITE, false));
+        String subheading = episodeTitle.isEmpty()
+                ? "Sem informação de programação" : episodeTitle;
+        bottom.addView(label(subheading, 12, Color.WHITE, false));
         LinearLayout.LayoutParams timelineParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(3));
         timelineParams.topMargin = dp(12);
@@ -405,6 +415,9 @@ public class PlayerActivity extends Activity {
     }
 
     private String channelNumberAndName() {
+        if (channelQueue.isEmpty()) {
+            return episodeCode.isEmpty() ? channelName : channelName + "  ·  " + episodeCode;
+        }
         int number = currentChannelIndex >= 0 ? currentChannelIndex + 1 : 1;
         return number + "   " + channelName;
     }

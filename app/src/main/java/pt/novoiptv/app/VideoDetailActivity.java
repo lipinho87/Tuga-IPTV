@@ -84,6 +84,8 @@ public class VideoDetailActivity extends Activity {
     private String posterUrl = "";
     private String description = "";
     private String selectedEpisodeUrl = "";
+    private String selectedEpisodeCode = "";
+    private String selectedEpisodeTitle = "";
     private TextView playButton;
     private TextView metadataText;
     private TextView synopsisText;
@@ -344,6 +346,10 @@ public class VideoDetailActivity extends Activity {
         Intent intent = new Intent(this, PlayerActivity.class);
         intent.putExtra(PlayerActivity.EXTRA_CHANNEL_NAME, title);
         intent.putExtra(PlayerActivity.EXTRA_STREAM_URL, url);
+        if ("Série".equals(kind) && !selectedEpisodeCode.isEmpty()) {
+            intent.putExtra(PlayerActivity.EXTRA_EPISODE_CODE, selectedEpisodeCode);
+            intent.putExtra(PlayerActivity.EXTRA_EPISODE_TITLE, selectedEpisodeTitle);
+        }
         startActivity(intent);
     }
 
@@ -527,6 +533,8 @@ public class VideoDetailActivity extends Activity {
     private void selectEpisode(EpisodeOption episode) {
         if (episode == null) return;
         selectedEpisodeUrl = episode.url;
+        selectedEpisodeCode = episode.code;
+        selectedEpisodeTitle = episode.title;
         selectedEpisodeLabel.setText(episode.code + "  ·  " + episode.title);
         playButton.setText("▶  " + episode.code);
     }

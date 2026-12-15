@@ -8,6 +8,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
@@ -34,6 +36,8 @@ public class MainActivity extends Activity {
     private TextView codeValue;
     private float uiScale = 1f;
     private boolean homeVisible;
+    private final Handler splashHandler = new Handler(Looper.getMainLooper());
+    private final Runnable showPairingAfterSplash = this::showPairingScreen;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -46,7 +50,44 @@ public class MainActivity extends Activity {
         float heightDp = getResources().getDisplayMetrics().heightPixels
                 / getResources().getDisplayMetrics().density;
         uiScale = Math.max(0.65f, Math.min(1f, heightDp / 480f));
-        showPairingScreen();
+        showSplashScreen();
+        splashHandler.postDelayed(showPairingAfterSplash, 3000);
+    }
+
+    private void showSplashScreen() {
+        LinearLayout splash = new LinearLayout(this);
+        splash.setOrientation(LinearLayout.VERTICAL);
+        splash.setGravity(Gravity.CENTER);
+        splash.setBackgroundColor(BG);
+
+        ImageView brandMark = new ImageView(this);
+        brandMark.setImageResource(R.drawable.tuga_iptv_mark);
+        brandMark.setContentDescription("Logótipo TugaIPTV");
+        brandMark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        splash.addView(brandMark, new LinearLayout.LayoutParams(dp(132), dp(132)));
+
+        TextView brandName = label("TugaIPTV", 30, Color.WHITE, true);
+        brandName.setLetterSpacing(0.08f);
+        brandName.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        nameParams.topMargin = dp(18);
+        splash.addView(brandName, nameParams);
+
+        android.widget.ProgressBar progress = new android.widget.ProgressBar(this);
+        progress.setIndeterminate(true);
+        progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(dp(32), dp(32));
+        progressParams.topMargin = dp(26);
+        splash.addView(progress, progressParams);
+
+        setContentView(splash);
+    }
+
+    @Override
+    protected void onDestroy() {
+        splashHandler.removeCallbacks(showPairingAfterSplash);
+        super.onDestroy();
     }
 
     @Override
