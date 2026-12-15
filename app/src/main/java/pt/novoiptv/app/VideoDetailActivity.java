@@ -12,7 +12,9 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.HorizontalScrollView;
+import android.widget.ArrayAdapter;
+import android.widget.AdapterView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.os.Handler;
 import android.os.Looper;
@@ -43,6 +45,35 @@ public class VideoDetailActivity extends Activity {
     private static final ExecutorService POSTER_EXECUTOR = Executors.newFixedThreadPool(2);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
+    private static final class EpisodeOption {
+        final String code;
+        final String title;
+        final String url;
+
+        EpisodeOption(String code, String title, String url) {
+            this.code = code;
+            this.title = title;
+            this.url = url;
+        }
+
+        @Override public String toString() { return code + "  ·  " + title; }
+    }
+
+    private static final class SeasonOption {
+        final String key;
+        final int number;
+        final List<EpisodeOption> episodes = new ArrayList<>();
+
+        SeasonOption(String key, int number) {
+            this.key = key;
+            this.number = number;
+        }
+
+        @Override public String toString() {
+            return number == 0 ? "Especiais" : String.format(Locale.ROOT, "Temporada %02d", number);
+        }
+    }
+
     private float uiScale = 1f;
     private String kind = "Filmes";
     private String title = "";
@@ -60,7 +91,9 @@ public class VideoDetailActivity extends Activity {
     private TextView posterFallback;
     private ImageView posterImage;
     private LinearLayout episodeRows;
-    private final List<String> seriesSeasons = new ArrayList<>();
+    private Spinner seasonSpinner;
+    private Spinner episodeSpinner;
+    private TextView selectedEpisodeLabel;
     private boolean favorite;
     private TextView favoriteButton;
 
@@ -227,16 +260,73 @@ public class VideoDetailActivity extends Activity {
 
         if ("Série".equals(kind)) {
             episodeRows = new LinearLayout(this);
-            episodeRows.setGravity(Gravity.CENTER_VERTICAL);
-            TextView waiting = label("A carregar episódios…", 12, Color.rgb(210, 212, 221), false);
-            episodeRows.addView(waiting);
-            HorizontalScrollView episodeScroll = new HorizontalScrollView(this);
-            episodeScroll.setHorizontalScrollBarEnabled(false);
-            episodeScroll.addView(episodeRows);
+            episodeRows.setOrientation(LinearLayout.VERTICAL);
+            episodeRows.setPadding(dp(2), dp(3), dp(2), 0);
+
+            LinearLayout selectors = new LinearLayout(this);
+            selectors.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams selectorsParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+            episodeRows.addView(selectors, selectorsParams);
+
+            LinearLayout seasonColumn = new LinearLayout(this);
+            seasonColumn.setOrientation(LinearLayout.VERTICAL);
+            seasonColumn.setPadding(0, 0, dp(6), 0);
+            selectors.addView(seasonColumn, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.MATCH_PARENT, 1));
+            TextView seasonCaption = label("TEMPORADA", 9, ACCENT, true);
+            seasonColumn.addView(seasonCaption);
+            seasonSpinner = new Spinner(this);
+            seasonSpinner.setFocusable(true);
+            seasonSpinner.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                    Color.rgb(120, 123, 140)));
+            seasonSpinner.setPopupBackgroundDrawable(rounded(Color.rgb(38, 40, 53), dp(6)));
+            seasonColumn.addView(seasonSpinner, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(34)));
+
+            LinearLayout episodeColumn = new LinearLayout(this);
+            episodeColumn.setOrientation(LinearLayout.VERTICAL);
+            episodeColumn.setPadding(dp(6), 0, 0, 0);
+            selectors.addView(episodeColumn, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.MATCH_PARENT, 2));
+            TextView episodeCaption = label("EPISÓDIO", 9, ACCENT, true);
+            episodeColumn.addView(episodeCaption);
+            episodeSpinner = new Spinner(this);
+            episodeSpinner.setFocusable(true);
+            episodeSpinner.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
+                    Color.rgb(120, 123, 140)));
+            episodeSpinner.setPopupBackgroundDrawable(rounded(Color.rgb(38, 40, 53), dp(6)));
+            episodeColumn.addView(episodeSpinner, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(34)));
+
+            selectedEpisodeLabel = label("A carregar temporadas e episódios…", 11,
+                    Color.rgb(215, 217, 226), true);
+            LinearLayout.LayoutParams selectedParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(22));
+            selectedParams.topMargin = dp(3);
+            episodeRows.addView(selectedEpisodeLabel, selectedParams);
+
+            seasonSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                @Override public void onItemSelected(AdapterView<?> parent, View view,
+                                                     int position, long id) {
+                    SeasonOption season = (SeasonOption) parent.getItemAtPosition(position);
+                    populateEpisodeSpinner(season);
+                }
+                @Override public void onNothingSelected(AdapterView<?> parent) { }
+            });
+            episodeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                @Override public void onItemSelected(AdapterView<?> parent, View view,
+                                                     int position, long id) {
+                    EpisodeOption episode = (EpisodeOption) parent.getItemAtPosition(position);
+                    selectEpisode(episode);
+                }
+                @Override public void onNothingSelected(AdapterView<?> parent) { }
+            });
+
             LinearLayout.LayoutParams episodeParams = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(54));
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(76));
             episodeParams.topMargin = dp(4);
-            page.addView(episodeScroll, episodeParams);
+            page.addView(episodeRows, episodeParams);
         }
 
         setContentView(page);
@@ -369,61 +459,84 @@ public class VideoDetailActivity extends Activity {
     private void loadSeriesEpisodes() {
         IptvVideoLoader.loadSeriesInfo(this, mediaId, (info, error) -> {
             if (info != null) applyFullDetails(info);
-            episodeRows.removeAllViews();
             if (error != null || info == null) {
+                episodeRows.removeAllViews();
                 episodeRows.addView(label(error == null ? "Não foi possível carregar episódios." : error,
                         11, Color.rgb(210, 212, 221), false));
                 return;
             }
             JSONObject episodeMap = info.optJSONObject("episodes");
             if (episodeMap == null) {
+                episodeRows.removeAllViews();
                 episodeRows.addView(label("Esta série não tem episódios disponíveis.", 11,
                         Color.rgb(210, 212, 221), false));
                 return;
             }
-            List<String> seasons = new ArrayList<>();
+            List<String> seasonKeys = new ArrayList<>();
             java.util.Iterator<String> keys = episodeMap.keys();
-            while (keys.hasNext()) seasons.add(keys.next());
-            Collections.sort(seasons, (a, b) -> {
+            while (keys.hasNext()) seasonKeys.add(keys.next());
+            Collections.sort(seasonKeys, (a, b) -> {
                 try { return Integer.compare(Integer.parseInt(a), Integer.parseInt(b)); }
                 catch (NumberFormatException ignored) { return a.compareTo(b); }
             });
-            for (String season : seasons) {
-                JSONArray episodes = episodeMap.optJSONArray(season);
+            List<SeasonOption> seasonOptions = new ArrayList<>();
+            for (String seasonKey : seasonKeys) {
+                JSONArray episodes = episodeMap.optJSONArray(seasonKey);
                 if (episodes == null) continue;
+                int seasonNumber = numberFrom(seasonKey, 0);
+                SeasonOption season = new SeasonOption(seasonKey, seasonNumber);
                 for (int i = 0; i < episodes.length(); i++) {
                     JSONObject episode = episodes.optJSONObject(i);
                     if (episode == null) continue;
                     String episodeId = episode.optString("id", "");
                     if (episodeId.isEmpty()) continue;
                     String extension = episode.optString("container_extension", "mp4");
-                    String episodeNumber = episode.optString("episode_num", String.valueOf(i + 1));
+                    int episodeNumber = numberFrom(episode.optString("episode_num", ""), i + 1);
                     String episodeTitle = episode.optString("title", "Episódio " + episodeNumber);
-                    String label = "T" + season + " · E" + episodeNumber + "  " + episodeTitle;
-                    TextView chip = action(label);
-                    LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.WRAP_CONTENT, dp(38));
-                    chipParams.rightMargin = dp(7);
-                    episodeRows.addView(chip, chipParams);
+                    String code = String.format(Locale.ROOT, "S%02dE%02d", seasonNumber, episodeNumber);
                     String url;
                     try { url = IptvVideoLoader.seriesStreamUrl(this, episodeId, extension); }
                     catch (Exception ignored) { url = ""; }
-                    String episodeUrl = url;
-                    chip.setOnClickListener(v -> {
-                        selectedEpisodeUrl = episodeUrl;
-                        playButton.setText("▶  Reproduzir " + episodeNumber);
-                    });
-                    if (selectedEpisodeUrl.isEmpty() && !url.isEmpty()) {
-                        selectedEpisodeUrl = url;
-                        playButton.setText("▶  Reproduzir " + episodeNumber);
-                    }
+                    season.episodes.add(new EpisodeOption(code, episodeTitle, url));
                 }
+                if (!season.episodes.isEmpty()) seasonOptions.add(season);
             }
-            if (episodeRows.getChildCount() == 0) {
+            if (seasonOptions.isEmpty()) {
+                episodeRows.removeAllViews();
                 episodeRows.addView(label("Esta série não tem episódios disponíveis.", 11,
                         Color.rgb(210, 212, 221), false));
+                return;
             }
+
+            ArrayAdapter<SeasonOption> seasonAdapter = new ArrayAdapter<>(this,
+                    android.R.layout.simple_spinner_item, seasonOptions);
+            seasonAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            seasonSpinner.setAdapter(seasonAdapter);
+            seasonSpinner.setSelection(0);
         });
+    }
+
+    private void populateEpisodeSpinner(SeasonOption season) {
+        ArrayAdapter<EpisodeOption> episodeAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, season.episodes);
+        episodeAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        episodeSpinner.setAdapter(episodeAdapter);
+        episodeSpinner.setSelection(0);
+    }
+
+    private void selectEpisode(EpisodeOption episode) {
+        if (episode == null) return;
+        selectedEpisodeUrl = episode.url;
+        selectedEpisodeLabel.setText(episode.code + "  ·  " + episode.title);
+        playButton.setText("▶  " + episode.code);
+    }
+
+    private int numberFrom(String value, int fallback) {
+        if (value == null) return fallback;
+        String digits = value.replaceAll("[^0-9]", "");
+        if (digits.isEmpty()) return fallback;
+        try { return Integer.parseInt(digits); }
+        catch (NumberFormatException ignored) { return fallback; }
     }
 
     private void showMessage(String title, String message) {
