@@ -5,9 +5,8 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
@@ -18,14 +17,16 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.media3.common.MediaItem;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
-import androidx.media3.common.PlaybackException;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 
@@ -67,17 +68,9 @@ public class PlayerActivity extends Activity {
     private String episodeTitle = "";
     private TextView channelLabel;
     private TextView favoriteTopAction;
-    private TextView playbackStatus;
     private AudioManager audioManager;
     private final ArrayList<QueueItem> channelQueue = new ArrayList<>();
-    private String currentStreamUrl = "";
-    private Map<String, String> currentStreamHeaders = new HashMap<>();
     private int currentChannelIndex = -1;
-    private final Handler playbackHandler = new Handler(Looper.getMainLooper());
-    private Runnable liveRetryTask;
-    private int liveRetryAttempts;
-    private int playbackSession;
-    private static final int MAX_LIVE_RETRIES = 5;
 
     private static final class TrackOption {
         final Tracks.Group group;
@@ -139,47 +132,11 @@ public class PlayerActivity extends Activity {
         root.addView(playerView, videoParams);
 
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                .setBufferDurationsMsForStreaming(15_000, 60_000, 1_500, 5_000)
+                .setBufferDurationsMsForStreaming(10_000, 30_000, 500, 1_000)
                 .setPrioritizeTimeOverSizeThresholdsForStreaming(true)
                 .build();
         player = new ExoPlayer.Builder(this).setLoadControl(loadControl).build();
         playerView.setPlayer(player);
-
-        playbackStatus = label("A ligar ao canal…", 15, Color.WHITE, true);
-        playbackStatus.setGravity(Gravity.CENTER);
-        playbackStatus.setPadding(dp(18), dp(12), dp(18), dp(12));
-        playbackStatus.setBackground(rounded(0xBB111216, dp(12)));
-        playbackStatus.setVisibility(View.GONE);
-        playbackStatus.setOnClickListener(v -> retryCurrentChannel());
-        FrameLayout.LayoutParams playbackStatusParams = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER);
-        root.addView(playbackStatus, playbackStatusParams);
-
-        player.addListener(new androidx.media3.common.Player.Listener() {
-            @Override public void onPlaybackStateChanged(int state) {
-                if (state == androidx.media3.common.Player.STATE_BUFFERING
-                        && player.getMediaItemCount() > 0) {
-                    showPlaybackStatus(liveRetryAttempts > 0
-                            ? "A recuperar o sinal…" : "A ligar ao canal…");
-                } else if (state == androidx.media3.common.Player.STATE_READY) {
-                    hidePlaybackStatus();
-                }
-            }
-
-            @Override public void onRenderedFirstFrame() {
-                liveRetryAttempts = 0;
-                hidePlaybackStatus();
-            }
-
-            @Override public void onPlayerError(PlaybackException error) {
-                if (!channelQueue.isEmpty() && currentChannelIndex >= 0) {
-                    scheduleLiveRetry();
-                } else {
-                    showPlaybackStatus("Não foi possível reproduzir este vídeo. Toca para tentar novamente.");
-                }
-            }
-        });
 
         String streamUrl = getIntent().getStringExtra(EXTRA_STREAM_URL);
         if (!channelQueue.isEmpty()) {
@@ -430,62 +387,18 @@ public class PlayerActivity extends Activity {
     }
 
     private void playStream(String name, String streamUrl, Map<String, String> headers) {
-        playbackSession++;
-        playbackHandler.removeCallbacks(liveRetryTask);
-        liveRetryTask = null;
-        liveRetryAttempts = 0;
-        currentStreamUrl = streamUrl == null ? "" : streamUrl.trim();
-        currentStreamHeaders = headers == null ? new HashMap<>() : new HashMap<>(headers);
-        if (streamUrl == null || streamUrl.trim().isEmpty()) {
-            player.stop();
-            player.clearMediaItems();
-            showPlaybackStatus("Este canal não tem um endereço de transmissão.");
-            if (playPause != null) playPause.setText("▶");
-            return;
-        }
-        showPlaybackStatus("A ligar ao canal…");
-        MediaSource mediaSource = IptvStreamSourceFactory.create(this, streamUrl, headers);
+        if (streamUrl == null || streamUrl.trim().isEmpty()) return;
+        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true);
+        if (headers != null && !headers.isEmpty()) httpFactory.setDefaultRequestProperties(headers);
+        DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(this)
+                .setDataSourceFactory(httpFactory);
+        MediaSource mediaSource = mediaSourceFactory.createMediaSource(
+                MediaItem.fromUri(Uri.parse(streamUrl)));
         player.setMediaSource(mediaSource);
         player.prepare();
         player.play();
         if (playPause != null) playPause.setText("Ⅱ");
-    }
-
-    private void scheduleLiveRetry() {
-        if (liveRetryAttempts >= MAX_LIVE_RETRIES) {
-            showPlaybackStatus("O sinal foi interrompido. Toca aqui para voltar a tentar.");
-            return;
-        }
-        long[] delaysMs = {2_000, 4_000, 8_000, 12_000, 15_000};
-        int attempt = ++liveRetryAttempts;
-        int session = playbackSession;
-        showPlaybackStatus("Sinal interrompido. A tentar novamente ("
-                + attempt + "/" + MAX_LIVE_RETRIES + ")…");
-        playbackHandler.removeCallbacks(liveRetryTask);
-        liveRetryTask = () -> {
-            if (player == null || session != playbackSession || currentChannelIndex < 0) return;
-            player.prepare();
-            player.play();
-        };
-        playbackHandler.postDelayed(liveRetryTask, delaysMs[attempt - 1]);
-    }
-
-    private void retryCurrentChannel() {
-        if (currentChannelIndex >= 0 && currentChannelIndex < channelQueue.size()) {
-            playChannel(currentChannelIndex);
-        } else if (!currentStreamUrl.isEmpty()) {
-            playStream(channelName, currentStreamUrl, currentStreamHeaders);
-        }
-    }
-
-    private void showPlaybackStatus(String message) {
-        if (playbackStatus == null) return;
-        playbackStatus.setText(message);
-        playbackStatus.setVisibility(View.VISIBLE);
-    }
-
-    private void hidePlaybackStatus() {
-        if (playbackStatus != null) playbackStatus.setVisibility(View.GONE);
     }
 
     private Map<String, String> readIntentHeaders() {
@@ -661,7 +574,6 @@ public class PlayerActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        playbackHandler.removeCallbacks(liveRetryTask);
         if (player != null) {
             player.release();
             player = null;

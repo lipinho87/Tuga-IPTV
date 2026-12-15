@@ -6,8 +6,6 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
@@ -19,9 +17,11 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
-import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 
@@ -63,9 +63,6 @@ public class LiveTvActivity extends Activity {
     private ExoPlayer previewPlayer;
     private TextView previewStatus;
     private TextView previewProgramme;
-    private final Handler previewHandler = new Handler(Looper.getMainLooper());
-    private Runnable previewRetryTask;
-    private int previewGeneration;
     private TextView favoriteButton;
     private boolean showingGuide;
 
@@ -371,44 +368,28 @@ public class LiveTvActivity extends Activity {
         if (selectedChannel.streamUrl == null || selectedChannel.streamUrl.trim().isEmpty()) {
             previewStatus.setText("Este canal não tem um endereço de transmissão.");
         } else {
-            DefaultLoadControl previewLoadControl = new DefaultLoadControl.Builder()
-                    .setBufferDurationsMsForStreaming(10_000, 45_000, 1_000, 4_000)
-                    .setPrioritizeTimeOverSizeThresholdsForStreaming(true)
-                    .build();
+            Map<String, String> headers = new LinkedHashMap<>(selectedChannel.headers);
+            DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+                    .setAllowCrossProtocolRedirects(true);
+            if (!headers.isEmpty()) httpFactory.setDefaultRequestProperties(headers);
+            DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(this)
+                    .setDataSourceFactory(httpFactory);
             previewPlayer = new ExoPlayer.Builder(this)
-                    .setLoadControl(previewLoadControl).build();
+                    .setMediaSourceFactory(mediaSourceFactory).build();
             inlinePlayerView.setPlayer(previewPlayer);
-            ExoPlayer currentPreview = previewPlayer;
-            int currentPreviewGeneration = previewGeneration;
-            int[] retries = {0};
-            currentPreview.addListener(new androidx.media3.common.Player.Listener() {
+            previewPlayer.addListener(new androidx.media3.common.Player.Listener() {
                 @Override public void onRenderedFirstFrame() {
-                    retries[0] = 0;
                     if (previewStatus != null) previewStatus.setVisibility(View.GONE);
                 }
 
                 @Override public void onPlayerError(PlaybackException error) {
                     if (previewStatus != null) {
-                        if (retries[0] < 3) {
-                            int attempt = ++retries[0];
-                            long[] delaysMs = {2_000, 4_000, 8_000};
-                            previewStatus.setText("A recuperar o sinal (" + attempt + "/3)…");
-                            previewRetryTask = () -> {
-                                if (previewPlayer != currentPreview
-                                        || previewGeneration != currentPreviewGeneration) return;
-                                currentPreview.prepare();
-                                currentPreview.play();
-                            };
-                            previewHandler.postDelayed(previewRetryTask, delaysMs[attempt - 1]);
-                            return;
-                        }
-                        previewStatus.setText("Não foi possível reproduzir este canal. Toca para abrir o player.");
+                        previewStatus.setText("Não foi possível reproduzir este canal.");
                         previewStatus.setVisibility(View.VISIBLE);
                     }
                 }
             });
-            previewPlayer.setMediaSource(IptvStreamSourceFactory.create(
-                    this, selectedChannel.streamUrl, selectedChannel.headers));
+            previewPlayer.setMediaItem(MediaItem.fromUri(selectedChannel.streamUrl));
             previewPlayer.prepare();
             previewPlayer.play();
         }
@@ -627,9 +608,6 @@ public class LiveTvActivity extends Activity {
     }
 
     private void releasePreviewPlayer() {
-        previewHandler.removeCallbacks(previewRetryTask);
-        previewRetryTask = null;
-        previewGeneration++;
         if (previewPlayer != null) {
             previewPlayer.release();
             previewPlayer = null;
