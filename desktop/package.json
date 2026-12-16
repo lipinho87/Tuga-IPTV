@@ -1,0 +1,40 @@
+{
+  "name": "tuga-iptv-windows",
+  "version": "0.1.0",
+  "description": "Tuga IPTV desktop application for Windows",
+  "main": "main.cjs",
+  "author": "Tuga IPTV",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable"
+  },
+  "dependencies": {
+    "hls.js": "1.7.5",
+    "mpegts.js": "1.8.2"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "pt.tugaiptv.desktop",
+    "productName": "Tuga IPTV",
+    "asar": true,
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "index.html",
+      "styles.css",
+      "renderer.js",
+      "node_modules/**/*"
+    ],
+    "win": {
+      "target": ["portable"],
+      "artifactName": "Tuga-IPTV-Windows-${version}.${ext}"
+    }
+  }
+}
