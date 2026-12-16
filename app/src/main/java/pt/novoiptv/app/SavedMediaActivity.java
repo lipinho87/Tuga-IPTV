@@ -193,7 +193,7 @@ public class SavedMediaActivity extends Activity {
             IptvPlaylistLoader.Channel channel = new IptvPlaylistLoader.Channel(
                     item.optString("title", "Canal"), item.optString("category", "Outros"),
                     item.optString("url"), item.optString("logo"), item.optString("epgId"),
-                    "", headers);
+                    "", headers, false, 0, "ts");
             if (item.optString("id").equals(selected.optString("id"))) selectedIndex = queue.size();
             queue.add(channel);
         }

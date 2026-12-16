@@ -498,9 +498,10 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams quickParams = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.MATCH_PARENT, 1);
         quickParams.rightMargin = dp(6);
-        View historyShortcut = shortcutButton("◴", "Alcançar", quickBg);
-        historyShortcut.setOnClickListener(v -> openSavedMedia(SavedMediaActivity.TAB_HISTORY));
-        quickRow.addView(historyShortcut, quickParams);
+        View catchUpShortcut = shortcutButton("◴", "Catch Up", quickBg);
+        catchUpShortcut.setOnClickListener(v ->
+                startActivity(new Intent(this, CatchUpActivity.class)));
+        quickRow.addView(catchUpShortcut, quickParams);
         LinearLayout.LayoutParams favoriteParams = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.MATCH_PARENT, 1);
         favoriteParams.leftMargin = dp(6);

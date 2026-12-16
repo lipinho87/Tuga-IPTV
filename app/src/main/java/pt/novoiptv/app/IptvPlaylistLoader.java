@@ -46,9 +46,13 @@ final class IptvPlaylistLoader {
         final String epgId;
         final String streamId;
         final Map<String, String> headers;
+        final boolean hasCatchup;
+        final int catchupDays;
+        final String containerExtension;
 
         Channel(String name, String category, String streamUrl, String logoUrl,
-                String epgId, String streamId, Map<String, String> headers) {
+                String epgId, String streamId, Map<String, String> headers,
+                boolean hasCatchup, int catchupDays, String containerExtension) {
             this.name = name;
             this.category = category;
             this.streamUrl = streamUrl;
@@ -56,6 +60,10 @@ final class IptvPlaylistLoader {
             this.epgId = epgId;
             this.streamId = streamId;
             this.headers = new HashMap<>(headers);
+            this.hasCatchup = hasCatchup;
+            this.catchupDays = catchupDays;
+            this.containerExtension = containerExtension == null || containerExtension.isEmpty()
+                    ? "ts" : containerExtension;
         }
     }
 
@@ -86,7 +94,7 @@ final class IptvPlaylistLoader {
     private static volatile Result lastResult;
     private static volatile long lastResultSavedAt;
     private static final int MAX_CHANNELS = 50_000;
-    private static final int CACHE_VERSION = 4;
+    private static final int CACHE_VERSION = 5;
     private static final long CACHE_TTL_MS = 6L * 60L * 60L * 1000L;
     private static final Pattern GROUP = Pattern.compile("(?:^|\\s)group-title=\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
     private static final Pattern LOGO = Pattern.compile("(?:^|\\s)tvg-logo=\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
@@ -234,7 +242,9 @@ final class IptvPlaylistLoader {
                 channels.add(new Channel(entry.optString("name", "Canal"),
                         entry.optString("category", "Outros"), entry.optString("url", ""),
                         entry.optString("logo", ""), entry.optString("epgId", ""),
-                        entry.optString("streamId", ""), headers));
+                        entry.optString("streamId", ""), headers,
+                        entry.optBoolean("hasCatchup", false), entry.optInt("catchupDays", 0),
+                        entry.optString("containerExtension", "ts")));
             }
             String type = root.optString("type", source.optString("type", "m3u"));
             Result result = new Result(source.optString("name", "Lista IPTV"), channels, type,
@@ -268,6 +278,9 @@ final class IptvPlaylistLoader {
             entry.put("logo", channel.logoUrl);
             entry.put("epgId", channel.epgId);
             entry.put("streamId", channel.streamId);
+            entry.put("hasCatchup", channel.hasCatchup);
+            entry.put("catchupDays", channel.catchupDays);
+            entry.put("containerExtension", channel.containerExtension);
             JSONObject headers = new JSONObject();
             for (Map.Entry<String, String> header : channel.headers.entrySet()) {
                 headers.put(header.getKey(), header.getValue());
@@ -424,7 +437,8 @@ final class IptvPlaylistLoader {
             } else if (!line.startsWith("#") && isStreamUrl(line)) {
                 if (!isVodEntry(category, line)) {
                     channels.add(new Channel(name.isEmpty() ? "Canal " + (channels.size() + 1) : name,
-                            category.isEmpty() ? "Outros" : category, line, logo, epgId, "", headers));
+                            category.isEmpty() ? "Outros" : category, line, logo, epgId, "", headers,
+                            false, 0, "ts"));
                 }
                 if (channels.size() >= MAX_CHANNELS) break;
                 name = "";
@@ -497,16 +511,21 @@ final class IptvPlaylistLoader {
             String streamUrl = server + "/live/" + Uri.encode(username) + "/" + Uri.encode(password)
                     + "/" + Uri.encode(streamId) + "." + Uri.encode(extension);
             String epgId = stream.optString("epg_channel_id", "");
+            int archiveFlag = stream.optInt("tv_archive", 0);
+            if (archiveFlag == 0 && "true".equalsIgnoreCase(stream.optString("tv_archive", ""))) {
+                archiveFlag = 1;
+            }
+            int archiveDays = stream.optInt("tv_archive_duration", 0);
             channels.add(new Channel(title, group == null || group.isEmpty() ? "Outros" : group,
                     streamUrl, stream.optString("stream_icon", ""), epgId, streamId,
-                    new HashMap<>()));
+                    new HashMap<>(), archiveFlag == 1 && archiveDays > 0, archiveDays, extension));
         }
         if (channels.isEmpty()) throw new Exception("O servidor Xtream não devolveu canais ao vivo para estas credenciais.");
         return new Result(item.optString("name", "Lista Xtream"), channels, "xtream", "",
                 server, username, password);
     }
 
-    private static String download(String address) throws Exception {
+    static String download(String address) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
         connection.setRequestMethod("GET");
         connection.setConnectTimeout(20_000);

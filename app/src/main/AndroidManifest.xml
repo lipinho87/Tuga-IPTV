@@ -44,6 +44,11 @@
             android:exported="false"
             android:screenOrientation="landscape" />
         <activity
+            android:name=".CatchUpActivity"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize"
+            android:exported="false"
+            android:screenOrientation="landscape" />
+        <activity
             android:name=".VideoDetailActivity"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize"
             android:exported="false"
