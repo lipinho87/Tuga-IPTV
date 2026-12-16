@@ -1,37 +1,41 @@
-# TugaIPTV
+# Tuga IPTV
 
-IPTV program
+Aplicação IPTV para Android e Windows, com portal web para gerir listas através do endereço MAC e do código apresentados pela aplicação.
 
-Aplicação Android para telefone em orientação horizontal, com um portal web para gerir listas IPTV através do endereço MAC e da chave apresentados pela aplicação.
+## Portal e serviço online
 
-## Serviço web local
+O portal e a API estão publicados em <https://tugaiptv-portal.tugaiptv.workers.dev>. A API corre num Cloudflare Worker e guarda dispositivos, sessões e listas numa base Cloudflare D1. A aplicação Android usa este endereço por predefinição.
 
-O serviço está em `service/server.mjs` e usa apenas módulos incluídos no Node.js, incluindo SQLite. Requer Node.js 22.5 ou superior.
+Para associar a aplicação ao portal, abre **Configurar website** e regista o MAC e o código apresentados no ecrã. Depois, podes gerir e sincronizar as listas pelo portal.
+
+O serviço normal da aplicação é o portal publicado. Não é necessário iniciar `service/server.mjs` nem executar um servidor Node local para usar a app.
+
+## Desenvolvimento local do portal e da API
+
+Segue o [guia de desenvolvimento e publicação na Cloudflare](cloudflare/README.md). Para executar o Worker e o portal localmente, configura `cloudflare/.dev.vars`, aplica as migrações locais e inicia o Wrangler:
+
+```powershell
+cd cloudflare
+npm install
+npm run db:migrate:local
+npx wrangler dev
+```
+
+O Wrangler serve a versão local em `http://127.0.0.1:8787`. Os dados locais da D1 são separados dos dados publicados. O ficheiro `cloudflare/README.md` explica como configurar `cloudflare/.dev.vars` e publicar alterações.
+
+O servidor Node em `service/server.mjs` continua disponível como alternativa autónoma para desenvolvimento. Requer Node.js 22.5 ou superior e usa SQLite local:
 
 ```powershell
 cd service
 npm.cmd start
 ```
 
-Depois, abre `http://127.0.0.1:8787`. Na primeira autenticação de um MAC, o serviço regista esse dispositivo e associa-lhe a chave de seis dígitos. Os acessos seguintes verificam o hash da chave. O limite é de oito tentativas por endereço IP em cada janela de 15 minutos.
+## Aplicação
 
-As listas e sessões ficam em `service/data/tugaiptv.sqlite`. Utilizadores e palavras-passe Xtream são cifrados com AES-256-GCM antes de serem guardados. A chave de cifragem é criada automaticamente em `service/data/encryption.key`; guarda cópias seguras da base de dados e dessa chave em conjunto. O conteúdo de `service/data` está excluído do controlo de versões.
+- Android: abre a pasta do projeto no Android Studio para compilar.
+- Windows: na pasta `desktop`, executa `npm install` e `npm start` para abrir a aplicação; `npm run dist` cria o executável portátil. O primeiro arranque pede a associação do dispositivo ao portal.
 
-O serviço escuta por predefinição apenas em `127.0.0.1`. Para acesso pela Internet, coloca-o atrás de um proxy HTTPS, configura o domínio permitido em `ALLOWED_ORIGINS` (se necessário) e mantém a porta interna inacessível publicamente. No primeiro ecrã da app, toca em **Configurar website** e introduz o endereço HTTPS público do serviço. Exemplos de configuração:
+## Notas
 
-```powershell
-$env:HOST = '127.0.0.1'
-$env:PORT = '8787'
-$env:ALLOWED_ORIGINS = 'https://tugaiptv.example'
-npm start
-```
-
-Também podes definir `TUGA_ENCRYPTION_KEY` como uma chave base64 com 32 bytes, gerada com `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"`. Se a variável estiver definida, o serviço usa-a em vez do ficheiro local.
-
-## Limites atuais
-
-- O endereço MAC apresentado pela app é um identificador local em formato MAC, não o MAC físico do Wi-Fi. O primeiro login associa esse valor à chave no serviço.
-- O portal guarda as listas no serviço e a app sincroniza-as ao abrir ou atualizar o gestor de listas. A app carrega canais M3U e Xtream, EPG XMLTV/Xtream e catálogos de filmes e séries Xtream por categoria. Para uma lista M3U, o catálogo VOD requer um URL M3U Plus com credenciais Xtream.
-- O serviço deve ser publicado com HTTPS antes de aceitar dados reais pela Internet.
-
-Abre a pasta do projeto no Android Studio para compilar a aplicação Android.
+- O endereço MAC apresentado pela aplicação é um identificador local da app, não o MAC físico do Wi-Fi.
+- O portal publicado usa HTTPS. Os segredos da Cloudflare e os dados locais não devem ser adicionados ao Git.
