@@ -7,6 +7,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
@@ -68,6 +70,18 @@ public class PlayerActivity extends Activity {
     private String episodeTitle = "";
     private TextView channelLabel;
     private TextView favoriteTopAction;
+    private TextView elapsedLabel;
+    private TextView durationLabel;
+    private TextView playbackModeLabel;
+    private SeekBar playbackSeekBar;
+    private boolean draggingPlaybackSeekBar;
+    private final Handler playbackUiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable playbackUiUpdater = new Runnable() {
+        @Override public void run() {
+            updatePlaybackTimeline();
+            if (player != null) playbackUiHandler.postDelayed(this, 500);
+        }
+    };
     private AudioManager audioManager;
     private final ArrayList<QueueItem> channelQueue = new ArrayList<>();
     private int currentChannelIndex = -1;
@@ -137,6 +151,14 @@ public class PlayerActivity extends Activity {
                 .build();
         player = new ExoPlayer.Builder(this).setLoadControl(loadControl).build();
         playerView.setPlayer(player);
+        player.addListener(new androidx.media3.common.Player.Listener() {
+            @Override public void onPlaybackStateChanged(int playbackState) {
+                updatePlaybackTimeline();
+            }
+            @Override public void onIsPlayingChanged(boolean isPlaying) {
+                if (playPause != null) playPause.setText(isPlaying ? "Ⅱ" : "▶");
+            }
+        });
 
         String streamUrl = getIntent().getStringExtra(EXTRA_STREAM_URL);
         if (!channelQueue.isEmpty()) {
@@ -236,26 +258,93 @@ public class PlayerActivity extends Activity {
         String subheading = episodeTitle.isEmpty()
                 ? "Sem informação de programação" : episodeTitle;
         bottom.addView(label(subheading, 12, Color.WHITE, false));
+        LinearLayout timeline = new LinearLayout(this);
+        timeline.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams timelineParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(3));
-        timelineParams.topMargin = dp(12);
-        timelineParams.bottomMargin = dp(6);
-        View timeline = new View(this);
-        timeline.setBackgroundColor(Color.WHITE);
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(32));
+        timelineParams.topMargin = dp(6);
+        timelineParams.bottomMargin = dp(2);
+        elapsedLabel = label("00:00", 10, Color.WHITE, false);
+        elapsedLabel.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
+        timeline.addView(elapsedLabel, new LinearLayout.LayoutParams(dp(44),
+                LinearLayout.LayoutParams.MATCH_PARENT));
+        playbackSeekBar = new SeekBar(this);
+        playbackSeekBar.setMax(1000);
+        playbackSeekBar.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
+        playbackSeekBar.setThumbTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
+        playbackSeekBar.setProgressBackgroundTintList(
+                android.content.res.ColorStateList.valueOf(0x99FFFFFF));
+        playbackSeekBar.setEnabled(false);
+        playbackSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (fromUser && player != null && player.getDuration() > 0) {
+                    elapsedLabel.setText(formatTime(player.getDuration() * progress / seekBar.getMax()));
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {
+                draggingPlaybackSeekBar = true;
+            }
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                draggingPlaybackSeekBar = false;
+                if (player != null && player.isCurrentMediaItemSeekable() && player.getDuration() > 0) {
+                    player.seekTo(player.getDuration() * seekBar.getProgress() / seekBar.getMax());
+                }
+                updatePlaybackTimeline();
+            }
+        });
+        timeline.addView(playbackSeekBar, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        durationLabel = label("00:00", 10, Color.WHITE, false);
+        durationLabel.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
+        timeline.addView(durationLabel, new LinearLayout.LayoutParams(dp(44),
+                LinearLayout.LayoutParams.MATCH_PARENT));
         bottom.addView(timeline, timelineParams);
         LinearLayout status = new LinearLayout(this);
         status.setGravity(Gravity.CENTER_VERTICAL);
-        TextView live = label("● LIVE", 12, Color.rgb(238, 72, 72), true);
-        status.addView(live);
+        playbackModeLabel = label(channelQueue.isEmpty() ? "● VOD" : "● LIVE", 12,
+                channelQueue.isEmpty() ? Color.rgb(78, 201, 145) : Color.rgb(238, 72, 72), true);
+        status.addView(playbackModeLabel);
         TextView resolution = label("  ·  Qualidade indisponível", 11, Color.WHITE, false);
         status.addView(resolution);
         bottom.addView(status);
         content.addView(bottom);
 
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        updatePlaybackTimeline();
         addSideSlider(overlay, true);
         addSideSlider(overlay, false);
         return overlay;
+    }
+
+    private void updatePlaybackTimeline() {
+        if (playbackSeekBar == null || player == null) return;
+        long duration = player.getDuration();
+        boolean seekable = duration > 0 && duration != C.TIME_UNSET
+                && player.isCurrentMediaItemSeekable();
+        playbackSeekBar.setEnabled(seekable);
+        if (!draggingPlaybackSeekBar) {
+            long position = Math.max(0, player.getCurrentPosition());
+            elapsedLabel.setText(seekable ? formatTime(position) : "AO VIVO");
+            durationLabel.setText(seekable ? formatTime(duration) : "LIVE");
+            playbackSeekBar.setProgress(seekable
+                    ? (int) Math.min(playbackSeekBar.getMax(), position * playbackSeekBar.getMax() / duration)
+                    : 0);
+        }
+        if (playbackModeLabel != null) {
+            boolean live = !channelQueue.isEmpty();
+            playbackModeLabel.setText(live ? "● LIVE" : "● VOD");
+            playbackModeLabel.setTextColor(live ? Color.rgb(238, 72, 72) : Color.rgb(78, 201, 145));
+        }
+    }
+
+    private String formatTime(long timeMs) {
+        long totalSeconds = Math.max(0, timeMs / 1000);
+        long seconds = totalSeconds % 60;
+        long minutes = (totalSeconds / 60) % 60;
+        long hours = totalSeconds / 3600;
+        return hours > 0
+                ? String.format(java.util.Locale.getDefault(), "%d:%02d:%02d", hours, minutes, seconds)
+                : String.format(java.util.Locale.getDefault(), "%02d:%02d", totalSeconds / 60, seconds);
     }
 
     private void addSideSlider(FrameLayout overlay, boolean volume) {
@@ -569,15 +658,24 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        playbackUiHandler.removeCallbacks(playbackUiUpdater);
         if (player != null) player.pause();
     }
 
     @Override
     protected void onDestroy() {
+        playbackUiHandler.removeCallbacks(playbackUiUpdater);
         if (player != null) {
             player.release();
             player = null;
         }
         super.onDestroy();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        playbackUiHandler.removeCallbacks(playbackUiUpdater);
+        playbackUiHandler.post(playbackUiUpdater);
     }
 }
