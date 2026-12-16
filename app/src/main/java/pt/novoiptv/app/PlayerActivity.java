@@ -18,6 +18,10 @@ import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.widget.ListView;
+import android.widget.BaseAdapter;
+import android.view.LayoutInflater;
+import android.view.ViewGroup;
 
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.C;
@@ -249,6 +253,8 @@ public class PlayerActivity extends Activity {
                 favoriteTopAction = action;
                 refreshFavoriteIcon();
                 action.setOnClickListener(v -> toggleCurrentFavorite());
+            } else if ("Programação".equals(actionTitle)) {
+                action.setOnClickListener(v -> showEpgDialog());
             } else {
                 action.setOnClickListener(v -> showMessage(actionTitle,
                         "Esta opção será ligada numa próxima etapa."));
@@ -774,6 +780,66 @@ public class PlayerActivity extends Activity {
             getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
         }
         getWindow().setAttributes(params);
+    }
+
+    private void showEpgDialog() {
+        if (channelQueue.isEmpty() || currentChannelIndex < 0 || currentChannelIndex >= channelQueue.size()) {
+            showMessage("Programação", "Nenhum canal selecionado.");
+            return;
+        }
+        if (channelProgrammes.isEmpty()) {
+            showMessage("Programação", "A programação ainda não foi carregada ou não está disponível para este canal.");
+            return;
+        }
+
+        ListView listView = new ListView(this);
+        listView.setDivider(null);
+        listView.setDividerHeight(0);
+        listView.setPadding(dp(8), dp(8), dp(8), dp(8));
+        listView.setAdapter(new BaseAdapter() {
+            @Override public int getCount() { return channelProgrammes.size(); }
+            @Override public Object getItem(int position) { return channelProgrammes.get(position); }
+            @Override public long getItemId(int position) { return position; }
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                if (convertView == null) {
+                    convertView = LayoutInflater.from(PlayerActivity.this)
+                            .inflate(android.R.layout.two_line_list_item, parent, false);
+                }
+                IptvEpgLoader.Programme programme = channelProgrammes.get(position);
+                TextView text1 = convertView.findViewById(android.R.id.text1);
+                TextView text2 = convertView.findViewById(android.R.id.text2);
+                text1.setText(programme.title);
+                text1.setTextColor(Color.WHITE);
+                text1.setTextSize(16 * uiScale);
+                text1.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+                String timeRange = formatProgrammeTime(programme);
+                String desc = programme.description != null && !programme.description.trim().isEmpty()
+                        ? "  ·  " + programme.description : "";
+                text2.setText(timeRange + desc);
+                text2.setTextColor(0xCCFFFFFF);
+                text2.setTextSize(13 * uiScale);
+                long now = System.currentTimeMillis();
+                boolean isCurrent = programme.startMillis <= now && (programme.endMillis <= 0 || programme.endMillis > now);
+                convertView.setBackgroundColor(isCurrent ? 0x44FF0000 : 0x00000000);
+                return convertView;
+            }
+        });
+        listView.setOnItemClickListener((parent, view, position, id) -> {
+            IptvEpgLoader.Programme programme = channelProgrammes.get(position);
+            new android.app.AlertDialog.Builder(PlayerActivity.this)
+                    .setTitle(programme.title)
+                    .setMessage(formatProgrammeTime(programme) + "\n\n" +
+                            (programme.description != null && !programme.description.trim().isEmpty()
+                                    ? programme.description : "Sem descrição disponível."))
+                    .setPositiveButton("Fechar", null)
+                    .show();
+        });
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Programação — " + channelQueue.get(currentChannelIndex).channel.name)
+                .setView(listView)
+                .setPositiveButton("Fechar", null)
+                .show();
     }
 
     private void showMessage(String title, String message) {
