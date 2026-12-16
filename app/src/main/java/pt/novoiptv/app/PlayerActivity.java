@@ -24,6 +24,7 @@ import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
+import androidx.media3.common.VideoSize;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.MediaSource;
@@ -57,6 +58,8 @@ public class PlayerActivity extends Activity {
 
     private static ArrayList<QueueItem> pendingQueue;
     private static int pendingQueueIndex;
+    private static IptvPlaylistLoader.Result pendingPlaylist;
+    private static ArrayList<IptvEpgLoader.Programme> pendingProgrammes;
 
     private ExoPlayer player;
     private PlayerView playerView;
@@ -73,6 +76,8 @@ public class PlayerActivity extends Activity {
     private TextView elapsedLabel;
     private TextView durationLabel;
     private TextView playbackModeLabel;
+    private TextView qualityLabel;
+    private TextView programmeLabel;
     private SeekBar playbackSeekBar;
     private boolean draggingPlaybackSeekBar;
     private final Handler playbackUiHandler = new Handler(Looper.getMainLooper());
@@ -84,6 +89,11 @@ public class PlayerActivity extends Activity {
     };
     private AudioManager audioManager;
     private final ArrayList<QueueItem> channelQueue = new ArrayList<>();
+    private final ArrayList<IptvEpgLoader.Programme> channelProgrammes = new ArrayList<>();
+    private IptvPlaylistLoader.Result channelPlaylist;
+    private String epgError = "";
+    private int epgChannelIndex = -1;
+    private int videoHeight;
     private int currentChannelIndex = -1;
 
     private static final class TrackOption {
@@ -104,9 +114,17 @@ public class PlayerActivity extends Activity {
     }
 
     static void setChannelQueue(List<IptvPlaylistLoader.Channel> channels, int selectedIndex) {
+        setChannelQueue(channels, selectedIndex, null, null);
+    }
+
+    static void setChannelQueue(List<IptvPlaylistLoader.Channel> channels, int selectedIndex,
+                                IptvPlaylistLoader.Result playlist,
+                                List<IptvEpgLoader.Programme> programmes) {
         pendingQueue = new ArrayList<>();
         for (IptvPlaylistLoader.Channel channel : channels) pendingQueue.add(new QueueItem(channel));
         pendingQueueIndex = selectedIndex;
+        pendingPlaylist = playlist;
+        pendingProgrammes = programmes == null ? null : new ArrayList<>(programmes);
     }
 
     @Override
@@ -132,6 +150,13 @@ public class PlayerActivity extends Activity {
             currentChannelIndex = Math.max(0, Math.min(pendingQueueIndex, channelQueue.size() - 1));
         }
         pendingQueue = null;
+        channelPlaylist = pendingPlaylist;
+        pendingPlaylist = null;
+        if (pendingProgrammes != null && !pendingProgrammes.isEmpty()) {
+            channelProgrammes.addAll(pendingProgrammes);
+            epgChannelIndex = currentChannelIndex;
+        }
+        pendingProgrammes = null;
         buildPlayer();
     }
 
@@ -158,6 +183,12 @@ public class PlayerActivity extends Activity {
             @Override public void onIsPlayingChanged(boolean isPlaying) {
                 if (playPause != null) playPause.setText(isPlaying ? "Ⅱ" : "▶");
             }
+            @Override public void onTracksChanged(Tracks tracks) {
+                updateQualityFromTracks();
+            }
+            @Override public void onVideoSizeChanged(VideoSize videoSize) {
+                updateQuality(videoSize.width, videoSize.height, -1);
+            }
         });
 
         String streamUrl = getIntent().getStringExtra(EXTRA_STREAM_URL);
@@ -179,6 +210,8 @@ public class PlayerActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         root.setOnClickListener(v -> toggleControls());
         setContentView(root);
+        updateQualityFromTracks();
+        loadChannelEpg();
     }
 
     private View buildOverlay() {
@@ -255,9 +288,16 @@ public class PlayerActivity extends Activity {
         bottom.setOrientation(LinearLayout.VERTICAL);
         channelLabel = label(channelNumberAndName(), 19, Color.WHITE, true);
         bottom.addView(channelLabel);
-        String subheading = episodeTitle.isEmpty()
-                ? "Sem informação de programação" : episodeTitle;
-        bottom.addView(label(subheading, 12, Color.WHITE, false));
+        if (!channelQueue.isEmpty()) {
+            programmeLabel = label("A carregar programação…", 12, Color.WHITE, false);
+            programmeLabel.setMaxLines(2);
+            programmeLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            bottom.addView(programmeLabel);
+        } else {
+            String subheading = episodeTitle.isEmpty()
+                    ? "Sem informação de programação" : episodeTitle;
+            bottom.addView(label(subheading, 12, Color.WHITE, false));
+        }
         LinearLayout timeline = new LinearLayout(this);
         timeline.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams timelineParams = new LinearLayout.LayoutParams(
@@ -304,8 +344,8 @@ public class PlayerActivity extends Activity {
         playbackModeLabel = label(channelQueue.isEmpty() ? "● VOD" : "● LIVE", 12,
                 channelQueue.isEmpty() ? Color.rgb(78, 201, 145) : Color.rgb(238, 72, 72), true);
         status.addView(playbackModeLabel);
-        TextView resolution = label("  ·  Qualidade indisponível", 11, Color.WHITE, false);
-        status.addView(resolution);
+        qualityLabel = label("  ·  A detectar qualidade…", 11, Color.WHITE, false);
+        status.addView(qualityLabel);
         bottom.addView(status);
         content.addView(bottom);
 
@@ -334,6 +374,104 @@ public class PlayerActivity extends Activity {
             boolean live = !channelQueue.isEmpty();
             playbackModeLabel.setText(live ? "● LIVE" : "● VOD");
             playbackModeLabel.setTextColor(live ? Color.rgb(238, 72, 72) : Color.rgb(78, 201, 145));
+        }
+        updateQualityFromTracks();
+    }
+
+    private void loadChannelEpg() {
+        if (programmeLabel == null || channelQueue.isEmpty()) return;
+        if (epgChannelIndex == currentChannelIndex && !channelProgrammes.isEmpty()) {
+            updateProgrammeLabel();
+            return;
+        }
+        QueueItem item = channelQueue.get(currentChannelIndex);
+        if (channelPlaylist == null) {
+            programmeLabel.setText("Sem informação de programação");
+            return;
+        }
+        int requestedIndex = currentChannelIndex;
+        epgError = "";
+        programmeLabel.setText("A carregar programação…");
+        IptvEpgLoader.load(channelPlaylist, item.channel, (programmes, error) -> {
+            if (isFinishing() || currentChannelIndex != requestedIndex
+                    || channelQueue.get(currentChannelIndex).channel != item.channel) return;
+            channelProgrammes.clear();
+            if (programmes != null) channelProgrammes.addAll(programmes);
+            epgChannelIndex = requestedIndex;
+            epgError = error == null ? "" : error;
+            updateProgrammeLabel();
+        });
+    }
+
+    private void updateProgrammeLabel() {
+        if (programmeLabel == null) return;
+        long now = System.currentTimeMillis();
+        IptvEpgLoader.Programme current = null;
+        IptvEpgLoader.Programme next = null;
+        for (IptvEpgLoader.Programme programme : channelProgrammes) {
+            if (programme.startMillis <= now
+                    && (programme.endMillis <= 0 || programme.endMillis > now)) {
+                current = programme;
+            } else if (programme.startMillis > now
+                    && (next == null || programme.startMillis < next.startMillis)) {
+                next = programme;
+            }
+        }
+        StringBuilder text = new StringBuilder();
+        if (current != null) {
+            text.append("NO AR  ·  ").append(formatProgrammeTime(current))
+                    .append("  ").append(current.title);
+            if (next != null) {
+                text.append("\nA seguir  ·  ").append(formatProgrammeTime(next))
+                        .append("  ").append(next.title);
+            }
+        } else if (next != null) {
+            text.append("A seguir  ·  ").append(formatProgrammeTime(next))
+                    .append("  ").append(next.title);
+        } else {
+            text.append(epgError.isEmpty()
+                    ? "Sem informação de programação" : epgError);
+        }
+        programmeLabel.setText(text.toString());
+    }
+
+    private String formatProgrammeTime(IptvEpgLoader.Programme programme) {
+        java.text.SimpleDateFormat format = new java.text.SimpleDateFormat("HH:mm",
+                new java.util.Locale("pt", "PT"));
+        String start = programme.startMillis > 0
+                ? format.format(new java.util.Date(programme.startMillis)) : "--:--";
+        String end = programme.endMillis > 0
+                ? format.format(new java.util.Date(programme.endMillis)) : "--:--";
+        return start + "–" + end;
+    }
+
+    private void updateQualityFromTracks() {
+        if (qualityLabel == null || player == null || videoHeight > 0) return;
+        Tracks tracks = player.getCurrentTracks();
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
+            for (int i = 0; i < group.length; i++) {
+                if (!group.isTrackSupported(i) || !group.isTrackSelected(i)) continue;
+                Format format = group.getTrackFormat(i);
+                updateQuality(format.width, format.height, format.bitrate);
+                return;
+            }
+        }
+        if (player.getPlaybackState() == androidx.media3.common.Player.STATE_READY
+                && videoHeight == 0) {
+            qualityLabel.setText("  ·  Qualidade indisponível");
+        }
+    }
+
+    private void updateQuality(int width, int height, int bitrate) {
+        if (qualityLabel == null) return;
+        if (height > 0) {
+            videoHeight = height;
+            String label = height >= 2160 ? "4K" : height + "p";
+            qualityLabel.setText("  ·  " + label);
+        } else if (bitrate > 0) {
+            qualityLabel.setText("  ·  " + String.format(java.util.Locale.getDefault(),
+                    "%.1f Mbps", bitrate / 1_000_000f));
         }
     }
 
@@ -467,10 +605,18 @@ public class PlayerActivity extends Activity {
     private void playChannel(int index) {
         if (index < 0 || index >= channelQueue.size()) return;
         currentChannelIndex = index;
+        if (epgChannelIndex != index) {
+            channelProgrammes.clear();
+            epgError = "";
+            epgChannelIndex = -1;
+        }
+        videoHeight = 0;
+        if (qualityLabel != null) qualityLabel.setText("  ·  A detectar qualidade…");
         QueueItem item = channelQueue.get(index);
         channelName = item.channel.name;
         if (channelLabel != null) channelLabel.setText(channelNumberAndName());
         playStream(item.channel.name, item.channel.streamUrl, item.channel.headers);
+        loadChannelEpg();
         UserMediaStore.addHistory(this, UserMediaStore.channelItem(item.channel));
         refreshFavoriteIcon();
     }
