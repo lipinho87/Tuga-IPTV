@@ -3,6 +3,7 @@
   let token = sessionStorage.getItem(TOKEN_KEY) || '';
   let type = 'm3u';
   let playlists = [];
+  let access = null;
   let toastTimer;
   const $ = id => document.getElementById(id);
 
@@ -31,6 +32,59 @@
   function setPlaylists(value) {
     playlists = Array.isArray(value) ? value : [];
     render();
+  }
+
+  function setAccess(value) {
+    access = value || null;
+    const card = $('billing-card');
+    if (!card || !access) return;
+    card.classList.add('show');
+    card.classList.toggle('billing-expired', !access.allowed);
+    const title = $('billing-title');
+    const copy = $('billing-copy');
+    const action = $('billing-action');
+    const manage = $('billing-manage');
+    if (access.status === 'subscribed') {
+      title.textContent = 'Assinatura ativa';
+      copy.textContent = 'O acesso ao Tuga IPTV está ativo. A assinatura custa 4,99 €/mês.';
+      action.hidden = true;
+      manage.hidden = false;
+    } else if (access.allowed) {
+      title.textContent = `Período de teste gratuito · ${access.days_remaining} dias restantes`;
+      copy.textContent = 'Depois do trial, a assinatura custa 4,99 €/mês. Adiciona um método de pagamento para continuar sem interrupções.';
+      action.textContent = 'Ativar assinatura';
+      action.hidden = false;
+      manage.hidden = true;
+    } else {
+      title.textContent = 'O período de teste terminou';
+      copy.textContent = 'Para continuar a usar a aplicação e gerir as listas, ativa a assinatura de 4,99 €/mês.';
+      action.textContent = 'Assinar por 4,99 €/mês';
+      action.hidden = false;
+      manage.hidden = Boolean(!access.can_manage_subscription);
+    }
+    const locked = !access.allowed;
+    document.querySelectorAll('#playlist-form input, #playlist-form button').forEach(element => {
+      element.disabled = locked;
+    });
+    render();
+  }
+
+  async function loadAccess() {
+    setAccess(await api('/api/app/access'));
+  }
+
+  async function billingAction(path) {
+    $('billing-error').textContent = '';
+    const button = path.endsWith('portal') ? $('billing-manage') : $('billing-action');
+    button.disabled = true;
+    try {
+      const result = await api(path, { method: 'POST', body: '{}' });
+      if (!result.url) throw new Error('O serviço de pagamentos não devolveu um endereço válido.');
+      window.location.assign(result.url);
+    } catch (error) {
+      $('billing-error').textContent = error.message;
+      button.disabled = false;
+    }
   }
 
   async function loadPlaylists() {
@@ -65,6 +119,7 @@
       });
       token = result.token;
       sessionStorage.setItem(TOKEN_KEY, token);
+      await loadAccess();
       setPlaylists(result.playlists);
       $('login-status').textContent = '';
       setSignedIn(true);
@@ -83,8 +138,12 @@
     sessionStorage.removeItem(TOKEN_KEY);
     $('login-form').reset();
     showLoginError('');
+    access = null;
     setSignedIn(false);
   });
+
+  $('billing-action').addEventListener('click', () => billingAction('/api/billing/checkout'));
+  $('billing-manage').addEventListener('click', () => billingAction('/api/billing/portal'));
 
   $('show-key').addEventListener('click', () => {
     const input = $('login-key');
@@ -134,6 +193,7 @@
     const submit = $('playlist-form').querySelector('button[type="submit"]');
     submit.disabled = true;
     try {
+      if (access && !access.allowed) throw new Error('Ativa a assinatura para voltares a gerir as listas.');
       const result = await api('/api/playlists', {
         method: 'POST', body: JSON.stringify(item),
       });
@@ -227,6 +287,7 @@
     button.dataset.action = action;
     button.dataset.id = id;
     button.textContent = text;
+      if (access && !access.allowed) button.disabled = true;
     return button;
   }
 
@@ -240,7 +301,8 @@
 
   render();
   if (token) {
-    api('/api/playlists').then(result => {
+    Promise.all([api('/api/playlists'), api('/api/app/access')]).then(([result, currentAccess]) => {
+      setAccess(currentAccess);
       setPlaylists(result.playlists);
       setSignedIn(true);
     }).catch(() => signOutLocally());

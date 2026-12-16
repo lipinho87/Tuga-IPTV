@@ -3,6 +3,8 @@ const SESSION_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_LOGIN_ATTEMPTS = 8;
 const MAX_BODY_BYTES = 256_000;
+const TRIAL_LENGTH_MS = 10 * 24 * 60 * 60 * 1000;
+const SUBSCRIPTION_PRICE_CENTS = 499;
 
 export default {
   async fetch(request, env) {
@@ -29,6 +31,9 @@ async function handleApi(request, env, url) {
   if (url.pathname === '/api/auth/login' && request.method === 'POST') {
     return login(request, env);
   }
+  if (url.pathname === '/api/billing/webhook' && request.method === 'POST') {
+    return stripeWebhook(request, env);
+  }
 
   const mac = await authenticatedMac(request, env);
   if (!mac) {
@@ -44,11 +49,28 @@ async function handleApi(request, env, url) {
     return jsonResponse(request, 200, { ok: true });
   }
 
+  if (url.pathname === '/api/app/access' && request.method === 'GET') {
+    return jsonResponse(request, 200, await accessForMac(env.DB, mac));
+  }
+
+  if (url.pathname === '/api/billing/checkout' && request.method === 'POST') {
+    return createCheckout(request, env, mac);
+  }
+
+  if (url.pathname === '/api/billing/portal' && request.method === 'POST') {
+    return createCustomerPortal(request, env, mac);
+  }
+
   if (url.pathname === '/api/playlists' && request.method === 'GET') {
     return jsonResponse(request, 200, { playlists: await publicPlaylists(env.DB, mac) });
   }
 
   if (url.pathname === '/api/app/playlists' && request.method === 'GET') {
+    const access = await accessForMac(env.DB, mac);
+    if (!access.allowed) return jsonResponse(request, 402, {
+      error: 'O período de teste terminou. Ativa a assinatura para sincronizar as listas.',
+      access,
+    });
     const { results = [] } = await env.DB.prepare(
       'SELECT id, name, type, secret, active, created_at FROM playlists WHERE mac = ? ORDER BY created_at DESC',
     ).bind(mac).all();
@@ -64,6 +86,11 @@ async function handleApi(request, env, url) {
   }
 
   if (url.pathname === '/api/playlists' && request.method === 'POST') {
+    const access = await accessForMac(env.DB, mac);
+    if (!access.allowed) return jsonResponse(request, 402, {
+      error: 'O período de teste terminou. Ativa a assinatura para gerir as listas.',
+      access,
+    });
     const data = await jsonBody(request);
     const validationError = validatePlaylist(data);
     if (validationError) return jsonResponse(request, 400, { error: validationError });
@@ -81,6 +108,11 @@ async function handleApi(request, env, url) {
 
   const activate = url.pathname.match(/^\/api\/playlists\/([a-f0-9]{32})\/active$/);
   if (activate && request.method === 'PUT') {
+    const access = await accessForMac(env.DB, mac);
+    if (!access.allowed) return jsonResponse(request, 402, {
+      error: 'O período de teste terminou. Ativa a assinatura para gerir as listas.',
+      access,
+    });
     const item = await env.DB.prepare('SELECT id FROM playlists WHERE id = ? AND mac = ?')
       .bind(activate[1], mac).first();
     if (!item) return jsonResponse(request, 404, { error: 'Lista não encontrada.' });
@@ -94,6 +126,11 @@ async function handleApi(request, env, url) {
 
   const remove = url.pathname.match(/^\/api\/playlists\/([a-f0-9]{32})$/);
   if (remove && request.method === 'DELETE') {
+    const access = await accessForMac(env.DB, mac);
+    if (!access.allowed) return jsonResponse(request, 402, {
+      error: 'O período de teste terminou. Ativa a assinatura para gerir as listas.',
+      access,
+    });
     const item = await env.DB.prepare('SELECT active FROM playlists WHERE id = ? AND mac = ?')
       .bind(remove[1], mac).first();
     if (!item) return jsonResponse(request, 404, { error: 'Lista não encontrada.' });
@@ -167,6 +204,150 @@ async function login(request, env) {
     mac,
     playlists: await publicPlaylists(env.DB, mac),
   });
+}
+
+async function accessForMac(db, mac) {
+  const now = Date.now();
+  await db.prepare('UPDATE devices SET trial_started_at = ? WHERE mac = ? AND trial_started_at IS NULL')
+    .bind(now, mac).run();
+  const device = await db.prepare(
+    'SELECT trial_started_at, stripe_customer_id, subscription_status, subscription_period_end FROM devices WHERE mac = ?',
+  ).bind(mac).first();
+  const trialStartedAt = Number(device.trial_started_at || now);
+  const trialEndsAt = trialStartedAt + TRIAL_LENGTH_MS;
+  const subscriptionStatus = String(device.subscription_status || '').toLowerCase();
+  const subscribed = ['active', 'trialing'].includes(subscriptionStatus)
+    || (subscriptionStatus === 'canceled' && Number(device.subscription_period_end || 0) > now);
+  const trialActive = now < trialEndsAt;
+  return {
+    allowed: subscribed || trialActive,
+    status: subscribed ? 'subscribed' : trialActive ? 'trial' : 'expired',
+    trial_started_at: trialStartedAt,
+    trial_ends_at: trialEndsAt,
+    days_remaining: Math.max(0, Math.ceil((trialEndsAt - now) / (24 * 60 * 60 * 1000))),
+    subscription_status: subscriptionStatus,
+    subscription_period_end: device.subscription_period_end || 0,
+    can_manage_subscription: Boolean(device.stripe_customer_id),
+  };
+}
+
+async function createCheckout(request, env, mac) {
+  if (!env.STRIPE_SECRET_KEY) return jsonResponse(request, 503, {
+    error: 'O pagamento ainda não está configurado. Tenta novamente mais tarde.',
+  });
+  const current = await accessForMac(env.DB, mac);
+  if (['active', 'trialing'].includes(String(current.subscription_status).toLowerCase())) {
+    return createCustomerPortal(request, env, mac);
+  }
+  const device = await env.DB.prepare('SELECT stripe_customer_id FROM devices WHERE mac = ?')
+    .bind(mac).first();
+  const origin = new URL(request.url).origin;
+  const form = new URLSearchParams({
+    mode: 'subscription',
+    success_url: `${origin}/?billing=success`,
+    cancel_url: `${origin}/?billing=cancelled`,
+    'line_items[0][price_data][currency]': 'eur',
+    'line_items[0][price_data][unit_amount]': String(SUBSCRIPTION_PRICE_CENTS),
+    'line_items[0][price_data][recurring][interval]': 'month',
+    'line_items[0][price_data][product_data][name]': 'Tuga IPTV',
+    'line_items[0][quantity]': '1',
+    'metadata[mac]': mac,
+    'subscription_data[metadata][mac]': mac,
+    'payment_method_collection': 'always',
+  });
+  if (device.stripe_customer_id) form.set('customer', device.stripe_customer_id);
+  const remainingMs = current.trial_ends_at - Date.now();
+  if (remainingMs >= 48 * 60 * 60 * 1000) {
+    form.set('subscription_data[trial_end]', String(Math.floor(current.trial_ends_at / 1000)));
+  }
+  try {
+    const checkout = await stripeRequest(env.STRIPE_SECRET_KEY, '/v1/checkout/sessions', form);
+    return jsonResponse(request, 200, { url: checkout.url });
+  } catch (error) {
+    console.error('Stripe checkout failed:', error.message);
+    return jsonResponse(request, 502, { error: 'Não foi possível iniciar o pagamento. Tenta novamente.' });
+  }
+}
+
+async function createCustomerPortal(request, env, mac) {
+  if (!env.STRIPE_SECRET_KEY) return jsonResponse(request, 503, {
+    error: 'O pagamento ainda não está configurado. Tenta novamente mais tarde.',
+  });
+  const device = await env.DB.prepare('SELECT stripe_customer_id FROM devices WHERE mac = ?')
+    .bind(mac).first();
+  if (!device?.stripe_customer_id) return jsonResponse(request, 404, {
+    error: 'Ainda não existe uma assinatura para este dispositivo.',
+  });
+  try {
+    const form = new URLSearchParams({
+      customer: device.stripe_customer_id,
+      return_url: new URL(request.url).origin,
+    });
+    const portal = await stripeRequest(env.STRIPE_SECRET_KEY, '/v1/billing_portal/sessions', form);
+    return jsonResponse(request, 200, { url: portal.url });
+  } catch (error) {
+    console.error('Stripe customer portal failed:', error.message);
+    return jsonResponse(request, 502, { error: 'Não foi possível abrir a gestão da assinatura.' });
+  }
+}
+
+async function stripeRequest(secret, path, form) {
+  const response = await fetch(`https://api.stripe.com${path}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${btoa(`${secret}:`)}`,
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: form,
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error?.message || `Stripe HTTP ${response.status}`);
+  return data;
+}
+
+async function stripeWebhook(request, env) {
+  if (!env.STRIPE_WEBHOOK_SECRET) return jsonResponse(request, 503, { error: 'Webhook não configurado.' });
+  const rawBody = await request.text();
+  if (rawBody.length > MAX_BODY_BYTES) return jsonResponse(request, 413, { error: 'Evento demasiado grande.' });
+  const signature = request.headers.get('Stripe-Signature') || '';
+  if (!await verifyStripeSignature(rawBody, signature, env.STRIPE_WEBHOOK_SECRET)) {
+    return jsonResponse(request, 400, { error: 'Assinatura Stripe inválida.' });
+  }
+  let event;
+  try { event = JSON.parse(rawBody); }
+  catch { return jsonResponse(request, 400, { error: 'Evento inválido.' }); }
+
+  const object = event.data?.object || {};
+  const subscription = event.type.startsWith('customer.subscription.');
+  const checkout = event.type === 'checkout.session.completed';
+  if (!subscription && !checkout) return jsonResponse(request, 200, { received: true });
+  const mac = normalizeMac(object.metadata?.mac || object.subscription_details?.metadata?.mac);
+  if (!mac) return jsonResponse(request, 200, { received: true, ignored: true });
+
+  const customerId = typeof object.customer === 'string' ? object.customer : object.customer?.id || '';
+  const subscriptionId = subscription ? object.id : (typeof object.subscription === 'string' ? object.subscription : object.subscription?.id || '');
+  const status = checkout ? 'trialing' : (event.type === 'customer.subscription.deleted' ? 'canceled' : String(object.status || ''));
+  const periodEnd = Number(object.current_period_end || 0) * 1000;
+  await env.DB.prepare(`UPDATE devices SET
+      stripe_customer_id = COALESCE(NULLIF(?, ''), stripe_customer_id),
+      stripe_subscription_id = COALESCE(NULLIF(?, ''), stripe_subscription_id),
+      subscription_status = ?,
+      subscription_period_end = ?
+    WHERE mac = ?`)
+    .bind(customerId, subscriptionId, status, periodEnd, mac).run();
+  return jsonResponse(request, 200, { received: true });
+}
+
+async function verifyStripeSignature(body, header, secret) {
+  const values = Object.fromEntries(header.split(',').map(part => part.split('=')));
+  const timestamp = Number(values.t);
+  if (!timestamp || Math.abs(Date.now() / 1000 - timestamp) > 300 || !values.v1) return false;
+  const key = await crypto.subtle.importKey('raw', encoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const digest = new Uint8Array(await crypto.subtle.sign('HMAC', key,
+    encoder.encode(`${timestamp}.${body}`)));
+  const expected = bytesToHex(digest);
+  return values.v1.split(' ').some(candidate => constantTimeEqual(encoder.encode(candidate), encoder.encode(expected)));
 }
 
 async function authenticatedMac(request, env) {

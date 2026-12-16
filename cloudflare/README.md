@@ -6,6 +6,26 @@ Esta configuração publica os ficheiros em `../site`, serve a API pelo Worker e
 
 O portal está publicado em <https://tugaiptv-portal.tugaiptv.workers.dev>. A aplicação Android usa este endereço como serviço predefinido; também pode ser configurado no ecrã inicial através de **Configurar website**.
 
+## Assinatura e período de teste
+
+O portal oferece dez dias de teste por dispositivo e uma assinatura mensal de 4,99 €. O checkout é alojado pela Stripe; a aplicação e o site só recebem o estado da assinatura confirmado pelo webhook assinado da Stripe. Para aceitar pagamentos reais, cria uma conta Stripe e configura os seguintes segredos no Worker. Nunca coloques as chaves no repositório ou na app:
+
+```powershell
+npx wrangler secret put STRIPE_SECRET_KEY
+npx wrangler secret put STRIPE_WEBHOOK_SECRET
+```
+
+Na Stripe, cria um endpoint webhook para `https://tugaiptv-portal.tugaiptv.workers.dev/api/billing/webhook` e ativa `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated` e `customer.subscription.deleted`. Guarda o segredo de assinatura desse endpoint como `STRIPE_WEBHOOK_SECRET`. O checkout usa o preço mensal de 4,99 € definido pelo Worker, recolhe um método de pagamento e aplica o tempo de trial restante. A gestão e cancelamento passam pelo portal de cliente Stripe.
+
+Depois de configurar os segredos, publica o Worker e aplica a nova migração D1:
+
+```powershell
+npm run db:migrate:remote
+npm run deploy
+```
+
+Enquanto não houver chaves Stripe configuradas, o portal continua a mostrar o estado do trial, mas o botão de assinatura indica que o pagamento ainda não está configurado.
+
 ## Preparar a conta e a base de dados
 
 É necessária uma conta Cloudflare gratuita. Não é necessário comprar um domínio: o Worker recebe um endereço `workers.dev`.

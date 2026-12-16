@@ -619,6 +619,18 @@ public class MainActivity extends Activity {
         TugaServiceClient.sync(this, (success, message) -> {
             if (success) {
                 IptvPlaylistLoader.preloadActive(this, (result, error) -> { });
+            } else if (message != null && message.toLowerCase(Locale.ROOT).contains("teste terminou")) {
+                new AlertDialog.Builder(this)
+                        .setTitle("Período de teste terminado")
+                        .setMessage("Ativa a assinatura de 4,99 €/mês no portal para continuares a usar as listas.")
+                        .setPositiveButton("Abrir portal", (dialog, which) -> {
+                            try { startActivity(new Intent(Intent.ACTION_VIEW,
+                                    Uri.parse(TugaServiceClient.baseUrl(this)))); }
+                            catch (Exception ignored) { }
+                        })
+                        .setNegativeButton("Fechar aplicação", (dialog, which) -> finish())
+                        .setCancelable(false)
+                        .show();
             }
         });
     }
