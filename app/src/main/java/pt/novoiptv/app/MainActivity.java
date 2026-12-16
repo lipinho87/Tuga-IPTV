@@ -31,6 +31,7 @@ import java.util.Date;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
+    private static final String STATE_HOME_VISIBLE = "main_home_visible";
     private static final int BG = Color.rgb(17, 18, 22);
     private static final int PANEL = Color.rgb(57, 58, 64);
     private static final int MUTED = Color.rgb(185, 186, 192);
@@ -52,8 +53,15 @@ public class MainActivity extends Activity {
         float heightDp = getResources().getDisplayMetrics().heightPixels
                 / getResources().getDisplayMetrics().density;
         uiScale = Math.max(0.65f, Math.min(1f, heightDp / 480f));
-        showSplashScreen();
-        splashHandler.postDelayed(showPairingAfterSplash, 3000);
+        if (savedInstanceState != null
+                && savedInstanceState.getBoolean(STATE_HOME_VISIBLE, false)) {
+            homeVisible = true;
+            showHomeScreen();
+            syncForHome();
+        } else {
+            showSplashScreen();
+            splashHandler.postDelayed(showPairingAfterSplash, 3000);
+        }
     }
 
     private void showSplashScreen() {
@@ -93,12 +101,9 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    protected void onResume() {
-        super.onResume();
-        if (homeVisible) {
-            showHomeScreen();
-            syncForHome();
-        }
+    protected void onSaveInstanceState(Bundle outState) {
+        outState.putBoolean(STATE_HOME_VISIBLE, homeVisible);
+        super.onSaveInstanceState(outState);
     }
 
     private void showPairingScreen() {
@@ -614,7 +619,6 @@ public class MainActivity extends Activity {
         TugaServiceClient.sync(this, (success, message) -> {
             if (success) {
                 IptvPlaylistLoader.preloadActive(this, (result, error) -> { });
-                if (homeVisible) showHomeScreen();
             }
         });
     }
