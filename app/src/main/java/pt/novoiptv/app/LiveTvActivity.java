@@ -61,6 +61,7 @@ public class LiveTvActivity extends Activity {
     private TextView loadMoreChannels;
     private LinearLayout rightPanel;
     private ExoPlayer previewPlayer;
+    private PlayerView previewPlayerView;
     private TextView previewStatus;
     private TextView previewProgramme;
     private TextView favoriteButton;
@@ -345,6 +346,7 @@ public class LiveTvActivity extends Activity {
         rightPanel.addView(previewFrame, previewParams);
 
         PlayerView inlinePlayerView = new PlayerView(this);
+        previewPlayerView = inlinePlayerView;
         inlinePlayerView.setUseController(false);
         inlinePlayerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
         inlinePlayerView.setFocusable(false);
@@ -608,6 +610,10 @@ public class LiveTvActivity extends Activity {
     }
 
     private void releasePreviewPlayer() {
+        if (previewPlayerView != null) {
+            previewPlayerView.setPlayer(null);
+            previewPlayerView = null;
+        }
         if (previewPlayer != null) {
             previewPlayer.release();
             previewPlayer = null;
@@ -619,12 +625,16 @@ public class LiveTvActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        if (previewPlayer != null) previewPlayer.play();
+        if (previewPlayer != null) {
+            previewPlayer.play();
+        } else if (!showingGuide && selectedChannel != null && rightPanel != null) {
+            renderPreview();
+        }
     }
 
     @Override
     protected void onStop() {
-        if (previewPlayer != null) previewPlayer.pause();
+        releasePreviewPlayer();
         super.onStop();
     }
 
