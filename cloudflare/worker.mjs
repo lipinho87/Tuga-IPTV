@@ -10,6 +10,10 @@ export default {
   async fetch(request, env) {
     try {
       const url = new URL(request.url);
+      const localDevelopment = ['localhost', '127.0.0.1', '::1'].includes(url.hostname);
+      if (url.protocol !== 'https:' && !localDevelopment) {
+        return jsonResponse(request, 426, { error: 'Esta API só aceita ligações HTTPS.' });
+      }
       if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
       return await handleApi(request, env, url);
     } catch (error) {
@@ -30,6 +34,18 @@ async function handleApi(request, env, url) {
 
   if (url.pathname === '/api/auth/login' && request.method === 'POST') {
     return login(request, env);
+  }
+  if (url.pathname === '/api/device/check' && request.method === 'POST') {
+    return deviceCheck(request, env);
+  }
+  if (url.pathname === '/api/device/activate' && request.method === 'POST') {
+    return deviceActivate(request, env);
+  }
+  if (url.pathname === '/api/admin/login' && request.method === 'POST') {
+    return adminLogin(request, env);
+  }
+  if (url.pathname.startsWith('/api/admin/')) {
+    return adminApi(request, env, url);
   }
   if (url.pathname === '/api/billing/webhook' && request.method === 'POST') {
     return stripeWebhook(request, env);
@@ -180,7 +196,7 @@ async function login(request, env) {
   const requestedTrialStart = Number(data.trial_started_at);
   const hasAppInstallTimestamp = Number.isFinite(requestedTrialStart)
     && requestedTrialStart > 0 && requestedTrialStart <= now + 5 * 60 * 1000;
-  const previous = await env.DB.prepare('SELECT key_salt, key_hash FROM devices WHERE mac = ?')
+  const previous = await env.DB.prepare('SELECT key_salt, key_hash FROM portal_devices WHERE mac = ?')
     .bind(mac).first();
   if (!previous) {
     if (!hasAppInstallTimestamp) {
@@ -191,11 +207,11 @@ async function login(request, env) {
     const salt = randomBytes(16);
     const keyHash = await hashDeviceKey(env.TUGA_ENCRYPTION_KEY, mac, key, salt);
     await env.DB.prepare(
-      'INSERT INTO devices(mac, key_salt, key_hash, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(mac) DO NOTHING',
+      'INSERT INTO portal_devices(mac, key_salt, key_hash, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(mac) DO NOTHING',
     ).bind(mac, salt, keyHash, now).run();
   }
 
-  const device = await env.DB.prepare('SELECT key_salt, key_hash FROM devices WHERE mac = ?')
+  const device = await env.DB.prepare('SELECT key_salt, key_hash FROM portal_devices WHERE mac = ?')
     .bind(mac).first();
   const suppliedHash = await hashDeviceKey(env.TUGA_ENCRYPTION_KEY, mac, key, toBytes(device.key_salt));
   if (!constantTimeEqual(toBytes(device.key_hash), suppliedHash)) {
@@ -203,7 +219,7 @@ async function login(request, env) {
   }
 
   const trialStartedAt = hasAppInstallTimestamp ? Math.min(requestedTrialStart, now) : now;
-  await env.DB.prepare('UPDATE devices SET trial_started_at = COALESCE(trial_started_at, ?) WHERE mac = ?')
+  await env.DB.prepare('UPDATE portal_devices SET trial_started_at = COALESCE(trial_started_at, ?) WHERE mac = ?')
     .bind(trialStartedAt, mac).run();
 
   await env.DB.prepare('DELETE FROM login_attempts WHERE ip_hash = ?').bind(ipHash).run();
@@ -218,12 +234,251 @@ async function login(request, env) {
   });
 }
 
+async function deviceCheck(request, env) {
+  const data = await jsonBody(request);
+  const deviceId = normalizeDeviceId(data.device_id);
+  if (!deviceId) return jsonResponse(request, 400, { error: 'O ID do dispositivo não é um UUID válido.' });
+  const limited = await rateLimit(env.DB, request, 'device-check', 120, 15 * 60 * 1000);
+  if (!limited.allowed) return jsonResponse(request, 429, { error: 'Demasiadas verificações. Tenta novamente mais tarde.' });
+
+  const now = Date.now();
+  let device = await env.DB.prepare('SELECT * FROM devices WHERE device_id = ?').bind(deviceId).first();
+  if (!device) {
+    const id = bytesToHex(randomBytes(16));
+    await env.DB.prepare(`INSERT INTO devices(id, device_id, created_at, last_seen, license_id, status, trial_started_at)
+      VALUES (?, ?, ?, ?, NULL, 'active', ?)`)
+      .bind(id, deviceId, now, now, now).run();
+    device = await env.DB.prepare('SELECT * FROM devices WHERE device_id = ?').bind(deviceId).first();
+  } else {
+    await env.DB.prepare('UPDATE devices SET last_seen = ? WHERE id = ?').bind(now, device.id).run();
+  }
+
+  let license = null;
+  if (device.license_id) {
+    license = await env.DB.prepare('SELECT id, status, expires_at FROM licenses WHERE id = ?')
+      .bind(device.license_id).first();
+  }
+  const trialExpiresAt = Number(device.trial_started_at) + TRIAL_LENGTH_MS;
+  const licenseActive = license && license.status === 'active'
+    && (!license.expires_at || Number(license.expires_at) > now);
+  const trialActive = !license && device.status === 'active' && now < trialExpiresAt;
+  const active = device.status === 'active' && (Boolean(licenseActive) || trialActive);
+  const payload = {
+    device_id: deviceId,
+    status: active ? 'active' : 'inactive',
+    expires_at: licenseActive ? (license.expires_at || null) : trialExpiresAt,
+    trial: Boolean(trialActive),
+    server_time: now,
+  };
+  return signedLicenseResponse(request, env, payload);
+}
+
+async function deviceActivate(request, env) {
+  const data = await jsonBody(request);
+  const deviceId = normalizeDeviceId(data.device_id);
+  const activationCode = normalizeActivationCode(data.activation_code);
+  if (!deviceId || !activationCode) return jsonResponse(request, 400, {
+    error: 'Indica um UUID válido e um código de ativação válido.',
+  });
+  const limited = await rateLimit(env.DB, request, 'device-activate', 8, 15 * 60 * 1000);
+  if (!limited.allowed) return jsonResponse(request, 429, { error: 'Demasiadas tentativas. Tenta novamente mais tarde.' });
+
+  const device = await env.DB.prepare('SELECT id, status FROM devices WHERE device_id = ?')
+    .bind(deviceId).first();
+  if (!device) return jsonResponse(request, 404, { error: 'Dispositivo não registado. Fecha e volta a abrir a app.' });
+  if (device.status !== 'active') return jsonResponse(request, 403, { error: 'Este dispositivo está desativado.' });
+  const codeHash = await sha256Hex(activationCode);
+  const license = await env.DB.prepare('SELECT id, status, expires_at FROM licenses WHERE activation_code = ?')
+    .bind(codeHash).first();
+  if (!license || license.status !== 'active') {
+    return jsonResponse(request, 401, { error: 'Código inválido ou revogado.' });
+  }
+  if (license.expires_at && Number(license.expires_at) <= Date.now()) {
+    return jsonResponse(request, 410, { error: 'Esta licença expirou.' });
+  }
+
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE devices SET license_id = NULL,
+      status = CASE WHEN device_id = ? THEN status ELSE 'blocked' END WHERE license_id = ?`)
+      .bind(deviceId, license.id),
+    env.DB.prepare('UPDATE devices SET license_id = ?, last_seen = ? WHERE id = ?')
+      .bind(license.id, Date.now(), device.id),
+  ]);
+  return signedLicenseResponse(request, env, {
+    device_id: deviceId,
+    status: 'active',
+    expires_at: license.expires_at || null,
+    trial: false,
+    server_time: Date.now(),
+  });
+}
+
+async function signedLicenseResponse(request, env, payload) {
+  if (!env.LICENSE_SIGNING_PRIVATE_KEY) {
+    return jsonResponse(request, 503, { error: 'A assinatura do sistema de licenças ainda não está configurada.' });
+  }
+  const payloadBytes = encoder.encode(JSON.stringify(payload));
+  const privateKey = await crypto.subtle.importKey('pkcs8', bytesFromBase64(env.LICENSE_SIGNING_PRIVATE_KEY),
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const signature = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, payloadBytes));
+  return jsonResponse(request, 200, {
+    payload: bytesToBase64Url(payloadBytes),
+    signature: bytesToBase64Url(signature),
+  });
+}
+
+async function adminLogin(request, env) {
+  const limited = await rateLimit(env.DB, request, 'admin-login', 8, 15 * 60 * 1000);
+  if (!limited.allowed) return jsonResponse(request, 429, { error: 'Demasiadas tentativas. Tenta novamente mais tarde.' });
+  if (!env.LICENSE_ADMIN_PASSWORD || !env.LICENSE_ADMIN_SECRET) {
+    return jsonResponse(request, 503, { error: 'Acesso administrativo ainda não configurado.' });
+  }
+  const data = await jsonBody(request);
+  const supplied = encoder.encode(String(data.password || ''));
+  const expected = encoder.encode(env.LICENSE_ADMIN_PASSWORD);
+  if (!constantTimeEqual(supplied, expected)) {
+    return jsonResponse(request, 401, { error: 'Palavra-passe administrativa incorreta.' });
+  }
+  await clearRateLimit(env.DB, limited.key);
+  const expiresAt = Date.now() + 8 * 60 * 60 * 1000;
+  const payload = bytesToBase64Url(encoder.encode(JSON.stringify({ role: 'admin', exp: expiresAt })));
+  const key = await crypto.subtle.importKey('raw', encoder.encode(env.LICENSE_ADMIN_SECRET),
+    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(payload)));
+  return jsonResponse(request, 200, { token: `${payload}.${bytesToBase64Url(signature)}`, expires_at: expiresAt });
+}
+
+async function adminApi(request, env, url) {
+  if (!env.LICENSE_ADMIN_SECRET) return jsonResponse(request, 503, { error: 'Acesso administrativo ainda não configurado.' });
+  if (!await verifyAdminToken(request, env)) return jsonResponse(request, 401, { error: 'Sessão administrativa expirada.' });
+
+  if (url.pathname === '/api/admin/licenses' && request.method === 'GET') {
+    const { results = [] } = await env.DB.prepare(`SELECT l.id, l.status, l.expires_at, l.created_at,
+      d.device_id FROM licenses l LEFT JOIN devices d ON d.license_id = l.id ORDER BY l.created_at DESC LIMIT 500`).all();
+    return jsonResponse(request, 200, { licenses: results });
+  }
+  if (url.pathname === '/api/admin/devices' && request.method === 'GET') {
+    const { results = [] } = await env.DB.prepare(`SELECT d.id, d.device_id, d.created_at, d.last_seen,
+      d.status, d.license_id, l.status AS license_status, l.expires_at
+      FROM devices d LEFT JOIN licenses l ON l.id = d.license_id ORDER BY d.last_seen DESC LIMIT 500`).all();
+    return jsonResponse(request, 200, { devices: results });
+  }
+  if (url.pathname === '/api/admin/licenses' && request.method === 'POST') return createLicenses(request, env);
+
+  const licenseStatus = url.pathname.match(/^\/api\/admin\/licenses\/([a-f0-9]{32})\/status$/);
+  if (licenseStatus && request.method === 'PUT') {
+    const data = await jsonBody(request);
+    if (!['active', 'revoked', 'expired'].includes(data.status)) return jsonResponse(request, 400, { error: 'Estado de licença inválido.' });
+    await env.DB.prepare('UPDATE licenses SET status = ? WHERE id = ?').bind(data.status, licenseStatus[1]).run();
+    return jsonResponse(request, 200, { ok: true });
+  }
+
+  const deviceStatus = url.pathname.match(/^\/api\/admin\/devices\/([a-f0-9-]{36})\/status$/);
+  if (deviceStatus && request.method === 'PUT') {
+    const data = await jsonBody(request);
+    if (!['active', 'blocked'].includes(data.status)) return jsonResponse(request, 400, { error: 'Estado do dispositivo inválido.' });
+    const result = await env.DB.prepare('UPDATE devices SET status = ? WHERE device_id = ?')
+      .bind(data.status, deviceStatus[1]).run();
+    if (!result.meta.changes) return jsonResponse(request, 404, { error: 'Dispositivo não encontrado.' });
+    return jsonResponse(request, 200, { ok: true });
+  }
+
+  const transfer = url.pathname.match(/^\/api\/admin\/licenses\/([a-f0-9]{32})\/transfer$/);
+  if (transfer && request.method === 'POST') {
+    const data = await jsonBody(request);
+    const targetId = normalizeDeviceId(data.device_id);
+    if (!targetId) return jsonResponse(request, 400, { error: 'Indica um UUID de dispositivo válido.' });
+    const license = await env.DB.prepare('SELECT id, status, expires_at FROM licenses WHERE id = ?')
+      .bind(transfer[1]).first();
+    const target = await env.DB.prepare('SELECT id, status FROM devices WHERE device_id = ?')
+      .bind(targetId).first();
+    if (!license || !target) return jsonResponse(request, 404, { error: 'Licença ou dispositivo não encontrado.' });
+    if (license.status !== 'active' || (license.expires_at && Number(license.expires_at) <= Date.now())) {
+      return jsonResponse(request, 409, { error: 'Não é possível transferir uma licença revogada ou expirada.' });
+    }
+    if (target.status !== 'active') return jsonResponse(request, 409, { error: 'O dispositivo de destino está desativado.' });
+    await env.DB.batch([
+      env.DB.prepare(`UPDATE devices SET license_id = NULL,
+        status = CASE WHEN device_id = ? THEN status ELSE 'blocked' END WHERE license_id = ?`)
+        .bind(targetId, license.id),
+      env.DB.prepare('UPDATE devices SET license_id = ?, last_seen = ? WHERE id = ?')
+        .bind(license.id, Date.now(), target.id),
+    ]);
+    return jsonResponse(request, 200, { ok: true, device_id: targetId });
+  }
+  return jsonResponse(request, 404, { error: 'Rota administrativa não encontrada.' });
+}
+
+async function createLicenses(request, env) {
+  const data = await jsonBody(request);
+  const count = Math.max(1, Math.min(100, Number.parseInt(data.count || '1', 10) || 1));
+  const expiresAt = data.expires_at ? Date.parse(data.expires_at) : null;
+  if (expiresAt && (!Number.isFinite(expiresAt) || expiresAt <= Date.now())) {
+    return jsonResponse(request, 400, { error: 'A data de validade tem de ser futura.' });
+  }
+  const licenses = [];
+  for (let i = 0; i < count; i++) {
+    const id = bytesToHex(randomBytes(16));
+    const code = `TUGA-${randomCode(4)}-${randomCode(4)}-${randomCode(4)}-${randomCode(4)}`;
+    await env.DB.prepare('INSERT INTO licenses(id, activation_code, status, expires_at, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(id, await sha256Hex(code), 'active', expiresAt, Date.now()).run();
+    licenses.push({ id, activation_code: code, expires_at: expiresAt });
+  }
+  return jsonResponse(request, 201, { licenses });
+}
+
+async function verifyAdminToken(request, env) {
+  const token = bearerToken(request);
+  const [payload, signature, extra] = token.split('.');
+  if (!payload || !signature || extra) return false;
+  try {
+    const key = await crypto.subtle.importKey('raw', encoder.encode(env.LICENSE_ADMIN_SECRET),
+      { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+    const valid = await crypto.subtle.verify('HMAC', key, bytesFromBase64Url(signature), encoder.encode(payload));
+    if (!valid) return false;
+    const claims = JSON.parse(new TextDecoder().decode(bytesFromBase64Url(payload)));
+    return claims.role === 'admin' && Number(claims.exp) > Date.now();
+  } catch { return false; }
+}
+
+async function rateLimit(db, request, scope, limit, windowMs) {
+  const address = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const key = `${scope}:${await sha256Hex(address)}`;
+  const now = Date.now();
+  const row = await db.prepare(`INSERT INTO device_rate_limits(key, window_started, count)
+    VALUES (?, ?, 1) ON CONFLICT(key) DO UPDATE SET
+    count = CASE WHEN device_rate_limits.window_started <= ? THEN 1 ELSE device_rate_limits.count + 1 END,
+    window_started = CASE WHEN device_rate_limits.window_started <= ? THEN ? ELSE device_rate_limits.window_started END
+    RETURNING count`).bind(key, now, now - windowMs, now - windowMs, now).first();
+  return { allowed: Number(row.count) <= limit, key };
+}
+
+async function clearRateLimit(db, key) {
+  await db.prepare('DELETE FROM device_rate_limits WHERE key = ?').bind(key).run();
+}
+
+function normalizeDeviceId(value) {
+  const id = String(value || '').trim().toLowerCase();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id) ? id : null;
+}
+
+function normalizeActivationCode(value) {
+  const code = String(value || '').trim().toUpperCase().replace(/\s+/g, '');
+  return /^TUGA-(?:[A-Z2-9]{4}-){3}[A-Z2-9]{4}$/.test(code) ? code : null;
+}
+
+function randomCode(length) {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = randomBytes(length);
+  return Array.from(bytes, byte => alphabet[byte % alphabet.length]).join('');
+}
+
 async function accessForMac(db, mac) {
   const now = Date.now();
-  await db.prepare('UPDATE devices SET trial_started_at = ? WHERE mac = ? AND trial_started_at IS NULL')
+  await db.prepare('UPDATE portal_devices SET trial_started_at = ? WHERE mac = ? AND trial_started_at IS NULL')
     .bind(now, mac).run();
   const device = await db.prepare(
-    'SELECT trial_started_at, stripe_customer_id, subscription_status, subscription_period_end FROM devices WHERE mac = ?',
+    'SELECT trial_started_at, stripe_customer_id, subscription_status, subscription_period_end FROM portal_devices WHERE mac = ?',
   ).bind(mac).first();
   const trialStartedAt = Number(device.trial_started_at || now);
   const trialEndsAt = trialStartedAt + TRIAL_LENGTH_MS;
@@ -251,7 +506,7 @@ async function createCheckout(request, env, mac) {
   if (['active', 'trialing'].includes(String(current.subscription_status).toLowerCase())) {
     return createCustomerPortal(request, env, mac);
   }
-  const device = await env.DB.prepare('SELECT stripe_customer_id FROM devices WHERE mac = ?')
+  const device = await env.DB.prepare('SELECT stripe_customer_id FROM portal_devices WHERE mac = ?')
     .bind(mac).first();
   const origin = new URL(request.url).origin;
   const form = new URLSearchParams({
@@ -285,7 +540,7 @@ async function createCustomerPortal(request, env, mac) {
   if (!env.STRIPE_SECRET_KEY) return jsonResponse(request, 503, {
     error: 'O pagamento ainda não está configurado. Tenta novamente mais tarde.',
   });
-  const device = await env.DB.prepare('SELECT stripe_customer_id FROM devices WHERE mac = ?')
+  const device = await env.DB.prepare('SELECT stripe_customer_id FROM portal_devices WHERE mac = ?')
     .bind(mac).first();
   if (!device?.stripe_customer_id) return jsonResponse(request, 404, {
     error: 'Ainda não existe uma assinatura para este dispositivo.',
@@ -340,7 +595,7 @@ async function stripeWebhook(request, env) {
   const subscriptionId = subscription ? object.id : (typeof object.subscription === 'string' ? object.subscription : object.subscription?.id || '');
   const status = checkout ? 'trialing' : (event.type === 'customer.subscription.deleted' ? 'canceled' : String(object.status || ''));
   const periodEnd = Number(object.current_period_end || 0) * 1000;
-  await env.DB.prepare(`UPDATE devices SET
+  await env.DB.prepare(`UPDATE portal_devices SET
       stripe_customer_id = COALESCE(NULLIF(?, ''), stripe_customer_id),
       stripe_subscription_id = COALESCE(NULLIF(?, ''), stripe_subscription_id),
       subscription_status = ?,
@@ -531,6 +786,10 @@ function bytesFromBase64(value) {
 
 function bytesToBase64Url(bytes) {
   return bytesToBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function bytesFromBase64Url(value) {
+  return bytesFromBase64(String(value).replace(/-/g, '+').replace(/_/g, '/'));
 }
 
 function toBytes(value) {

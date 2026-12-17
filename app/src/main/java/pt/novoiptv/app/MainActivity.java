@@ -46,7 +46,7 @@ public class MainActivity extends Activity {
     private float uiScale = 1f;
     private boolean homeVisible;
     private final Handler splashHandler = new Handler(Looper.getMainLooper());
-    private final Runnable showPairingAfterSplash = this::showPairingScreen;
+    private final Runnable showPairingAfterSplash = this::checkDeviceLicense;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -60,19 +60,11 @@ public class MainActivity extends Activity {
         float heightDp = getResources().getDisplayMetrics().heightPixels
                 / getResources().getDisplayMetrics().density;
         uiScale = Math.max(0.65f, Math.min(1f, heightDp / 480f));
-        if (savedInstanceState != null
-                && savedInstanceState.getBoolean(STATE_HOME_VISIBLE, false)) {
-            homeVisible = true;
-            showHomeScreen();
-            syncForHome();
+        showSplashScreen();
+        splashHandler.postDelayed(() -> {
+            showPairingAfterSplash.run();
             checkForUpdates(false);
-        } else {
-            showSplashScreen();
-            splashHandler.postDelayed(() -> {
-                showPairingAfterSplash.run();
-                checkForUpdates(false);
-            }, 3000);
-        }
+        }, 3000);
     }
 
     private void showSplashScreen() {
@@ -273,6 +265,133 @@ public class MainActivity extends Activity {
         setContentView(page);
         continueButton.requestFocus();
         refreshTrialStatus();
+    }
+
+    private void checkDeviceLicense() {
+        showSplashScreen();
+        DeviceLicenseClient.check(this, (status, expiresAt, trial, offline, error) -> {
+            if (isFinishing()) return;
+            if ("active".equals(status)) {
+                homeVisible = true;
+                showHomeScreen();
+                syncForHome();
+                if (offline) Toast.makeText(this,
+                        "A usar a última licença validada offline.", Toast.LENGTH_LONG).show();
+            } else {
+                showActivationScreen(error == null ? "" : error);
+            }
+        });
+    }
+
+    private void showActivationScreen(String initialMessage) {
+        homeVisible = false;
+        String deviceId = SecureDeviceIdentity.getDeviceId(this);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setGravity(Gravity.CENTER_HORIZONTAL);
+        page.setPadding(dp(42), dp(20), dp(42), dp(20));
+        page.setBackgroundColor(BG);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER);
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.tuga_iptv_mark);
+        mark.setContentDescription("Logótipo TugaIPTV");
+        header.addView(mark, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        TextView brand = label("TugaIPTV", 20, Color.WHITE, true);
+        brand.setLetterSpacing(0.08f);
+        LinearLayout.LayoutParams brandParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(46));
+        brandParams.leftMargin = dp(10);
+        header.addView(brand, brandParams);
+        page.addView(header);
+
+        TextView title = label("Ativação do dispositivo", 25, Color.WHITE, true);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        titleParams.topMargin = dp(18);
+        page.addView(title, titleParams);
+        TextView explanation = label("A licença deste dispositivo não está ativa. Copia o ID ou introduz um código de ativação.",
+                15, Color.rgb(215, 216, 223), false);
+        explanation.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams explanationParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        explanationParams.topMargin = dp(8);
+        page.addView(explanation, explanationParams);
+
+        LinearLayout idRow = credentialRow("▣", "ID do dispositivo (UUID)", SecureDeviceIdentity.formattedId(deviceId));
+        addCopyButton(idRow, deviceId, "ID do dispositivo");
+        LinearLayout.LayoutParams idParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(64));
+        idParams.topMargin = dp(18);
+        page.addView(idRow, idParams);
+
+        TextView idNote = label("ID completo: " + deviceId, 11, Color.rgb(190, 192, 202), false);
+        idNote.setGravity(Gravity.CENTER);
+        idNote.setTextIsSelectable(true);
+        LinearLayout.LayoutParams idNoteParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        idNoteParams.topMargin = dp(5);
+        page.addView(idNote, idNoteParams);
+
+        EditText codeInput = new EditText(this);
+        codeInput.setSingleLine(true);
+        codeInput.setTextColor(Color.WHITE);
+        codeInput.setHintTextColor(Color.rgb(160, 162, 173));
+        codeInput.setHint("Código de ativação");
+        codeInput.setTextSize(17);
+        codeInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        codeInput.setPadding(dp(14), 0, dp(14), 0);
+        codeInput.setBackground(rounded(Color.rgb(43, 45, 59), dp(10), Color.rgb(75, 77, 91), dp(1)));
+        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
+        inputParams.topMargin = dp(16);
+        page.addView(codeInput, inputParams);
+
+        TextView status = label(initialMessage, 13,
+                initialMessage.isEmpty() ? Color.rgb(200, 202, 211) : Color.rgb(255, 139, 139), false);
+        status.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(38));
+        statusParams.topMargin = dp(5);
+        page.addView(status, statusParams);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER);
+        Button activate = outlineButton("Ativar com código");
+        Button retry = outlineButton("Verificar licença");
+        actions.addView(activate, new LinearLayout.LayoutParams(dp(220), dp(48)));
+        LinearLayout.LayoutParams retryParams = new LinearLayout.LayoutParams(dp(190), dp(48));
+        retryParams.leftMargin = dp(12);
+        actions.addView(retry, retryParams);
+        LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
+        page.addView(actions, actionsParams);
+        activate.setOnClickListener(v -> {
+            String code = codeInput.getText().toString().trim();
+            if (code.isEmpty()) {
+                status.setText("Introduz o código de ativação.");
+                return;
+            }
+            activate.setEnabled(false);
+            status.setText("A validar o código…");
+            DeviceLicenseClient.activate(this, code, (result, expiration, trial, offline, error) -> {
+                activate.setEnabled(true);
+                if ("active".equals(result)) {
+                    Toast.makeText(this, "Dispositivo ativado.", Toast.LENGTH_SHORT).show();
+                    homeVisible = true;
+                    showHomeScreen();
+                    syncForHome();
+                } else {
+                    status.setText(error == null ? "Não foi possível ativar o dispositivo." : error);
+                }
+            });
+        });
+        retry.setOnClickListener(v -> checkDeviceLicense());
+        setContentView(page);
+        activate.requestFocus();
     }
 
     @Override
@@ -495,7 +614,7 @@ public class MainActivity extends Activity {
         header.addView(logo, brandNameParams);
 
         String[] toolbarIcons = {"⌕", "♟", "♙", "↻", "⚙", "⏻"};
-        String[] toolbarNames = {"Pesquisar", "Notificações", "Perfil", "Verificar atualizações", "Definições", "Sair"};
+        String[] toolbarNames = {"Pesquisar", "Notificações", "Dados do portal", "Verificar atualizações", "Definições", "Sair"};
         for (int i = 0; i < toolbarIcons.length; i++) {
             TextView action = label(toolbarIcons[i], 22, Color.WHITE, true);
             action.setGravity(Gravity.CENTER);
@@ -506,6 +625,7 @@ public class MainActivity extends Activity {
             action.setContentDescription(name);
             action.setOnClickListener(v -> {
                 if ("Verificar atualizações".equals(name)) checkForUpdates(true);
+                else if ("Dados do portal".equals(name)) showPairingScreen();
                 else showSectionMessage(name);
             });
             LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(dp(42), dp(42));

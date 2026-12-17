@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TugaIPTV — Administração de licenças</title>
+  <style>
+    :root{color-scheme:dark;--bg:#101114;--panel:#1b1c22;--line:#34353d;--white:#f7f6f2;--muted:#a3a4ad;--gold:#f2b458;--green:#42d7a4;--red:#e7656b}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--white);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}.shell{width:min(1080px,calc(100% - 32px));margin:32px auto}.panel{background:var(--panel);border:1px solid #ffffff16;border-radius:16px;padding:20px;margin-bottom:16px}.login{max-width:440px;margin:12vh auto}.brand{color:var(--gold);font-weight:800;letter-spacing:.1em;margin-bottom:18px}h1,h2{margin:0 0 12px}h1{font-size:26px}h2{font-size:18px}p{color:var(--muted)}label{display:block;color:var(--muted);margin:12px 0 6px}input,button{font:inherit}input{width:100%;height:42px;padding:0 12px;color:var(--white);background:#101114;border:1px solid var(--line);border-radius:8px}button{border:0;border-radius:8px;padding:10px 14px;background:#a82b34;color:white;font-weight:700;cursor:pointer}button.secondary{background:#34353d;color:var(--white)}button.danger{background:#692a31}.row{display:flex;gap:10px;align-items:end;flex-wrap:wrap}.row>label{flex:1;min-width:160px}.error{color:#ff898d;min-height:20px}.success{color:var(--green)}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:740px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid #ffffff12;vertical-align:middle}th{color:var(--muted);font-size:12px}code{overflow-wrap:anywhere;color:#f5d399}.actions{display:flex;gap:6px;flex-wrap:wrap}.actions button{font-size:12px;padding:7px 9px}.note{font-size:12px;color:var(--muted)}[hidden]{display:none!important}.codes{white-space:pre-wrap;background:#101114;padding:12px;border-radius:9px;user-select:all}
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <section class="panel login" id="login-panel">
+      <div class="brand">TUGAIPTV · ADMIN</div><h1>Licenças</h1>
+      <p>Inicia sessão para criar, transferir ou revogar licenças e gerir dispositivos.</p>
+      <form id="login-form"><label for="admin-password">Palavra-passe administrativa</label>
+        <input id="admin-password" type="password" autocomplete="current-password" required>
+        <p class="error" id="login-error"></p><button type="submit">Iniciar sessão</button></form>
+    </section>
+    <section id="dashboard" hidden>
+      <header class="row" style="justify-content:space-between;margin-bottom:16px"><div><div class="brand">TUGAIPTV · ADMIN</div><h1>Gestão de licenças</h1></div><button class="secondary" id="logout">Terminar sessão</button></header>
+      <section class="panel"><h2>Criar licenças</h2><form id="create-form" class="row">
+        <label>Quantidade<input id="license-count" type="number" min="1" max="100" value="1"></label>
+        <label>Expira em (opcional)<input id="license-expiry" type="datetime-local"></label>
+        <button type="submit">Criar códigos</button></form><p class="note">Os códigos são mostrados uma única vez. Copia-os e guarda-os em segurança.</p>
+        <p class="error" id="create-error"></p><pre class="codes" id="created-codes" hidden></pre></section>
+      <section class="panel"><div class="row" style="justify-content:space-between"><h2>Licenças</h2><button class="secondary" id="reload">Atualizar</button></div><div class="table-wrap"><table><thead><tr><th>ID</th><th>Estado</th><th>Validade</th><th>Dispositivo associado</th><th>Ações</th></tr></thead><tbody id="licenses"></tbody></table></div></section>
+      <section class="panel"><h2>Dispositivos</h2><div class="table-wrap"><table><thead><tr><th>Device ID</th><th>Estado</th><th>Visto pela última vez</th><th>Licença</th><th>Ações</th></tr></thead><tbody id="devices"></tbody></table></div></section>
+      <p class="error" id="dashboard-error"></p>
+    </section>
+  </main>
+  <script src="/admin.js"></script>
+</body>
+</html>

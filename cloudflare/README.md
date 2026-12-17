@@ -86,3 +86,7 @@ O Wrangler fornece bindings locais para D1 e os ficheiros do portal. A base loca
 - A base D1 criada pela Cloudflare começa vazia. Os dispositivos autenticados depois da publicação registam-se no primeiro acesso; listas que só existam na base local não são copiadas automaticamente.
 - As chaves de dispositivo são guardadas como HMAC com segredo do serviço; os dados Xtream/M3U são cifrados com AES-GCM.
 - O plano gratuito tem limites diários de pedidos e operações D1. Se esses limites forem excedidos, a API pode parar até ao reset diário.
+
+## Licenciamento Android
+
+O licenciamento independente do MAC usa UUID v4, códigos de ativação e um painel administrativo em `/admin.html`. A migração D1, configuração dos segredos e passos de validação estão em [LICENSING.md](LICENSING.md).
