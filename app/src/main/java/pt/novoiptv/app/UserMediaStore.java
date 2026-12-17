@@ -58,15 +58,20 @@ final class UserMediaStore {
     static boolean toggleFavorite(Context context, JSONObject item) {
         JSONArray items = read(context, FAVORITES);
         String id = item.optString("id");
+        String playlistId = activePlaylistId(context);
         for (int i = items.length() - 1; i >= 0; i--) {
             JSONObject current = items.optJSONObject(i);
-            if (current != null && id.equals(current.optString("id"))) {
+            if (current != null && id.equals(current.optString("id"))
+                    && playlistId.equals(current.optString("playlistId"))) {
                 items.remove(i);
                 write(context, FAVORITES, items);
                 return false;
             }
         }
-        try { item.put("savedAt", System.currentTimeMillis()); }
+        try {
+            item.put("savedAt", System.currentTimeMillis());
+            item.put("playlistId", playlistId);
+        }
         catch (JSONException ignored) { }
         items.put(item);
         write(context, FAVORITES, items);
@@ -87,8 +92,25 @@ final class UserMediaStore {
         write(context, HISTORY, next);
     }
 
-    static JSONArray favorites(Context context) { return read(context, FAVORITES); }
+    static JSONArray favorites(Context context) {
+        JSONArray saved = read(context, FAVORITES);
+        JSONArray scoped = new JSONArray();
+        String activePlaylistId = activePlaylistId(context);
+        for (int i = 0; i < saved.length(); i++) {
+            JSONObject item = saved.optJSONObject(i);
+            if (item != null && activePlaylistId.equals(item.optString("playlistId"))) {
+                scoped.put(item);
+            }
+        }
+        return scoped;
+    }
     static JSONArray history(Context context) { return read(context, HISTORY); }
+
+    private static String activePlaylistId(Context context) {
+        return context.getApplicationContext()
+                .getSharedPreferences("tugaiptv_playlists", Context.MODE_PRIVATE)
+                .getString("active_id", "");
+    }
 
     private static boolean contains(JSONArray items, String id) {
         for (int i = 0; i < items.length(); i++) {
