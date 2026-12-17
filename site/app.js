@@ -5,6 +5,7 @@
   let playlists = [];
   let access = null;
   let toastTimer;
+  let loginMode = 'activate';
   const $ = id => document.getElementById(id);
 
   function setSignedIn(signedIn) {
@@ -14,6 +15,24 @@
 
   function showLoginError(message) {
     $('login-status').textContent = message;
+  }
+
+  function setLoginMode(mode) {
+    loginMode = mode;
+    const activating = mode === 'activate';
+    $('activate-tab').classList.toggle('active', activating);
+    $('activate-tab').setAttribute('aria-selected', String(activating));
+    $('signin-tab').classList.toggle('active', !activating);
+    $('signin-tab').setAttribute('aria-selected', String(!activating));
+    $('login-title').textContent = activating ? 'Ativar aplicação' : 'Iniciar sessão';
+    $('login-description').textContent = activating
+      ? 'Introduz o MAC e a chave mostrados na app para registar este dispositivo e gerir as tuas listas.'
+      : 'Introduz o MAC e a chave do dispositivo já registado para acederes à gestão das tuas listas.';
+    $('login-note').textContent = activating
+      ? 'No primeiro acesso, o serviço associa a chave de seis dígitos ao MAC e inicia o trial de 10 dias.'
+      : 'O serviço valida o MAC e a chave associados durante a ativação da aplicação.';
+    $('login-submit').textContent = activating ? 'Ativar e entrar' : 'Entrar';
+    showLoginError('');
   }
 
   async function api(url, options = {}) {
@@ -110,7 +129,7 @@
       $('login-key').focus();
       return;
     }
-    const submit = $('login-form').querySelector('button[type="submit"]');
+    const submit = $('login-submit');
     submit.disabled = true;
     submit.textContent = 'A validar…';
     try {
@@ -128,9 +147,12 @@
         ? 'Não foi possível contactar o serviço. Confirma que está ligado.' : error.message);
     } finally {
       submit.disabled = false;
-      submit.textContent = 'Entrar';
+      submit.textContent = loginMode === 'activate' ? 'Ativar e entrar' : 'Entrar';
     }
   });
+
+  $('activate-tab').addEventListener('click', () => setLoginMode('activate'));
+  $('signin-tab').addEventListener('click', () => setLoginMode('signin'));
 
   $('logout').addEventListener('click', async () => {
     try { await api('/api/auth/session', { method: 'DELETE' }); } catch { /* local sign-out still works */ }

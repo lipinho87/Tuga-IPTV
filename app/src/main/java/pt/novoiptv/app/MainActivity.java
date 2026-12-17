@@ -37,6 +37,7 @@ public class MainActivity extends Activity {
     private static final int MUTED = Color.rgb(185, 186, 192);
     private static final int ACCENT = Color.rgb(40, 215, 160);
     private TextView codeValue;
+    private TextView trialInfo;
     private float uiScale = 1f;
     private boolean homeVisible;
     private final Handler splashHandler = new Handler(Looper.getMainLooper());
@@ -161,6 +162,12 @@ public class MainActivity extends Activity {
         rowParams.bottomMargin = dp(8);
         deviceRow.setLayoutParams(rowParams);
 
+        trialInfo = label("A consultar o período de teste…", 14, ACCENT, true);
+        LinearLayout.LayoutParams trialParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        trialParams.bottomMargin = dp(10);
+        left.addView(trialInfo, trialParams);
+
         codeValue = label(deviceKey(), 16, Color.WHITE, true);
         LinearLayout codeRow = credentialRow("▣", "Chave do dispositivo", "");
         LinearLayout codeText = (LinearLayout) codeRow.getChildAt(1);
@@ -252,6 +259,40 @@ public class MainActivity extends Activity {
 
         setContentView(page);
         continueButton.requestFocus();
+        refreshTrialStatus();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (trialInfo != null) refreshTrialStatus();
+    }
+
+    private void refreshTrialStatus() {
+        if (trialInfo == null) return;
+        trialInfo.setText("A consultar o período de teste…");
+        TugaServiceClient.accessStatus(this, (access, error) -> {
+            if (trialInfo == null) return;
+            if (access == null) {
+                trialInfo.setText(TugaServiceClient.baseUrl(this).isEmpty()
+                        ? "Liga o website para consultar o período de teste."
+                        : "Não foi possível consultar o período de teste.");
+                return;
+            }
+            String status = access.optString("status", "");
+            if ("subscribed".equals(status)) {
+                trialInfo.setText("Subscrição ativa");
+            } else if ("trial".equals(status)) {
+                int days = Math.max(0, access.optInt("days_remaining", 0));
+                trialInfo.setText(days == 1
+                        ? "Período de teste: falta 1 dia"
+                        : "Período de teste: faltam " + days + " dias");
+            } else if ("expired".equals(status)) {
+                trialInfo.setText("Período de teste terminado. Ativa a subscrição no website.");
+            } else {
+                trialInfo.setText("Estado do período de teste indisponível.");
+            }
+        });
     }
 
     private LinearLayout credentialRow(String icon, String title, String value) {

@@ -21,6 +21,7 @@ import java.util.concurrent.Executors;
 
 final class TugaServiceClient {
     interface Callback { void onComplete(boolean success, String message); }
+    interface AccessCallback { void onLoaded(JSONObject access, String error); }
 
     private static final String DEVICE_PREFS = "tugaiptv_device";
     private static final String PLAYLIST_PREFS = "tugaiptv_playlists";
@@ -70,6 +71,33 @@ final class TugaServiceClient {
                 complete(callback, true, "Listas sincronizadas com o site.");
             } catch (Exception error) {
                 complete(callback, false, readableError(error));
+            }
+        });
+    }
+
+    static void accessStatus(Context context, AccessCallback callback) {
+        Context appContext = context.getApplicationContext();
+        String base = baseUrl(appContext);
+        if (base.isEmpty()) {
+            completeAccess(callback, null, "Configura o endereço do serviço do TugaIPTV.");
+            return;
+        }
+        EXECUTOR.execute(() -> {
+            try {
+                SharedPreferences device = appContext.getSharedPreferences(DEVICE_PREFS, Context.MODE_PRIVATE);
+                String token = device.getString("service_token", "");
+                JSONObject access;
+                try {
+                    access = request(base + "/api/app/access", "GET", token, null);
+                } catch (ServiceException error) {
+                    if (error.status != 401) throw error;
+                    token = login(appContext, base);
+                    access = request(base + "/api/app/access", "GET", token, null);
+                }
+                device.edit().putString("service_token", token).apply();
+                completeAccess(callback, access, null);
+            } catch (Exception error) {
+                completeAccess(callback, null, readableError(error));
             }
         });
     }
@@ -202,6 +230,10 @@ final class TugaServiceClient {
 
     private static void complete(Callback callback, boolean success, String message) {
         if (callback != null) MAIN.post(() -> callback.onComplete(success, message));
+    }
+
+    private static void completeAccess(AccessCallback callback, JSONObject access, String error) {
+        if (callback != null) MAIN.post(() -> callback.onLoaded(access, error));
     }
 
     private static final class ServiceException extends Exception {
