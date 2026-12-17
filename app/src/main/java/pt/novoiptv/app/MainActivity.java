@@ -22,11 +22,14 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.core.content.FileProvider;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.security.SecureRandom;
+import java.io.File;
 import java.util.Date;
 import java.util.Locale;
 
@@ -38,6 +41,8 @@ public class MainActivity extends Activity {
     private static final int ACCENT = Color.rgb(40, 215, 160);
     private TextView codeValue;
     private TextView trialInfo;
+    private File pendingInstallApk;
+    private boolean checkingUpdates;
     private float uiScale = 1f;
     private boolean homeVisible;
     private final Handler splashHandler = new Handler(Looper.getMainLooper());
@@ -60,9 +65,13 @@ public class MainActivity extends Activity {
             homeVisible = true;
             showHomeScreen();
             syncForHome();
+            checkForUpdates(false);
         } else {
             showSplashScreen();
-            splashHandler.postDelayed(showPairingAfterSplash, 3000);
+            splashHandler.postDelayed(() -> {
+                showPairingAfterSplash.run();
+                checkForUpdates(false);
+            }, 3000);
         }
     }
 
@@ -270,6 +279,15 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (trialInfo != null) refreshTrialStatus();
+        if (pendingInstallApk != null) {
+            File apk = pendingInstallApk;
+            pendingInstallApk = null;
+            if (android.os.Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls()) {
+                launchApkInstaller(apk);
+            } else {
+                showUpdateError("Permite instalações do TugaIPTV nas definições para continuar.");
+            }
+        }
     }
 
     private void refreshTrialStatus() {
@@ -477,7 +495,7 @@ public class MainActivity extends Activity {
         header.addView(logo, brandNameParams);
 
         String[] toolbarIcons = {"⌕", "♟", "♙", "↻", "⚙", "⏻"};
-        String[] toolbarNames = {"Pesquisar", "Notificações", "Perfil", "Atualizar", "Definições", "Sair"};
+        String[] toolbarNames = {"Pesquisar", "Notificações", "Perfil", "Verificar atualizações", "Definições", "Sair"};
         for (int i = 0; i < toolbarIcons.length; i++) {
             TextView action = label(toolbarIcons[i], 22, Color.WHITE, true);
             action.setGravity(Gravity.CENTER);
@@ -485,7 +503,11 @@ public class MainActivity extends Activity {
             action.setFocusable(true);
             action.setClickable(true);
             String name = toolbarNames[i];
-            action.setOnClickListener(v -> showSectionMessage(name));
+            action.setContentDescription(name);
+            action.setOnClickListener(v -> {
+                if ("Verificar atualizações".equals(name)) checkForUpdates(true);
+                else showSectionMessage(name);
+            });
             LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(dp(42), dp(42));
             actionParams.leftMargin = dp(7);
             header.addView(action, actionParams);
@@ -642,6 +664,92 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle(section)
                 .setMessage("Esta área será ligada à lista quando criarmos o respetivo ecrã e a ligação ao website.")
+                .setPositiveButton("OK", (dialog, which) -> dialog.dismiss())
+                .show();
+    }
+
+    private void checkForUpdates(boolean manual) {
+        if (checkingUpdates) return;
+        checkingUpdates = true;
+        android.app.ProgressDialog progress = null;
+        if (manual) {
+            progress = new android.app.ProgressDialog(this);
+            progress.setMessage("A verificar atualizações…");
+            progress.setCancelable(false);
+            progress.show();
+        }
+        android.app.ProgressDialog shownProgress = progress;
+        AppUpdateManager.check((update, error) -> {
+            checkingUpdates = false;
+            if (shownProgress != null && shownProgress.isShowing()) shownProgress.dismiss();
+            if (error != null) {
+                if (manual) showUpdateError(error);
+                return;
+            }
+            if (update == null) {
+                if (manual) new AlertDialog.Builder(this)
+                        .setTitle("Atualizações")
+                        .setMessage("Já tens a versão " + BuildConfig.VERSION_NAME + ".")
+                        .setPositiveButton("OK", (dialog, which) -> dialog.dismiss())
+                        .show();
+                return;
+            }
+            String notes = update.notes.isEmpty() ? "Melhorias e correções." : update.notes;
+            if (notes.length() > 1800) notes = notes.substring(0, 1800) + "…";
+            String message = "Versão " + update.version + " disponível.\n\n"
+                    + update.title + "\n\nAtualizações:\n" + notes;
+            new AlertDialog.Builder(this)
+                    .setTitle("Nova versão disponível")
+                    .setMessage(message)
+                    .setPositiveButton("Transferir e instalar", (dialog, which) -> downloadUpdate(update))
+                    .setNegativeButton("Mais tarde", (dialog, which) -> dialog.dismiss())
+                    .show();
+        });
+    }
+
+    private void downloadUpdate(AppUpdateManager.Update update) {
+        android.app.ProgressDialog progress = new android.app.ProgressDialog(this);
+        progress.setMessage("A descarregar a versão " + update.version + "…");
+        progress.setCancelable(false);
+        progress.show();
+        AppUpdateManager.download(this, update.downloadUrl, (apk, error) -> {
+            if (progress.isShowing()) progress.dismiss();
+            if (error != null || apk == null) {
+                showUpdateError(error == null ? "Não foi possível descarregar o APK." : error);
+                return;
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                pendingInstallApk = apk;
+                try {
+                    Intent settings = new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + getPackageName()));
+                    startActivity(settings);
+                } catch (Exception exception) {
+                    pendingInstallApk = null;
+                    showUpdateError("Abre as definições do Android e permite instalar aplicações do TugaIPTV.");
+                }
+                return;
+            }
+            launchApkInstaller(apk);
+        });
+    }
+
+    private void launchApkInstaller(File apk) {
+        try {
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", apk);
+            Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE);
+            install.setData(uri);
+            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(install);
+        } catch (Exception exception) {
+            showUpdateError("Não foi possível abrir o instalador do Android.");
+        }
+    }
+
+    private void showUpdateError(String message) {
+        new AlertDialog.Builder(this)
+                .setTitle("Atualizações")
+                .setMessage(message)
                 .setPositiveButton("OK", (dialog, which) -> dialog.dismiss())
                 .show();
     }
