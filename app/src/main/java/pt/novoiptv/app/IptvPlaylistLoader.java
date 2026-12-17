@@ -338,7 +338,14 @@ final class IptvPlaylistLoader {
         if (!(url.startsWith("http://") || url.startsWith("https://"))) {
             throw new Exception("A URL M3U guardada não é válida.");
         }
-        Result xtream = loadXtreamFromM3uPlus(item, url);
+        Result xtream;
+        try {
+            xtream = loadXtreamFromM3uPlus(item, url);
+        } catch (Exception apiError) {
+            String format = Uri.parse(url).getQueryParameter("type");
+            if (!"m3u".equalsIgnoreCase(format)) throw apiError;
+            xtream = null;
+        }
         if (xtream != null) return xtream;
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         connection.setRequestMethod("GET");
@@ -376,7 +383,7 @@ final class IptvPlaylistLoader {
         String username = uri.getQueryParameter("username");
         String password = uri.getQueryParameter("password");
         String path = uri.getPath();
-        if (format == null || !format.equalsIgnoreCase("m3u_plus")
+        if (format == null || !(format.equalsIgnoreCase("m3u_plus") || format.equalsIgnoreCase("m3u"))
                 || username == null || username.isEmpty() || password == null || password.isEmpty()
                 || path == null || !path.toLowerCase(java.util.Locale.ROOT).endsWith("/get.php")) {
             return null;

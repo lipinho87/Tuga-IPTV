@@ -632,7 +632,8 @@ final class IptvVideoLoader {
             if ("xtream".equals(item.optString("type"))) return item;
             String address = item.optString("url", "");
             Uri uri = Uri.parse(address);
-            if ("m3u_plus".equalsIgnoreCase(uri.getQueryParameter("type"))) {
+            String format = uri.getQueryParameter("type");
+            if ("m3u_plus".equalsIgnoreCase(format) || "m3u".equalsIgnoreCase(format)) {
                 String user = uri.getQueryParameter("username");
                 String pass = uri.getQueryParameter("password");
                 String path = uri.getPath();

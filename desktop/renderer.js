@@ -43,7 +43,8 @@ function xtreamSource(playlist = activePlaylist()) {
     const url = new URL(playlist.url);
     const username = url.searchParams.get('username');
     const password = url.searchParams.get('password');
-    if (username && password && url.searchParams.get('type') === 'm3u_plus') {
+    const format = (url.searchParams.get('type') || '').toLowerCase();
+    if (username && password && ['m3u_plus', 'm3u'].includes(format)) {
       const suffix = url.pathname.replace(/\/get\.php$/i, '').replace(/\/+$/, '');
       return { server: `${url.origin}${suffix}`, username, password };
     }
