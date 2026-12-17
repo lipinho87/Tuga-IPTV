@@ -94,7 +94,7 @@ final class IptvPlaylistLoader {
     private static volatile Result lastResult;
     private static volatile long lastResultSavedAt;
     private static final int MAX_CHANNELS = 50_000;
-    private static final int CACHE_VERSION = 5;
+    private static final int CACHE_VERSION = 6;
     private static final long CACHE_TTL_MS = 6L * 60L * 60L * 1000L;
     private static final Pattern GROUP = Pattern.compile("(?:^|\\s)group-title=\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
     private static final Pattern LOGO = Pattern.compile("(?:^|\\s)tvg-logo=\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
