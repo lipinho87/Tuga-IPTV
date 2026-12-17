@@ -25,12 +25,12 @@
         <button class="tab" id="signin-tab" type="button" role="tab" aria-selected="false">Já tenho acesso</button>
       </div>
       <div class="eyebrow">Acesso ao dispositivo</div><h1 id="login-title">Ativar aplicação</h1>
-      <p id="login-description">Introduz o MAC e a chave mostrados na app para registar este dispositivo e gerir as tuas listas.</p>
+      <p id="login-description">Introduz o MAC e a chave mostrados na app para consultar o estado e ativar o dispositivo através do pagamento.</p>
       <form id="login-form" novalidate>
         <label class="field"><span>MAC do dispositivo</span><input id="login-mac" autocomplete="username" placeholder="AA:BB:CC:DD:EE:FF" autocapitalize="characters" required></label>
         <label class="field"><span>Chave do dispositivo</span><div class="password-wrap"><input id="login-key" type="password" autocomplete="current-password" placeholder="Introduz a chave do dispositivo" required><button class="show-pass" id="show-key" type="button">Mostrar</button></div></label>
-        <div class="login-note" id="login-note">No primeiro acesso, o serviço associa a chave de seis dígitos ao MAC e inicia o trial de 10 dias.</div>
-        <button class="primary" id="login-submit" type="submit">Ativar e entrar</button><div class="login-status" id="login-status" role="status" aria-live="polite"></div>
+        <div class="login-note" id="login-note">O trial de 10 dias começa no primeiro arranque da app. Iniciar sessão pelo MAC não ativa nem reinicia o trial; a ativação paga é feita neste portal.</div>
+        <button class="primary" id="login-submit" type="submit">Continuar para ativação</button><div class="login-status" id="login-status" role="status" aria-live="polite"></div>
       </form>
     </div>
   </section>

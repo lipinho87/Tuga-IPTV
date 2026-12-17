@@ -26,12 +26,12 @@
     $('signin-tab').setAttribute('aria-selected', String(!activating));
     $('login-title').textContent = activating ? 'Ativar aplicação' : 'Iniciar sessão';
     $('login-description').textContent = activating
-      ? 'Introduz o MAC e a chave mostrados na app para registar este dispositivo e gerir as tuas listas.'
+      ? 'Introduz o MAC e a chave mostrados na app para consultar o estado e ativar o dispositivo através do pagamento.'
       : 'Introduz o MAC e a chave do dispositivo já registado para acederes à gestão das tuas listas.';
     $('login-note').textContent = activating
-      ? 'No primeiro acesso, o serviço associa a chave de seis dígitos ao MAC e inicia o trial de 10 dias.'
+      ? 'O trial de 10 dias começa no primeiro arranque da app. Iniciar sessão pelo MAC não ativa nem reinicia o trial; a ativação paga é feita neste portal.'
       : 'O serviço valida o MAC e a chave associados durante a ativação da aplicação.';
-    $('login-submit').textContent = activating ? 'Ativar e entrar' : 'Entrar';
+    $('login-submit').textContent = activating ? 'Continuar para ativação' : 'Entrar';
     showLoginError('');
   }
 
@@ -147,7 +147,7 @@
         ? 'Não foi possível contactar o serviço. Confirma que está ligado.' : error.message);
     } finally {
       submit.disabled = false;
-      submit.textContent = loginMode === 'activate' ? 'Ativar e entrar' : 'Entrar';
+      submit.textContent = loginMode === 'activate' ? 'Continuar para ativação' : 'Entrar';
     }
   });
 

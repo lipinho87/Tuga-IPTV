@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        TugaServiceClient.ensureTrialStart(this);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
                 WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().getDecorView().setSystemUiVisibility(
@@ -129,6 +130,15 @@ public class MainActivity extends Activity {
         header.addView(online, new LinearLayout.LayoutParams(dp(42), dp(52)));
         page.addView(header);
 
+        trialInfo = label("A consultar o período de teste…", 16, Color.WHITE, true);
+        trialInfo.setPadding(dp(16), dp(12), dp(16), dp(12));
+        trialInfo.setBackground(rounded(Color.rgb(75, 54, 27), dp(12)));
+        LinearLayout.LayoutParams trialParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        trialParams.topMargin = dp(12);
+        trialParams.bottomMargin = dp(4);
+        page.addView(trialInfo, trialParams);
+
         LinearLayout columns = new LinearLayout(this);
         columns.setOrientation(LinearLayout.HORIZONTAL);
         columns.setGravity(Gravity.CENTER_VERTICAL);
@@ -161,12 +171,6 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams rowParams = (LinearLayout.LayoutParams) deviceRow.getLayoutParams();
         rowParams.bottomMargin = dp(8);
         deviceRow.setLayoutParams(rowParams);
-
-        trialInfo = label("A consultar o período de teste…", 14, ACCENT, true);
-        LinearLayout.LayoutParams trialParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        trialParams.bottomMargin = dp(10);
-        left.addView(trialInfo, trialParams);
 
         codeValue = label(deviceKey(), 16, Color.WHITE, true);
         LinearLayout codeRow = credentialRow("▣", "Chave do dispositivo", "");

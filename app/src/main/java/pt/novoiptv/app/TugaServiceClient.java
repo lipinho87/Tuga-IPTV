@@ -46,6 +46,14 @@ final class TugaServiceClient {
                 .apply();
     }
 
+    static void ensureTrialStart(Context context) {
+        SharedPreferences prefs = context.getApplicationContext()
+                .getSharedPreferences(DEVICE_PREFS, Context.MODE_PRIVATE);
+        if (prefs.getLong("trial_install_at", 0) <= 0) {
+            prefs.edit().putLong("trial_install_at", System.currentTimeMillis()).apply();
+        }
+    }
+
     static void sync(Context context, Callback callback) {
         Context appContext = context.getApplicationContext();
         String base = baseUrl(appContext);
@@ -138,9 +146,12 @@ final class TugaServiceClient {
 
     private static String login(Context context, String base) throws Exception {
         SharedPreferences prefs = context.getSharedPreferences(DEVICE_PREFS, Context.MODE_PRIVATE);
+        ensureTrialStart(context);
+        long installedAt = prefs.getLong("trial_install_at", System.currentTimeMillis());
         JSONObject body = new JSONObject();
         body.put("mac", prefs.getString("mac", ""));
         body.put("key", prefs.getString("key", ""));
+        body.put("trial_started_at", installedAt);
         JSONObject response = request(base + "/api/auth/login", "POST", "", body);
         String token = response.optString("token", "");
         if (token.isEmpty()) throw new ServiceException(401, "O serviço não devolveu uma sessão válida.");

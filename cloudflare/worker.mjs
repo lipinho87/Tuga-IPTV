@@ -177,9 +177,17 @@ async function login(request, env) {
     });
   }
 
+  const requestedTrialStart = Number(data.trial_started_at);
+  const hasAppInstallTimestamp = Number.isFinite(requestedTrialStart)
+    && requestedTrialStart > 0 && requestedTrialStart <= now + 5 * 60 * 1000;
   const previous = await env.DB.prepare('SELECT key_salt, key_hash FROM devices WHERE mac = ?')
     .bind(mac).first();
   if (!previous) {
+    if (!hasAppInstallTimestamp) {
+      return jsonResponse(request, 409, {
+        error: 'Abre a aplicação para iniciar o período de teste antes de ativares o dispositivo no portal.',
+      });
+    }
     const salt = randomBytes(16);
     const keyHash = await hashDeviceKey(env.TUGA_ENCRYPTION_KEY, mac, key, salt);
     await env.DB.prepare(
@@ -193,6 +201,10 @@ async function login(request, env) {
   if (!constantTimeEqual(toBytes(device.key_hash), suppliedHash)) {
     return jsonResponse(request, 401, { error: 'MAC ou chave incorretos.' });
   }
+
+  const trialStartedAt = hasAppInstallTimestamp ? Math.min(requestedTrialStart, now) : now;
+  await env.DB.prepare('UPDATE devices SET trial_started_at = COALESCE(trial_started_at, ?) WHERE mac = ?')
+    .bind(trialStartedAt, mac).run();
 
   await env.DB.prepare('DELETE FROM login_attempts WHERE ip_hash = ?').bind(ipHash).run();
   const token = bytesToBase64Url(randomBytes(32));
