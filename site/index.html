@@ -35,7 +35,7 @@
   <main class="shell site-main">
     <section class="site-page active" id="page-playlists" role="tabpanel">
       <div class="intro"><div><div class="eyebrow">A tua biblioteca, num só lugar</div><h1>As minhas playlists</h1><p>Adiciona e organiza as listas que usas no TugaIPTV.</p></div><div class="count"><b id="count">0</b> listas guardadas</div></div>
-      <div class="login-gate card" id="playlist-login-gate"><div class="gate-icon">↗</div><div><h2>Entra para gerir as tuas playlists</h2><p>Acede com o MAC e a chave mostrados na aplicação TugaIPTV.</p></div><button class="primary" type="button" data-open-activation>Iniciar sessão</button></div>
+      <div id="playlist-login-slot"></div>
       <div id="portal" hidden>
         <div class="layout">
           <section class="card">
@@ -55,7 +55,7 @@
     </section>
     <section class="site-page" id="page-activation" role="tabpanel" hidden>
       <div class="intro"><div><div class="eyebrow">Acesso ao dispositivo</div><h1>Ativação</h1><p>Consulta o trial e ativa a aplicação para continuar a usar o TugaIPTV.</p></div><div class="price-pill">4,99 € <span>/ mês</span></div></div>
-      <section class="login-screen" id="login-screen"><div class="login-card">
+      <div id="activation-login-slot"><section class="login-screen" id="login-screen"><div class="login-card">
         <div class="login-brand"><div class="mark">▶</div><strong>TUGAIPTV</strong></div>
         <div class="tabs" role="tablist" aria-label="Acesso à aplicação"><button class="tab active" id="activate-tab" type="button" role="tab" aria-selected="true">Ativar aplicação</button><button class="tab" id="signin-tab" type="button" role="tab" aria-selected="false">Já tenho acesso</button></div>
         <div class="eyebrow">Acesso seguro</div><h2 id="login-title">Ativar aplicação</h2>
@@ -66,7 +66,7 @@
           <div class="login-note" id="login-note">O trial de 10 dias começa no primeiro arranque da app. Iniciar sessão pelo MAC não ativa nem reinicia o trial; a ativação paga é feita neste portal.</div>
           <button class="primary" id="login-submit" type="submit">Continuar para ativação</button><div class="login-status" id="login-status" role="status" aria-live="polite"></div>
         </form>
-      </div></section>
+      </div></section></div>
       <div id="activation-panel" hidden>
         <section class="billing-card" id="billing-card" aria-live="polite"><div class="billing-copy"><strong id="billing-title"></strong><p id="billing-copy"></p><p class="billing-error" id="billing-error"></p></div><div class="billing-actions"><button class="primary" id="billing-action" type="button">Ativar assinatura</button><button class="secondary" id="billing-manage" type="button" hidden>Gerir assinatura</button></div></section>
         <section class="card activation-details"><div class="detail-icon">✓</div><div><div class="eyebrow">Licença TugaIPTV</div><h2>A tua aplicação</h2><p>O trial começa no primeiro arranque da app. O estado e os pagamentos ficam associados ao dispositivo.</p></div></section>

@@ -14,9 +14,13 @@
     $('login-screen').hidden = signedIn;
     $('activation-panel').hidden = !signedIn;
     $('portal').hidden = !signedIn;
-    $('playlist-login-gate').hidden = signedIn;
     $('logout').hidden = !signedIn;
     $('top-status').textContent = signedIn ? 'Dispositivo ligado' : 'Portal oficial';
+    if (!signedIn) {
+      const slot = currentPage === 'activation' ? $('activation-login-slot') : $('playlist-login-slot');
+      slot.appendChild($('login-screen'));
+      setLoginMode(currentPage === 'activation' ? 'activate' : 'signin');
+    }
   }
 
   function setPage(name) {
@@ -31,6 +35,11 @@
       tab.classList.toggle('active', active);
       tab.setAttribute('aria-selected', String(active));
     });
+    if (!token) {
+      const slot = name === 'activation' ? $('activation-login-slot') : $('playlist-login-slot');
+      slot.appendChild($('login-screen'));
+      setLoginMode(name === 'activation' ? 'activate' : 'signin');
+    }
     history.replaceState(null, '', `#${name}`);
     if (name === 'app') loadAppRelease();
   }
@@ -51,8 +60,8 @@
       ? 'Introduz o MAC e a chave mostrados na app para consultar o estado e ativar o dispositivo através do pagamento.'
       : 'Introduz o MAC e a chave do dispositivo já registado para acederes à gestão das tuas listas.';
     $('login-note').textContent = activating
-      ? 'O trial de 10 dias começa no primeiro arranque da app. Iniciar sessão pelo MAC não ativa nem reinicia o trial; a ativação paga é feita neste portal.'
-      : 'O serviço valida o MAC e a chave associados durante a ativação da aplicação.';
+      ? 'O trial começa no primeiro arranque. A ativação paga só é necessária para continuar a usar a app depois do trial.'
+      : 'Este início de sessão serve para gerir playlists. Não ativa a aplicação nem altera o trial.';
     $('login-submit').textContent = activating ? 'Continuar para ativação' : 'Entrar';
     showLoginError('');
   }
@@ -176,10 +185,6 @@
   document.querySelectorAll('.nav-tab').forEach(tab => {
     tab.addEventListener('click', () => setPage(tab.dataset.page));
   });
-  document.querySelectorAll('[data-open-activation]').forEach(button => {
-    button.addEventListener('click', () => setPage('activation'));
-  });
-
   async function loadAppRelease() {
     try {
       const release = await api('/api/app/latest');
