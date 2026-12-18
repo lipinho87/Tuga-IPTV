@@ -51,18 +51,14 @@
   function setLoginMode(mode) {
     loginMode = mode;
     const activating = mode === 'activate';
-    $('activate-tab').classList.toggle('active', activating);
-    $('activate-tab').setAttribute('aria-selected', String(activating));
-    $('signin-tab').classList.toggle('active', !activating);
-    $('signin-tab').setAttribute('aria-selected', String(!activating));
-    $('login-title').textContent = activating ? 'Ativar aplicação' : 'Iniciar sessão';
+    $('login-title').textContent = activating ? 'Ativar aplicação' : 'Entrar para gerir playlists';
     $('login-description').textContent = activating
-      ? 'Introduz o MAC e a chave mostrados na app para consultar o estado e ativar o dispositivo através do pagamento.'
-      : 'Introduz o MAC e a chave do dispositivo já registado para acederes à gestão das tuas listas.';
+      ? 'Introduz o MAC e o código do dispositivo para consultar o trial e ativar a aplicação quando terminar.'
+      : 'Introduz o MAC e o código do dispositivo para entrares e adicionares as tuas playlists.';
     $('login-note').textContent = activating
-      ? 'O trial começa no primeiro arranque. A ativação paga só é necessária para continuar a usar a app depois do trial.'
-      : 'Este início de sessão serve para gerir playlists. Não ativa a aplicação nem altera o trial.';
-    $('login-submit').textContent = activating ? 'Continuar para ativação' : 'Entrar';
+      ? 'A ativação paga só é necessária para continuar a usar a aplicação depois do trial. Não é necessária para gerir playlists.'
+      : 'Este acesso serve apenas para gerir playlists. Não ativa a aplicação nem inicia qualquer pagamento.';
+    $('login-submit').textContent = activating ? 'Consultar ativação' : 'Entrar';
     showLoginError('');
   }
 
@@ -175,12 +171,9 @@
         ? 'Não foi possível contactar o serviço. Confirma que está ligado.' : error.message);
     } finally {
       submit.disabled = false;
-      submit.textContent = loginMode === 'activate' ? 'Continuar para ativação' : 'Entrar';
+      submit.textContent = loginMode === 'activate' ? 'Consultar ativação' : 'Entrar';
     }
   });
-
-  $('activate-tab').addEventListener('click', () => setLoginMode('activate'));
-  $('signin-tab').addEventListener('click', () => setLoginMode('signin'));
 
   document.querySelectorAll('.nav-tab').forEach(tab => {
     tab.addEventListener('click', () => setPage(tab.dataset.page));
