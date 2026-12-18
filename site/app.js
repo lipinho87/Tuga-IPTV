@@ -77,15 +77,11 @@
       manage.hidden = true;
     } else {
       title.textContent = 'O período de teste terminou';
-      copy.textContent = 'Para continuar a usar a aplicação e gerir as listas, ativa a assinatura de 4,99 €/mês.';
+      copy.textContent = 'O trial terminou. A gestão das listas continua disponível; para usar a aplicação, ativa a assinatura de 4,99 €/mês.';
       action.textContent = 'Assinar por 4,99 €/mês';
       action.hidden = false;
       manage.hidden = Boolean(!access.can_manage_subscription);
     }
-    const locked = !access.allowed;
-    document.querySelectorAll('#playlist-form input, #playlist-form button').forEach(element => {
-      element.disabled = locked;
-    });
     render();
   }
 
@@ -216,7 +212,6 @@
     const submit = $('playlist-form').querySelector('button[type="submit"]');
     submit.disabled = true;
     try {
-      if (access && !access.allowed) throw new Error('Ativa a assinatura para voltares a gerir as listas.');
       const editing = Boolean(editingPlaylistId);
       const route = editing ? `/api/playlists/${encodeURIComponent(editingPlaylistId)}` : '/api/playlists';
       const result = await api(route, {
@@ -318,7 +313,6 @@
     button.dataset.action = action;
     button.dataset.id = id;
     button.textContent = text;
-      if (access && !access.allowed) button.disabled = true;
     return button;
   }
 

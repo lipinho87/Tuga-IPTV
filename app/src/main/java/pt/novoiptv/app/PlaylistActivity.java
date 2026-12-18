@@ -102,7 +102,7 @@ public class PlaylistActivity extends Activity {
         header.addView(add, addParams);
         page.addView(header);
 
-        TextView intro = label("Adiciona a tua própria lista ou toca em Atualizar para importar uma lista guardada no portal.",
+        TextView intro = label("Adiciona a tua lista ou toca Atualizar para importar uma lista guardada no portal. As listas existentes mantêm-se quando atualizas a app.",
                 14, Color.rgb(210, 212, 221), false);
         LinearLayout.LayoutParams introParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
