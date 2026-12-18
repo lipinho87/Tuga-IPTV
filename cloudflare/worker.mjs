@@ -141,6 +141,23 @@ async function handleApi(request, env, url) {
   }
 
   const remove = url.pathname.match(/^\/api\/playlists\/([a-f0-9]{32})$/);
+  if (remove && request.method === 'PUT') {
+    const access = await accessForMac(env.DB, mac);
+    if (!access.allowed) return jsonResponse(request, 402, {
+      error: 'O período de teste terminou. Ativa a assinatura para editar as listas.',
+      access,
+    });
+    const existing = await env.DB.prepare('SELECT id FROM playlists WHERE id = ? AND mac = ?')
+      .bind(remove[1], mac).first();
+    if (!existing) return jsonResponse(request, 404, { error: 'Lista não encontrada.' });
+    const data = await jsonBody(request);
+    const validationError = validatePlaylist(data);
+    if (validationError) return jsonResponse(request, 400, { error: validationError });
+    const secret = await encryptObject(env.TUGA_ENCRYPTION_KEY, data);
+    await env.DB.prepare('UPDATE playlists SET name = ?, type = ?, secret = ? WHERE id = ? AND mac = ?')
+      .bind(String(data.name).trim(), data.type, secret, remove[1], mac).run();
+    return jsonResponse(request, 200, { playlists: await publicPlaylists(env.DB, mac) });
+  }
   if (remove && request.method === 'DELETE') {
     const access = await accessForMac(env.DB, mac);
     if (!access.allowed) return jsonResponse(request, 402, {

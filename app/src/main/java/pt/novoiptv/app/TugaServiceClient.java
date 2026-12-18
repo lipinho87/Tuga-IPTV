@@ -114,6 +114,34 @@ final class TugaServiceClient {
         mutateRemotePlaylist(context, id, false, callback);
     }
 
+    static void updatePlaylist(Context context, String id, JSONObject playlist, Callback callback) {
+        Context appContext = context.getApplicationContext();
+        String base = baseUrl(appContext);
+        if (base.isEmpty()) { complete(callback, false, "Configura o endereço do serviço do TugaIPTV."); return; }
+        if (id == null || !id.matches("[a-f0-9]{32}")) {
+            complete(callback, false, "O identificador da lista não é válido.");
+            return;
+        }
+        EXECUTOR.execute(() -> {
+            try {
+                SharedPreferences prefs = appContext.getSharedPreferences(DEVICE_PREFS, Context.MODE_PRIVATE);
+                String token = prefs.getString("service_token", "");
+                String route = base + "/api/playlists/" + id;
+                try {
+                    request(route, "PUT", token, playlist);
+                } catch (ServiceException error) {
+                    if (error.status != 401) throw error;
+                    token = login(appContext, base);
+                    prefs.edit().putString("service_token", token).apply();
+                    request(route, "PUT", token, playlist);
+                }
+                sync(appContext, callback);
+            } catch (Exception error) {
+                complete(callback, false, readableError(error));
+            }
+        });
+    }
+
     static void deletePlaylist(Context context, String id, Callback callback) {
         mutateRemotePlaylist(context, id, true, callback);
     }

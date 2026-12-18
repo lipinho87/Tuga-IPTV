@@ -6,6 +6,7 @@
   let access = null;
   let toastTimer;
   let loginMode = 'activate';
+  let editingPlaylistId = null;
   const $ = id => document.getElementById(id);
 
   function setSignedIn(signedIn) {
@@ -216,13 +217,14 @@
     submit.disabled = true;
     try {
       if (access && !access.allowed) throw new Error('Ativa a assinatura para voltares a gerir as listas.');
-      const result = await api('/api/playlists', {
-        method: 'POST', body: JSON.stringify(item),
+      const editing = Boolean(editingPlaylistId);
+      const route = editing ? `/api/playlists/${encodeURIComponent(editingPlaylistId)}` : '/api/playlists';
+      const result = await api(route, {
+        method: editing ? 'PUT' : 'POST', body: JSON.stringify(item),
       });
-      $('playlist-form').reset();
-      document.querySelector('[data-type="m3u"]').click();
+      resetPlaylistEditor();
       setPlaylists(result.playlists);
-      message('Lista guardada no serviço TugaIPTV.');
+      message(editing ? 'Alterações guardadas no serviço TugaIPTV.' : 'Lista guardada no serviço TugaIPTV.');
     } catch (error) {
       message(error.message, true);
       if (error.status === 401) signOutLocally();
@@ -231,11 +233,17 @@
     }
   });
 
+  $('cancel-edit').addEventListener('click', resetPlaylistEditor);
+
   $('items').addEventListener('click', async event => {
     const button = event.target.closest('button[data-action]');
     if (!button) return;
     const item = playlists.find(entry => entry.id === button.dataset.id);
     if (!item) return;
+    if (button.dataset.action === 'edit') {
+      beginPlaylistEdit(item);
+      return;
+    }
     try {
       let result;
       if (button.dataset.action === 'delete') {
@@ -293,6 +301,7 @@
       meta.append(name, typeLine);
       const actions = document.createElement('div');
       actions.className = 'actions';
+      actions.append(actionButton('edit', '✎', `Editar ${item.name}`, item.id));
       if (!item.active) actions.append(actionButton('activate', '✓', `Ativar ${item.name}`, item.id));
       actions.append(actionButton('delete', '×', `Remover ${item.name}`, item.id));
       row.append(icon, meta, actions);
@@ -305,12 +314,40 @@
     button.className = `icon-btn${action === 'delete' ? ' delete' : ''}`;
     button.type = 'button';
     button.setAttribute('aria-label', label);
-    button.title = action === 'delete' ? 'Remover' : 'Ativar';
+    button.title = action === 'delete' ? 'Remover' : action === 'edit' ? 'Editar' : 'Ativar';
     button.dataset.action = action;
     button.dataset.id = id;
     button.textContent = text;
       if (access && !access.allowed) button.disabled = true;
     return button;
+  }
+
+  function beginPlaylistEdit(item) {
+    editingPlaylistId = item.id;
+    $('name').value = item.name || '';
+    document.querySelector(`[data-type="${item.type === 'xtream' ? 'xtream' : 'm3u'}"]`).click();
+    $('url').value = item.url || '';
+    $('server').value = item.server || '';
+    $('username').value = item.username || '';
+    $('password').value = item.password || '';
+    $('playlist-form-title').textContent = 'Editar lista';
+    $('playlist-form-description').textContent = 'Atualiza o nome, o endereço ou as credenciais desta lista.';
+    $('playlist-submit').textContent = 'Guardar alterações';
+    $('cancel-edit').hidden = false;
+    message(`A editar “${item.name}”.`);
+    $('playlist-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $('name').focus();
+  }
+
+  function resetPlaylistEditor() {
+    editingPlaylistId = null;
+    $('playlist-form').reset();
+    document.querySelector('[data-type="m3u"]').click();
+    $('playlist-form-title').textContent = 'Adicionar lista';
+    $('playlist-form-description').textContent = 'Escolhe o formato e preenche os dados do teu fornecedor.';
+    $('playlist-submit').textContent = 'Guardar lista';
+    $('cancel-edit').hidden = true;
+    message('');
   }
 
   function showToast(text) {

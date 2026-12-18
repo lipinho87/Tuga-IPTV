@@ -45,6 +45,8 @@ public class PlaylistActivity extends Activity {
     private EditText serverInput;
     private EditText usernameInput;
     private EditText passwordInput;
+    private String editingPlaylistId;
+    private boolean editingPlaylistFromSite;
     private View playlistScreen;
     private FrameLayout loadingScreen;
     private TextView loadingMessage;
@@ -185,6 +187,12 @@ public class PlaylistActivity extends Activity {
                 }
             });
             row.addView(activate, new LinearLayout.LayoutParams(dp(92), dp(40)));
+            TextView edit = label("✎", 21, Color.WHITE, true);
+            edit.setGravity(Gravity.CENTER);
+            edit.setContentDescription("Editar " + name);
+            edit.setFocusable(true);
+            edit.setOnClickListener(v -> showPlaylistDialog(item, fromSite));
+            row.addView(edit, new LinearLayout.LayoutParams(dp(42), dp(42)));
             TextView remove = label("×", 25, Color.rgb(240, 110, 110), true);
             remove.setGravity(Gravity.CENTER);
             remove.setOnClickListener(v -> confirmRemove(id, name, fromSite));
@@ -197,12 +205,15 @@ public class PlaylistActivity extends Activity {
                 .setTitle("Que tipo de lista queres adicionar?")
                 .setItems(new String[]{"URL M3U", "Xtream Codes API"}, (dialog, which) -> {
                     selectedType = which == 0 ? "m3u" : "xtream";
-                    showAddDialog();
+                    showPlaylistDialog(null, false);
                 })
                 .show();
     }
 
-    private void showAddDialog() {
+    private void showPlaylistDialog(JSONObject existing, boolean fromSite) {
+        editingPlaylistId = existing == null ? null : existing.optString("id", null);
+        editingPlaylistFromSite = existing != null && fromSite;
+        if (existing != null) selectedType = existing.optString("type", "m3u");
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(8), dp(4), dp(8), dp(4));
@@ -234,6 +245,9 @@ public class PlaylistActivity extends Activity {
                 urlInput = addField(form, "URL M3U", "https://servidor/lista.m3u",
                         InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
                 serverInput = usernameInput = passwordInput = null;
+                if (existing != null && "m3u".equals(existing.optString("type", "m3u"))) {
+                    urlInput.setText(existing.optString("url", ""));
+                }
             } else {
                 serverInput = addField(form, "Endereço do servidor", "https://servidor:porta",
                         InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -243,14 +257,22 @@ public class PlaylistActivity extends Activity {
                         InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
                 passwordInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
                 urlInput = null;
+                if (existing != null && "xtream".equals(existing.optString("type"))) {
+                    serverInput.setText(existing.optString("server", ""));
+                    usernameInput.setText(existing.optString("username", ""));
+                    passwordInput.setText(existing.optString("password", ""));
+                }
             }
-            TextView note = label("Os dados são guardados localmente no telemóvel.", 12,
+            if (existing != null) nameInput.setText(existing.optString("name", ""));
+            TextView note = label(fromSite
+                    ? "As alterações serão sincronizadas com o serviço TugaIPTV."
+                    : "Os dados são guardados localmente neste dispositivo.", 12,
                     Color.rgb(190, 192, 202), false);
             LinearLayout.LayoutParams noteParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             noteParams.topMargin = dp(4);
             form.addView(note, noteParams);
-            Button save = button("Adicionar lista");
+            Button save = button(existing == null ? "Adicionar lista" : "Guardar alterações");
             LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
             saveParams.topMargin = dp(12);
@@ -269,7 +291,7 @@ public class PlaylistActivity extends Activity {
         renderForm.run();
 
         addDialog = new AlertDialog.Builder(this)
-                .setTitle("Adicionar lista de reprodução")
+                .setTitle(existing == null ? "Adicionar lista de reprodução" : "Editar lista de reprodução")
                 .setView(content)
                 .setNegativeButton("Fechar", (d, which) -> d.dismiss())
                 .create();
@@ -312,7 +334,6 @@ public class PlaylistActivity extends Activity {
         }
         JSONObject playlist = new JSONObject();
         try {
-            playlist.put("id", UUID.randomUUID().toString());
             playlist.put("name", name);
             playlist.put("type", selectedType);
             if ("m3u".equals(selectedType)) {
@@ -342,16 +363,64 @@ public class PlaylistActivity extends Activity {
                 playlist.put("username", username);
                 playlist.put("password", password);
             }
+
+            if (editingPlaylistId != null && editingPlaylistFromSite) {
+                String id = editingPlaylistId;
+                TugaServiceClient.updatePlaylist(this, id, playlist, (success, message) -> {
+                    if (!success) {
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    boolean active = id.equals(prefs().getString(ACTIVE, ""));
+                    finishPlaylistDialog();
+                    renderPlaylists();
+                    Toast.makeText(this, "Lista atualizada.", Toast.LENGTH_SHORT).show();
+                    if (active) preloadActivePlaylist(true);
+                });
+                return;
+            }
+
+            if (editingPlaylistId != null) {
+                JSONArray current = readPlaylists();
+                JSONArray updated = new JSONArray();
+                boolean found = false;
+                for (int i = 0; i < current.length(); i++) {
+                    JSONObject item = current.optJSONObject(i);
+                    if (item == null) continue;
+                    if (editingPlaylistId.equals(item.optString("id"))) {
+                        playlist.put("id", editingPlaylistId);
+                        String source = item.optString("source", "");
+                        if (!source.isEmpty()) playlist.put("source", source);
+                        updated.put(playlist);
+                        found = true;
+                    } else {
+                        updated.put(item);
+                    }
+                }
+                if (!found) {
+                    Toast.makeText(this, "A lista já não existe neste dispositivo.", Toast.LENGTH_SHORT).show();
+                    finishPlaylistDialog();
+                    renderPlaylists();
+                    return;
+                }
+                prefs().edit().putString(ITEMS, updated.toString()).apply();
+                boolean active = editingPlaylistId.equals(prefs().getString(ACTIVE, ""));
+                finishPlaylistDialog();
+                renderPlaylists();
+                Toast.makeText(this, "Lista atualizada.", Toast.LENGTH_SHORT).show();
+                if (active) preloadActivePlaylist(true);
+                return;
+            }
+
+            playlist.put("id", UUID.randomUUID().toString());
             JSONArray playlists = readPlaylists();
             playlists.put(playlist);
-            SharedPreferences.Editor editor = prefs().edit().putString(ITEMS, playlists.toString());
-            editor.putString(ACTIVE, playlist.getString("id"));
-            editor.apply();
+            prefs().edit().putString(ITEMS, playlists.toString())
+                    .putString(ACTIVE, playlist.getString("id")).apply();
             Toast.makeText(this, "Lista guardada; a carregar canais, filmes e séries…",
                     Toast.LENGTH_SHORT).show();
             renderPlaylists();
-            // Close the add form after saving.
-            finishAddDialog();
+            finishPlaylistDialog();
             preloadActivePlaylist(true);
         } catch (JSONException e) {
             Toast.makeText(this, "Não foi possível guardar a lista", Toast.LENGTH_SHORT).show();
@@ -362,6 +431,12 @@ public class PlaylistActivity extends Activity {
 
     private void finishAddDialog() {
         if (addDialog != null) addDialog.dismiss();
+    }
+
+    private void finishPlaylistDialog() {
+        finishAddDialog();
+        editingPlaylistId = null;
+        editingPlaylistFromSite = false;
     }
 
     private void confirmRemove(String id, String name, boolean fromSite) {

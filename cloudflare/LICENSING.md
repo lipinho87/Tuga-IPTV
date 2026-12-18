@@ -16,6 +16,7 @@ O código de ativação tem entropia aleatória e não é guardado em texto simp
 
 - `POST /api/device/check` com `{ "device_id": "<uuid-v4>" }`: regista o dispositivo na primeira chamada, começa o trial de 10 dias e devolve estado/expiração dentro de um envelope assinado RSA-SHA256.
 - `POST /api/device/activate` com `{ "device_id": "<uuid-v4>", "activation_code": "TUGA-..." }`: valida o código e associa a licença ao dispositivo. Reintroduzir o código num dispositivo novo transfere a licença e bloqueia o anterior.
+- `PUT /api/playlists/:id`: atualiza uma lista guardada no portal. Pode alterar o nome e mudar entre M3U e Xtream; as novas credenciais são novamente cifradas antes de serem guardadas.
 - `POST /api/admin/login` com `{ "password": "..." }`: inicia sessão administrativa assinada, válida por oito horas.
 - `GET/POST /api/admin/licenses`, `GET /api/admin/devices`, `PUT /api/admin/licenses/:id/status`, `PUT /api/admin/devices/:device_id/status` e `POST /api/admin/licenses/:id/transfer`: operações do painel.
 
