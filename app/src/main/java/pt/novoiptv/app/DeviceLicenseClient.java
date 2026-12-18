@@ -41,6 +41,14 @@ final class DeviceLicenseClient {
                 String deviceId = SecureDeviceIdentity.getDeviceId(app);
                 JSONObject body = new JSONObject();
                 body.put("device_id", deviceId);
+                android.content.SharedPreferences legacy = app.getSharedPreferences(
+                        "tugaiptv_device", Context.MODE_PRIVATE);
+                String legacyMac = legacy.getString("mac", "");
+                String legacyKey = legacy.getString("key", "");
+                if (!legacyMac.isEmpty() && !legacyKey.isEmpty()) {
+                    body.put("legacy_mac", legacyMac);
+                    body.put("legacy_key", legacyKey);
+                }
                 JSONObject envelope = request(app, "/api/device/check", body);
                 JSONObject result = verify(envelope, deviceId);
                 cache(app, envelope);

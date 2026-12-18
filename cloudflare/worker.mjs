@@ -239,15 +239,23 @@ async function deviceCheck(request, env) {
   if (!limited.allowed) return jsonResponse(request, 429, { error: 'Demasiadas verificações. Tenta novamente mais tarde.' });
 
   const now = Date.now();
+  const legacyTrialStartedAt = await verifiedLegacyTrialStart(env, data, now);
   let device = await env.DB.prepare('SELECT * FROM devices WHERE device_id = ?').bind(deviceId).first();
   if (!device) {
     const id = bytesToHex(randomBytes(16));
+    const trialStartedAt = legacyTrialStartedAt || now;
     await env.DB.prepare(`INSERT INTO devices(id, device_id, created_at, last_seen, license_id, status, trial_started_at)
       VALUES (?, ?, ?, ?, NULL, 'active', ?)`)
-      .bind(id, deviceId, now, now, now).run();
+      .bind(id, deviceId, now, now, trialStartedAt).run();
     device = await env.DB.prepare('SELECT * FROM devices WHERE device_id = ?').bind(deviceId).first();
   } else {
     await env.DB.prepare('UPDATE devices SET last_seen = ? WHERE id = ?').bind(now, device.id).run();
+    if (!device.license_id && legacyTrialStartedAt
+        && legacyTrialStartedAt < Number(device.trial_started_at || now)) {
+      await env.DB.prepare('UPDATE devices SET trial_started_at = ? WHERE id = ?')
+        .bind(legacyTrialStartedAt, device.id).run();
+      device.trial_started_at = legacyTrialStartedAt;
+    }
   }
 
   let license = null;
@@ -268,6 +276,20 @@ async function deviceCheck(request, env) {
     server_time: now,
   };
   return signedLicenseResponse(request, env, payload);
+}
+
+async function verifiedLegacyTrialStart(env, data, now) {
+  const mac = normalizeMac(data.legacy_mac);
+  const key = String(data.legacy_key || '').trim();
+  if (!mac || !/^\d{6}$/.test(key)) return 0;
+  const legacy = await env.DB.prepare(
+    'SELECT key_salt, key_hash, trial_started_at FROM portal_devices WHERE mac = ?',
+  ).bind(mac).first();
+  if (!legacy) return 0;
+  const suppliedHash = await hashDeviceKey(env.TUGA_ENCRYPTION_KEY, mac, key, toBytes(legacy.key_salt));
+  if (!constantTimeEqual(toBytes(legacy.key_hash), suppliedHash)) return 0;
+  const startedAt = Number(legacy.trial_started_at);
+  return Number.isFinite(startedAt) && startedAt > 0 && startedAt <= now ? startedAt : 0;
 }
 
 async function deviceActivate(request, env) {
