@@ -619,7 +619,7 @@ public class MainActivity extends Activity {
         brandNameParams.leftMargin = dp(8);
         header.addView(logo, brandNameParams);
 
-        String[] toolbarIcons = {"♟", "♙", "↻", "⚙", "⏻"};
+        String[] toolbarIcons = {"♟", "⌂", "↻", "⚙", "⏻"};
         String[] toolbarNames = {"Notificações", "Dados do portal", "Verificar atualizações", "Definições", "Sair"};
         for (int i = 0; i < toolbarIcons.length; i++) {
             TextView action = label(toolbarIcons[i], 22, Color.WHITE, true);
