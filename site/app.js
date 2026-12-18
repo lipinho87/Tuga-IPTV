@@ -7,11 +7,32 @@
   let toastTimer;
   let loginMode = 'activate';
   let editingPlaylistId = null;
+  let currentPage = 'playlists';
   const $ = id => document.getElementById(id);
 
   function setSignedIn(signedIn) {
     $('login-screen').hidden = signedIn;
+    $('activation-panel').hidden = !signedIn;
     $('portal').hidden = !signedIn;
+    $('playlist-login-gate').hidden = signedIn;
+    $('logout').hidden = !signedIn;
+    $('top-status').textContent = signedIn ? 'Dispositivo ligado' : 'Portal oficial';
+  }
+
+  function setPage(name) {
+    currentPage = name;
+    document.querySelectorAll('.site-page').forEach(page => {
+      const active = page.id === `page-${name}`;
+      page.hidden = !active;
+      page.classList.toggle('active', active);
+    });
+    document.querySelectorAll('.nav-tab').forEach(tab => {
+      const active = tab.dataset.page === name;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-selected', String(active));
+    });
+    history.replaceState(null, '', `#${name}`);
+    if (name === 'app') loadAppRelease();
   }
 
   function showLoginError(message) {
@@ -139,6 +160,7 @@
       setPlaylists(result.playlists);
       $('login-status').textContent = '';
       setSignedIn(true);
+      setPage(loginMode === 'activate' ? 'activation' : 'playlists');
     } catch (error) {
       showLoginError(error.message.includes('Failed to fetch')
         ? 'Não foi possível contactar o serviço. Confirma que está ligado.' : error.message);
@@ -150,6 +172,28 @@
 
   $('activate-tab').addEventListener('click', () => setLoginMode('activate'));
   $('signin-tab').addEventListener('click', () => setLoginMode('signin'));
+
+  document.querySelectorAll('.nav-tab').forEach(tab => {
+    tab.addEventListener('click', () => setPage(tab.dataset.page));
+  });
+  document.querySelectorAll('[data-open-activation]').forEach(button => {
+    button.addEventListener('click', () => setPage('activation'));
+  });
+
+  async function loadAppRelease() {
+    try {
+      const release = await api('/api/app/latest');
+      if (!release.version || !release.download_url) throw new Error('Informação da versão incompleta.');
+      $('app-version').textContent = release.version;
+      $('download-apk').href = release.download_url;
+      $('app-date').textContent = release.published_at
+        ? new Date(release.published_at).toLocaleDateString('pt-PT') : '';
+      $('app-release-notes').textContent = release.notes || 'Melhorias e correções de estabilidade.';
+      $('download-help').textContent = '';
+    } catch (error) {
+      $('download-help').textContent = 'A mostrar a última versão publicada. ' + error.message;
+    }
+  }
 
   $('logout').addEventListener('click', async () => {
     try { await api('/api/auth/session', { method: 'DELETE' }); } catch { /* local sign-out still works */ }
@@ -353,6 +397,9 @@
   }
 
   render();
+  const requestedPage = location.hash.slice(1);
+  setPage(['playlists', 'activation', 'app'].includes(requestedPage) ? requestedPage : 'playlists');
+  loadAppRelease();
   if (token) {
     Promise.all([api('/api/playlists'), api('/api/app/access')]).then(([result, currentAccess]) => {
       setAccess(currentAccess);

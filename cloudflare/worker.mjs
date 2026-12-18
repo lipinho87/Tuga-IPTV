@@ -31,6 +31,9 @@ async function handleApi(request, env, url) {
   if (url.pathname === '/api/health' && request.method === 'GET') {
     return jsonResponse(request, 200, { ok: true, service: 'TugaIPTV' });
   }
+  if (url.pathname === '/api/app/latest' && request.method === 'GET') {
+    return latestAppRelease(request);
+  }
 
   if (url.pathname === '/api/auth/login' && request.method === 'POST') {
     return login(request, env);
@@ -161,6 +164,29 @@ async function handleApi(request, env, url) {
   }
 
   return jsonResponse(request, 404, { error: 'Rota não encontrada.' });
+}
+
+async function latestAppRelease(request) {
+  const response = await fetch('https://api.github.com/repos/lipinho87/Tuga-IPTV/releases/latest', {
+    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'TugaIPTV-Portal' },
+    cf: { cacheTtl: 300, cacheEverything: true },
+  });
+  if (!response.ok) return jsonResponse(request, 502, {
+    error: 'Não foi possível consultar a versão mais recente da app.',
+  });
+  const release = await response.json();
+  const apk = Array.isArray(release.assets)
+    ? release.assets.find(asset => asset.name === 'TugaIPTV.apk') : null;
+  if (!apk?.browser_download_url) return jsonResponse(request, 404, {
+    error: 'Ainda não existe um APK publicado para download.',
+  });
+  return jsonResponse(request, 200, {
+    version: String(release.tag_name || '').replace(/^[vV]/, ''),
+    title: release.name || 'TugaIPTV',
+    notes: release.body || '',
+    published_at: release.published_at || '',
+    download_url: apk.browser_download_url,
+  });
 }
 
 async function login(request, env) {
