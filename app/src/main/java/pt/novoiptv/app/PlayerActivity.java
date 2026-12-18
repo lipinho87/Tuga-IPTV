@@ -237,10 +237,11 @@ public class PlayerActivity extends Activity {
         top.addView(back, new LinearLayout.LayoutParams(dp(42), dp(42)));
         TextView spacer = new TextView(this);
         top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
-        String[] icons = {"▤", "♫", "CC", "♥", "▣", "⌕", "□"};
-        String[] titles = {"Programação", "Áudio", "Legendas", "Favoritos", "Bloquear", "Pesquisar", "Ecrã inteiro"};
+        String[] icons = {"EPG", "♫", "CC", "♥", "□"};
+        String[] titles = {"Programação", "Áudio", "Legendas", "Favoritos", "Ecrã inteiro"};
         for (int i = 0; i < icons.length; i++) {
-            TextView action = control(icons[i], "CC".equals(icons[i]) ? 13 : 20, false);
+            TextView action = control(icons[i],
+                    "CC".equals(icons[i]) || "EPG".equals(icons[i]) ? 13 : 20, false);
             String actionTitle = titles[i];
             action.setContentDescription(actionTitle);
             if ("Ecrã inteiro".equals(actionTitle)) {
@@ -259,7 +260,8 @@ public class PlayerActivity extends Activity {
                 action.setOnClickListener(v -> showMessage(actionTitle,
                         "Esta opção será ligada numa próxima etapa."));
             }
-            LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(dp(38), dp(42));
+            LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(
+                    dp("EPG".equals(icons[i]) ? 46 : 38), dp(42));
             actionParams.leftMargin = dp(6);
             top.addView(action, actionParams);
         }
