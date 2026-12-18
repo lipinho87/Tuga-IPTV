@@ -67,10 +67,7 @@ public class PlaylistActivity extends Activity {
                 / getResources().getDisplayMetrics().density;
         scale = Math.max(0.65f, Math.min(1f, heightDp / 480f));
         buildScreen();
-        TugaServiceClient.sync(this, (success, message) -> {
-            if (success) renderPlaylists();
-            preloadActivePlaylist(false);
-        });
+        if (!prefs().getString(ACTIVE, "").isEmpty()) preloadActivePlaylist(false);
     }
 
     private void buildScreen() {
@@ -105,7 +102,7 @@ public class PlaylistActivity extends Activity {
         header.addView(add, addParams);
         page.addView(header);
 
-        TextView intro = label("As listas ficam guardadas neste dispositivo. Escolhe uma para a tornar ativa.",
+        TextView intro = label("Adiciona a tua própria lista ou toca em Atualizar para importar uma lista guardada no portal.",
                 14, Color.rgb(210, 212, 221), false);
         LinearLayout.LayoutParams introParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);

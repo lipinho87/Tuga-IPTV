@@ -41,6 +41,8 @@ public class MainActivity extends Activity {
     private static final int ACCENT = Color.rgb(40, 215, 160);
     private TextView codeValue;
     private TextView trialInfo;
+    private boolean licenseTrial;
+    private long licenseExpiresAt;
     private File pendingInstallApk;
     private boolean checkingUpdates;
     private float uiScale = 1f;
@@ -272,6 +274,8 @@ public class MainActivity extends Activity {
         DeviceLicenseClient.check(this, (status, expiresAt, trial, offline, error) -> {
             if (isFinishing()) return;
             if ("active".equals(status)) {
+                licenseTrial = trial;
+                licenseExpiresAt = expiresAt;
                 homeVisible = true;
                 showHomeScreen();
                 syncForHome();
@@ -312,7 +316,7 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         titleParams.topMargin = dp(18);
         page.addView(title, titleParams);
-        TextView explanation = label("A licença deste dispositivo não está ativa. Copia o ID ou introduz um código de ativação.",
+        TextView explanation = label("Trial gratuito de 10 dias; depois, 4,99 €/mês. Copia o ID ou introduz um código de ativação.",
                 15, Color.rgb(215, 216, 223), false);
         explanation.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams explanationParams = new LinearLayout.LayoutParams(
@@ -380,6 +384,8 @@ public class MainActivity extends Activity {
             DeviceLicenseClient.activate(this, code, (result, expiration, trial, offline, error) -> {
                 activate.setEnabled(true);
                 if ("active".equals(result)) {
+                    licenseTrial = trial;
+                    licenseExpiresAt = expiration;
                     Toast.makeText(this, "Dispositivo ativado.", Toast.LENGTH_SHORT).show();
                     homeVisible = true;
                     showHomeScreen();
@@ -416,22 +422,22 @@ public class MainActivity extends Activity {
             if (trialInfo == null) return;
             if (access == null) {
                 trialInfo.setText(TugaServiceClient.baseUrl(this).isEmpty()
-                        ? "Liga o website para consultar o período de teste."
-                        : "Não foi possível consultar o período de teste.");
+                        ? "Trial gratuito de 10 dias; depois, 4,99 €/mês. Liga o website para consultar o estado."
+                        : "Trial gratuito de 10 dias; depois, 4,99 €/mês. Estado indisponível.");
                 return;
             }
             String status = access.optString("status", "");
             if ("subscribed".equals(status)) {
-                trialInfo.setText("Subscrição ativa");
+                trialInfo.setText("Subscrição ativa · 4,99 €/mês");
             } else if ("trial".equals(status)) {
                 int days = Math.max(0, access.optInt("days_remaining", 0));
                 trialInfo.setText(days == 1
-                        ? "Período de teste: falta 1 dia"
-                        : "Período de teste: faltam " + days + " dias");
+                        ? "Trial gratuito: falta 1 dia · depois, 4,99 €/mês"
+                        : "Trial gratuito: faltam " + days + " dias · depois, 4,99 €/mês");
             } else if ("expired".equals(status)) {
-                trialInfo.setText("Período de teste terminado. Ativa a subscrição no website.");
+                trialInfo.setText("Trial terminado. Continua por 4,99 €/mês no website.");
             } else {
-                trialInfo.setText("Estado do período de teste indisponível.");
+                trialInfo.setText("Trial gratuito de 10 dias; depois, 4,99 €/mês.");
             }
         });
     }
@@ -613,8 +619,8 @@ public class MainActivity extends Activity {
         brandNameParams.leftMargin = dp(8);
         header.addView(logo, brandNameParams);
 
-        String[] toolbarIcons = {"⌕", "♟", "♙", "↻", "⚙", "⏻"};
-        String[] toolbarNames = {"Pesquisar", "Notificações", "Dados do portal", "Verificar atualizações", "Definições", "Sair"};
+        String[] toolbarIcons = {"♟", "♙", "↻", "⚙", "⏻"};
+        String[] toolbarNames = {"Notificações", "Dados do portal", "Verificar atualizações", "Definições", "Sair"};
         for (int i = 0; i < toolbarIcons.length; i++) {
             TextView action = label(toolbarIcons[i], 22, Color.WHITE, true);
             action.setGravity(Gravity.CENTER);
@@ -638,6 +644,14 @@ public class MainActivity extends Activity {
         onlineParams.leftMargin = dp(4);
         header.addView(online, onlineParams);
         page.addView(header);
+
+        TextView licenseStatus = label(licenseStatusMessage(), 13, Color.WHITE, true);
+        licenseStatus.setPadding(dp(13), dp(7), dp(13), dp(7));
+        licenseStatus.setBackground(rounded(Color.rgb(75, 54, 27), dp(10)));
+        LinearLayout.LayoutParams licenseStatusParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        licenseStatusParams.topMargin = dp(6);
+        page.addView(licenseStatus, licenseStatusParams);
 
         LinearLayout cards = new LinearLayout(this);
         cards.setGravity(Gravity.CENTER_VERTICAL);
@@ -709,7 +723,7 @@ public class MainActivity extends Activity {
         footerInfo.addView(label("Lista de reprodução atual: " + currentPlaylist, 13,
                 Color.WHITE, true));
         footerInfo.addView(label(currentPlaylist.equals("Nenhuma")
-                        ? "Adiciona uma lista pelo site ou pela aplicação"
+                        ? "Adiciona a tua lista ou toca Atualizar para importar do portal"
                         : "Lista guardada neste dispositivo", 12,
                 Color.rgb(218, 219, 225), true));
         footer.addView(footerInfo, new LinearLayout.LayoutParams(0,
@@ -885,6 +899,9 @@ public class MainActivity extends Activity {
     }
 
     private void syncForHome() {
+        String activeId = getSharedPreferences("tugaiptv_playlists", MODE_PRIVATE)
+                .getString("active_id", "");
+        if (activeId.isEmpty()) return;
         if (TugaServiceClient.baseUrl(this).isEmpty()) {
             IptvPlaylistLoader.preloadActive(this, (result, error) -> { });
             return;
@@ -906,6 +923,19 @@ public class MainActivity extends Activity {
                         .show();
             }
         });
+    }
+
+    private String licenseStatusMessage() {
+        if (licenseTrial) {
+            long remaining = licenseExpiresAt - System.currentTimeMillis();
+            long days = Math.max(0, (remaining + 86_400_000L - 1) / 86_400_000L);
+            return days == 1
+                    ? "Trial gratuito: falta 1 dia · depois, 4,99 €/mês"
+                    : "Trial gratuito: faltam " + days + " dias · depois, 4,99 €/mês";
+        }
+        return licenseExpiresAt > 0
+                ? "Licença ativa · 4,99 €/mês após o período de teste"
+                : "Licença ativa";
     }
 
     private String activePlaylistName() {
