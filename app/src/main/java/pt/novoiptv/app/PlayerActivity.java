@@ -237,8 +237,12 @@ public class PlayerActivity extends Activity {
         top.addView(back, new LinearLayout.LayoutParams(dp(42), dp(42)));
         TextView spacer = new TextView(this);
         top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
-        String[] icons = {"EPG", "♫", "CC", "♥", "□"};
-        String[] titles = {"Programação", "Áudio", "Legendas", "Favoritos", "Ecrã inteiro"};
+        String[] icons = channelQueue.isEmpty()
+                ? new String[]{"♫", "CC", "♥", "□"}
+                : new String[]{"EPG", "♫", "CC", "♥", "□"};
+        String[] titles = channelQueue.isEmpty()
+                ? new String[]{"Áudio", "Legendas", "Favoritos", "Ecrã inteiro"}
+                : new String[]{"Programação", "Áudio", "Legendas", "Favoritos", "Ecrã inteiro"};
         for (int i = 0; i < icons.length; i++) {
             TextView action = control(icons[i],
                     "CC".equals(icons[i]) || "EPG".equals(icons[i]) ? 13 : 20, false);
@@ -301,10 +305,8 @@ public class PlayerActivity extends Activity {
             programmeLabel.setMaxLines(2);
             programmeLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
             bottom.addView(programmeLabel);
-        } else {
-            String subheading = episodeTitle.isEmpty()
-                    ? "Sem informação de programação" : episodeTitle;
-            bottom.addView(label(subheading, 12, Color.WHITE, false));
+        } else if (!episodeTitle.isEmpty()) {
+            bottom.addView(label(episodeTitle, 12, Color.WHITE, false));
         }
         LinearLayout timeline = new LinearLayout(this);
         timeline.setGravity(Gravity.CENTER_VERTICAL);
