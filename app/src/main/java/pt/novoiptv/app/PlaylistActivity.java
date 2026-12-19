@@ -54,6 +54,8 @@ public class PlaylistActivity extends Activity {
     private ProgressBar loadingProgress;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private int loadingProgressValue;
+    private Button refreshButton;
+    private boolean syncingPortal;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -68,6 +70,15 @@ public class PlaylistActivity extends Activity {
         scale = Math.max(0.65f, Math.min(1f, heightDp / 480f));
         buildScreen();
         if (!prefs().getString(ACTIVE, "").isEmpty()) preloadActivePlaylist(false);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (playlistScreen != null && loadingScreen == null && !syncingPortal
+                && !TugaServiceClient.baseUrl(this).isEmpty()) {
+            refreshPortalPlaylists(false);
+        }
     }
 
     private void buildScreen() {
@@ -88,13 +99,9 @@ public class PlaylistActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1);
         titleParams.leftMargin = dp(12);
         header.addView(title, titleParams);
-        Button refresh = button("↻  Atualizar");
-        refresh.setOnClickListener(v -> TugaServiceClient.sync(this, (success, message) -> {
-            renderPlaylists();
-            Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
-            if (success) preloadActivePlaylist(true);
-        }));
-        header.addView(refresh, new LinearLayout.LayoutParams(dp(130), dp(42)));
+        refreshButton = button("↻  Atualizar");
+        refreshButton.setOnClickListener(v -> refreshPortalPlaylists(true));
+        header.addView(refreshButton, new LinearLayout.LayoutParams(dp(130), dp(42)));
         Button add = button("＋  Adicionar lista");
         LinearLayout.LayoutParams addParams = new LinearLayout.LayoutParams(dp(175), dp(42));
         addParams.leftMargin = dp(8);
@@ -120,6 +127,30 @@ public class PlaylistActivity extends Activity {
         playlistScreen = page;
         setContentView(page);
         renderPlaylists();
+    }
+
+    private void refreshPortalPlaylists(boolean notify) {
+        if (syncingPortal || TugaServiceClient.baseUrl(this).isEmpty()) return;
+        syncingPortal = true;
+        String oldActive = prefs().getString(ACTIVE, "");
+        if (refreshButton != null) {
+            refreshButton.setEnabled(false);
+            refreshButton.setText("A sincronizar…");
+        }
+        TugaServiceClient.sync(this, (success, message) -> {
+            syncingPortal = false;
+            if (refreshButton != null) {
+                refreshButton.setEnabled(true);
+                refreshButton.setText("↻  Atualizar");
+            }
+            if (isFinishing()) return;
+            renderPlaylists();
+            if (success && !oldActive.equals(prefs().getString(ACTIVE, ""))) {
+                preloadActivePlaylist(true);
+            }
+            if (notify) Toast.makeText(this, success
+                    ? "Listas do portal atualizadas." : message, Toast.LENGTH_SHORT).show();
+        });
     }
 
     private void renderPlaylists() {

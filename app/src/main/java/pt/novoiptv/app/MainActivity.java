@@ -806,27 +806,24 @@ public class MainActivity extends Activity {
     private void showSettings() {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setBackgroundColor(Color.rgb(28, 28, 28));
+        page.setBackgroundColor(BG);
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(20), 0, dp(20), 0);
-        TextView back = label("‹", 34, Color.WHITE, false);
+        TextView back = label("‹", 30, Color.WHITE, false);
         back.setGravity(Gravity.CENTER);
+        back.setBackground(rounded(PANEL, dp(24)));
         back.setFocusable(true);
         back.setOnClickListener(v -> showHomeScreen());
         header.addView(back, new LinearLayout.LayoutParams(dp(42), dp(54)));
-        TextView title = label("Definições", 22, Color.WHITE, true);
+        TextView title = label("Definições", 22, ACCENT, true);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, dp(54));
         titleParams.leftMargin = dp(8);
         header.addView(title, titleParams);
         page.addView(header, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(58)));
-        View divider = new View(this);
-        divider.setBackgroundColor(Color.rgb(85, 85, 85));
-        page.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
-
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
@@ -846,26 +843,24 @@ public class MainActivity extends Activity {
                 tile.setPadding(dp(14), 0, dp(8), 0);
                 tile.setSingleLine(true);
                 tile.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                tile.setBackground(rounded(Color.rgb(16, 16, 16), 2));
+                tile.setBackground(rounded(PANEL, dp(8)));
                 tile.setFocusable(true);
                 tile.setClickable(true);
                 tile.setOnFocusChangeListener((v, focused) -> tile.setBackground(rounded(
-                        focused ? Color.rgb(55, 55, 55) : Color.rgb(16, 16, 16), 2)));
+                        focused ? Color.rgb(64, 67, 82) : PANEL, dp(8))));
                 tile.setOnClickListener(v -> {
                     switch (item[1]) {
                         case "Listas de reprodução": startActivity(new Intent(this, PlaylistActivity.class)); break;
                         case "Conta e dispositivo": showPairingScreen(); break;
                         case "Atualizar agora": checkForUpdates(true); break;
-                        case "Formato de transmissão": showLiveStreamFormatDialog(); break;
+                        case "Formato de transmissão": showLiveStreamFormatPage(); break;
                         case "TV ao vivo": startActivity(new Intent(this, LiveTvActivity.class)); break;
-                        case "Versão da aplicação":
-                            new AlertDialog.Builder(this).setTitle("TugaIPTV")
-                                    .setMessage("Versão " + getAppVersion())
-                                    .setPositiveButton("OK", (d, w) -> d.dismiss()).show(); break;
-                        case "Ajuda e FAQ":
-                            new AlertDialog.Builder(this).setTitle("Ajuda e FAQ")
-                                    .setMessage("Adiciona ou gere as tuas listas em Listas de reprodução.\n\nPara atualizar, escolhe Atualizar agora.\n\nA conta e o código do dispositivo estão em Conta e dispositivo.")
-                                    .setPositiveButton("OK", (d, w) -> d.dismiss()).show(); break;
+                        case "Versão da aplicação": showSettingsInfoPage("Versão da aplicação",
+                                "TugaIPTV\nVersão " + getAppVersion()); break;
+                        case "Ajuda e FAQ": showSettingsInfoPage("Ajuda e FAQ",
+                                "Adiciona ou gere as tuas listas em Listas de reprodução.\n\n"
+                                        + "Para instalar uma versão nova, escolhe Atualizar agora.\n\n"
+                                        + "O endereço e o código do dispositivo estão em Conta e dispositivo."); break;
                     }
                 });
                 LinearLayout.LayoutParams tileParams = new LinearLayout.LayoutParams(0, dp(54), 1);
@@ -879,22 +874,71 @@ public class MainActivity extends Activity {
         setContentView(page);
     }
 
-    private void showLiveStreamFormatDialog() {
-        String[] formats = {"Automático (recomendado)", "HLS", "MPEG-TS"};
-        String current = LiveStreamFormat.selected(this);
-        int selected = LiveStreamFormat.HLS.equals(current) ? 1
-                : LiveStreamFormat.MPEG_TS.equals(current) ? 2 : 0;
-        new AlertDialog.Builder(this)
-                .setTitle("Formato de transmissão")
-                .setSingleChoiceItems(formats, selected, (dialog, which) -> {
-                    LiveStreamFormat.setSelected(this, which == 1 ? LiveStreamFormat.HLS
-                            : which == 2 ? LiveStreamFormat.MPEG_TS : LiveStreamFormat.AUTO);
-                    dialog.dismiss();
-                    Toast.makeText(this, "Formato: " + LiveStreamFormat.label(this)
-                            + ". Aplica-se ao próximo canal.", Toast.LENGTH_LONG).show();
-                })
-                .setNegativeButton("Cancelar", (dialog, which) -> dialog.dismiss())
-                .show();
+    private void showLiveStreamFormatPage() {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(26), dp(18), dp(26), dp(22));
+        TextView description = label("Escolhe como a aplicação pede o vídeo aos canais.\n"
+                + "Automático mantém o endereço original da lista.", 15,
+                Color.rgb(210, 212, 221), false);
+        description.setPadding(dp(4), dp(4), dp(4), dp(14));
+        content.addView(description);
+        String[] values = {LiveStreamFormat.AUTO, LiveStreamFormat.HLS, LiveStreamFormat.MPEG_TS};
+        String[] names = {"Automático (recomendado)", "HLS", "MPEG-TS"};
+        for (int i = 0; i < values.length; i++) {
+            final String value = values[i];
+            boolean selected = value.equals(LiveStreamFormat.selected(this));
+            TextView option = label((selected ? "✓   " : "     ") + names[i], 17,
+                    Color.WHITE, selected);
+            option.setGravity(Gravity.CENTER_VERTICAL);
+            option.setPadding(dp(16), 0, dp(12), 0);
+            option.setBackground(rounded(selected ? Color.rgb(48, 57, 65) : PANEL, dp(12)));
+            option.setFocusable(true);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(58));
+            params.bottomMargin = dp(9);
+            content.addView(option, params);
+            option.setOnClickListener(v -> {
+                LiveStreamFormat.setSelected(this, value);
+                showLiveStreamFormatPage();
+                Toast.makeText(this, "Formato: " + LiveStreamFormat.label(this)
+                        + ". Aplica-se ao próximo canal.", Toast.LENGTH_LONG).show();
+            });
+        }
+        showSettingsSubpage("Formato de transmissão", content);
+    }
+
+    private void showSettingsInfoPage(String title, String message) {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(26), dp(18), dp(26), dp(22));
+        TextView card = label(message, 17, Color.WHITE, false);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        card.setBackground(rounded(PANEL, dp(12)));
+        content.addView(card, new LinearLayout.LayoutParams(-1, -2));
+        showSettingsSubpage(title, content);
+    }
+
+    private void showSettingsSubpage(String titleText, View content) {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(BG);
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(20), 0, dp(20), 0);
+        TextView back = label("‹", 30, Color.WHITE, false);
+        back.setGravity(Gravity.CENTER);
+        back.setBackground(rounded(PANEL, dp(24)));
+        back.setFocusable(true);
+        back.setOnClickListener(v -> showSettings());
+        header.addView(back, new LinearLayout.LayoutParams(dp(42), dp(54)));
+        TextView title = label(titleText, 22, ACCENT, true);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(-2, dp(54));
+        titleParams.leftMargin = dp(10);
+        header.addView(title, titleParams);
+        page.addView(header, new LinearLayout.LayoutParams(-1, dp(58)));
+        page.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        setContentView(page);
     }
 
     private String getAppVersion() {
