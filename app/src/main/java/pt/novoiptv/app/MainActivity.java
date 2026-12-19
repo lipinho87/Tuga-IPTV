@@ -833,7 +833,8 @@ public class MainActivity extends Activity {
         grid.setPadding(dp(26), dp(8), dp(26), dp(22));
         String[][] items = {
                 {"▤", "Listas de reprodução"}, {"⌂", "Conta e dispositivo"}, {"↻", "Atualizar agora"},
-                {"▶", "TV ao vivo"}, {"ⓘ", "Versão da aplicação"}, {"?", "Ajuda e FAQ"}
+                {"⇄", "Formato de transmissão"}, {"▶", "TV ao vivo"}, {"ⓘ", "Versão da aplicação"},
+                {"?", "Ajuda e FAQ"}
         };
         for (int start = 0; start < items.length; start += 3) {
             LinearLayout row = new LinearLayout(this);
@@ -855,6 +856,7 @@ public class MainActivity extends Activity {
                         case "Listas de reprodução": startActivity(new Intent(this, PlaylistActivity.class)); break;
                         case "Conta e dispositivo": showPairingScreen(); break;
                         case "Atualizar agora": checkForUpdates(true); break;
+                        case "Formato de transmissão": showLiveStreamFormatDialog(); break;
                         case "TV ao vivo": startActivity(new Intent(this, LiveTvActivity.class)); break;
                         case "Versão da aplicação":
                             new AlertDialog.Builder(this).setTitle("TugaIPTV")
@@ -875,6 +877,24 @@ public class MainActivity extends Activity {
         scroll.addView(grid);
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(page);
+    }
+
+    private void showLiveStreamFormatDialog() {
+        String[] formats = {"Automático (recomendado)", "HLS", "MPEG-TS"};
+        String current = LiveStreamFormat.selected(this);
+        int selected = LiveStreamFormat.HLS.equals(current) ? 1
+                : LiveStreamFormat.MPEG_TS.equals(current) ? 2 : 0;
+        new AlertDialog.Builder(this)
+                .setTitle("Formato de transmissão")
+                .setSingleChoiceItems(formats, selected, (dialog, which) -> {
+                    LiveStreamFormat.setSelected(this, which == 1 ? LiveStreamFormat.HLS
+                            : which == 2 ? LiveStreamFormat.MPEG_TS : LiveStreamFormat.AUTO);
+                    dialog.dismiss();
+                    Toast.makeText(this, "Formato: " + LiveStreamFormat.label(this)
+                            + ". Aplica-se ao próximo canal.", Toast.LENGTH_LONG).show();
+                })
+                .setNegativeButton("Cancelar", (dialog, which) -> dialog.dismiss())
+                .show();
     }
 
     private String getAppVersion() {

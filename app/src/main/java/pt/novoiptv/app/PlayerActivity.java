@@ -625,7 +625,8 @@ public class PlayerActivity extends Activity {
         QueueItem item = channelQueue.get(index);
         channelName = item.channel.name;
         if (channelLabel != null) channelLabel.setText(channelNumberAndName());
-        playStream(item.channel.name, item.channel.streamUrl, item.channel.headers);
+        playStream(item.channel.name,
+                LiveStreamFormat.apply(this, item.channel.streamUrl), item.channel.headers);
         loadChannelEpg();
         UserMediaStore.addHistory(this, UserMediaStore.channelItem(item.channel));
         refreshFavoriteIcon();

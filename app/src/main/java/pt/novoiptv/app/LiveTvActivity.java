@@ -391,7 +391,8 @@ public class LiveTvActivity extends Activity {
                     }
                 }
             });
-            previewPlayer.setMediaItem(MediaItem.fromUri(selectedChannel.streamUrl));
+            previewPlayer.setMediaItem(MediaItem.fromUri(
+                    LiveStreamFormat.apply(this, selectedChannel.streamUrl)));
             previewPlayer.prepare();
             previewPlayer.play();
         }
