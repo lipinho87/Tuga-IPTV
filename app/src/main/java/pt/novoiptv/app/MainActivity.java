@@ -632,6 +632,7 @@ public class MainActivity extends Activity {
             action.setOnClickListener(v -> {
                 if ("Verificar atualizações".equals(name)) checkForUpdates(true);
                 else if ("Dados do portal".equals(name)) showPairingScreen();
+                else if ("Definições".equals(name)) showSettings();
                 else showSectionMessage(name);
             });
             LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(dp(42), dp(42));
@@ -800,6 +801,32 @@ public class MainActivity extends Activity {
                 .setMessage("Esta área será ligada à lista quando criarmos o respetivo ecrã e a ligação ao website.")
                 .setPositiveButton("OK", (dialog, which) -> dialog.dismiss())
                 .show();
+    }
+
+    private void showSettings() {
+        String[] options = {"Gerir listas de reprodução", "Dados do portal", "Verificar atualizações", "Versão da aplicação"};
+        new AlertDialog.Builder(this)
+                .setTitle("Definições")
+                .setItems(options, (dialog, which) -> {
+                    if (which == 0) startActivity(new Intent(this, PlaylistActivity.class));
+                    else if (which == 1) showPairingScreen();
+                    else if (which == 2) checkForUpdates(true);
+                    else new AlertDialog.Builder(this)
+                            .setTitle("TugaIPTV")
+                            .setMessage("Versão " + getAppVersion())
+                            .setPositiveButton("OK", (infoDialog, result) -> infoDialog.dismiss())
+                            .show();
+                })
+                .setNegativeButton("Fechar", (dialog, which) -> dialog.dismiss())
+                .show();
+    }
+
+    private String getAppVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+            return "desconhecida";
+        }
     }
 
     private void checkForUpdates(boolean manual) {
