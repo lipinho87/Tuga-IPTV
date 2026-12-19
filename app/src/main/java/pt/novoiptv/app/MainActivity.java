@@ -804,21 +804,77 @@ public class MainActivity extends Activity {
     }
 
     private void showSettings() {
-        String[] options = {"Gerir listas de reprodução", "Dados do portal", "Verificar atualizações", "Versão da aplicação"};
-        new AlertDialog.Builder(this)
-                .setTitle("Definições")
-                .setItems(options, (dialog, which) -> {
-                    if (which == 0) startActivity(new Intent(this, PlaylistActivity.class));
-                    else if (which == 1) showPairingScreen();
-                    else if (which == 2) checkForUpdates(true);
-                    else new AlertDialog.Builder(this)
-                            .setTitle("TugaIPTV")
-                            .setMessage("Versão " + getAppVersion())
-                            .setPositiveButton("OK", (infoDialog, result) -> infoDialog.dismiss())
-                            .show();
-                })
-                .setNegativeButton("Fechar", (dialog, which) -> dialog.dismiss())
-                .show();
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(Color.rgb(28, 28, 28));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(20), 0, dp(20), 0);
+        TextView back = label("‹", 34, Color.WHITE, false);
+        back.setGravity(Gravity.CENTER);
+        back.setFocusable(true);
+        back.setOnClickListener(v -> showHomeScreen());
+        header.addView(back, new LinearLayout.LayoutParams(dp(42), dp(54)));
+        TextView title = label("Definições", 22, Color.WHITE, true);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(54));
+        titleParams.leftMargin = dp(8);
+        header.addView(title, titleParams);
+        page.addView(header, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(58)));
+        View divider = new View(this);
+        divider.setBackgroundColor(Color.rgb(85, 85, 85));
+        page.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
+
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        grid.setPadding(dp(26), dp(8), dp(26), dp(22));
+        String[][] items = {
+                {"▤", "Listas de reprodução"}, {"⌂", "Conta e dispositivo"}, {"↻", "Atualizar agora"},
+                {"▶", "TV ao vivo"}, {"ⓘ", "Versão da aplicação"}, {"?", "Ajuda e FAQ"}
+        };
+        for (int start = 0; start < items.length; start += 3) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int column = 0; column < 3 && start + column < items.length; column++) {
+                String[] item = items[start + column];
+                TextView tile = label(item[0] + "   " + item[1], 15, Color.WHITE, false);
+                tile.setGravity(Gravity.CENTER_VERTICAL);
+                tile.setPadding(dp(14), 0, dp(8), 0);
+                tile.setSingleLine(true);
+                tile.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                tile.setBackground(rounded(Color.rgb(16, 16, 16), 2));
+                tile.setFocusable(true);
+                tile.setClickable(true);
+                tile.setOnFocusChangeListener((v, focused) -> tile.setBackground(rounded(
+                        focused ? Color.rgb(55, 55, 55) : Color.rgb(16, 16, 16), 2)));
+                tile.setOnClickListener(v -> {
+                    switch (item[1]) {
+                        case "Listas de reprodução": startActivity(new Intent(this, PlaylistActivity.class)); break;
+                        case "Conta e dispositivo": showPairingScreen(); break;
+                        case "Atualizar agora": checkForUpdates(true); break;
+                        case "TV ao vivo": startActivity(new Intent(this, LiveTvActivity.class)); break;
+                        case "Versão da aplicação":
+                            new AlertDialog.Builder(this).setTitle("TugaIPTV")
+                                    .setMessage("Versão " + getAppVersion())
+                                    .setPositiveButton("OK", (d, w) -> d.dismiss()).show(); break;
+                        case "Ajuda e FAQ":
+                            new AlertDialog.Builder(this).setTitle("Ajuda e FAQ")
+                                    .setMessage("Adiciona ou gere as tuas listas em Listas de reprodução.\n\nPara atualizar, escolhe Atualizar agora.\n\nA conta e o código do dispositivo estão em Conta e dispositivo.")
+                                    .setPositiveButton("OK", (d, w) -> d.dismiss()).show(); break;
+                    }
+                });
+                LinearLayout.LayoutParams tileParams = new LinearLayout.LayoutParams(0, dp(54), 1);
+                tileParams.setMargins(dp(4), dp(4), dp(4), dp(4));
+                row.addView(tile, tileParams);
+            }
+            grid.addView(row, new LinearLayout.LayoutParams(-1, dp(62)));
+        }
+        scroll.addView(grid);
+        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        setContentView(page);
     }
 
     private String getAppVersion() {
