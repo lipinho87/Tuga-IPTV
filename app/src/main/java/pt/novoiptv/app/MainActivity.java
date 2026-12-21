@@ -501,7 +501,7 @@ public class MainActivity extends Activity {
 
     private Button outlineButton(String text) {
         Button button = new Button(this);
-        button.setText(text);
+        button.setText(AppLanguage.text(this, text));
         button.setTextColor(Color.WHITE);
         button.setTextSize(13);
         button.setAllCaps(false);
@@ -516,6 +516,7 @@ public class MainActivity extends Activity {
     }
 
     private TextView label(String value, int sizeSp, int color, boolean bold) {
+        value = AppLanguage.text(this, value);
         TextView text = new TextView(this);
         text.setText(value);
         text.setTextColor(color);
@@ -830,7 +831,8 @@ public class MainActivity extends Activity {
         grid.setPadding(dp(26), dp(8), dp(26), dp(22));
         String[][] items = {
                 {"▤", "Listas de reprodução"}, {"⌂", "Conta e dispositivo"}, {"↻", "Atualizar agora"},
-                {"⇄", "Formato de transmissão"}, {"▶", "TV ao vivo"}, {"ⓘ", "Versão da aplicação"},
+                {"⇄", "Formato de transmissão"}, {"文", "Idioma"}, {"▶", "TV ao vivo"},
+                {"ⓘ", "Versão da aplicação"},
                 {"?", "Ajuda e FAQ"}
         };
         for (int start = 0; start < items.length; start += 3) {
@@ -838,7 +840,8 @@ public class MainActivity extends Activity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             for (int column = 0; column < 3 && start + column < items.length; column++) {
                 String[] item = items[start + column];
-                TextView tile = label(item[0] + "   " + item[1], 15, Color.WHITE, false);
+                TextView tile = label(item[0] + "   " + AppLanguage.text(this, item[1]),
+                        15, Color.WHITE, false);
                 tile.setGravity(Gravity.CENTER_VERTICAL);
                 tile.setPadding(dp(14), 0, dp(8), 0);
                 tile.setSingleLine(true);
@@ -854,6 +857,7 @@ public class MainActivity extends Activity {
                         case "Conta e dispositivo": showPairingScreen(); break;
                         case "Atualizar agora": checkForUpdates(true); break;
                         case "Formato de transmissão": showLiveStreamFormatPage(); break;
+                        case "Idioma": showLanguagePage(); break;
                         case "TV ao vivo": startActivity(new Intent(this, LiveTvActivity.class)); break;
                         case "Versão da aplicação": showSettingsInfoPage("Versão da aplicação",
                                 "TugaIPTV\nVersão " + getAppVersion()); break;
@@ -917,6 +921,38 @@ public class MainActivity extends Activity {
         card.setBackground(rounded(PANEL, dp(12)));
         content.addView(card, new LinearLayout.LayoutParams(-1, -2));
         showSettingsSubpage(title, content);
+    }
+
+    private void showLanguagePage() {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(26), dp(18), dp(26), dp(22));
+        TextView description = label("Escolhe o idioma da aplicação. A alteração aplica-se aos ecrãs da app.",
+                15, Color.rgb(210, 212, 221), false);
+        description.setPadding(dp(4), dp(4), dp(4), dp(14));
+        content.addView(description);
+        String current = AppLanguage.isEnglish(this) ? "en" : "pt";
+        addLanguageOption(content, "pt", "Português", current);
+        addLanguageOption(content, "en", "English", current);
+        showSettingsSubpage("Idioma da aplicação", content);
+    }
+
+    private void addLanguageOption(LinearLayout content, String language, String name, String current) {
+        boolean selected = language.equals(current);
+        TextView option = label((selected ? "✓   " : "     ") + name, 17, Color.WHITE, selected);
+        option.setGravity(Gravity.CENTER_VERTICAL);
+        option.setPadding(dp(16), 0, dp(12), 0);
+        option.setBackground(rounded(selected ? Color.rgb(48, 57, 65) : PANEL, dp(12)));
+        option.setFocusable(true);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(58));
+        params.bottomMargin = dp(9);
+        content.addView(option, params);
+        option.setOnClickListener(v -> {
+            AppLanguage.set(this, language);
+            showSettings();
+            Toast.makeText(this, language.equals("en") ? "Language changed to English."
+                    : "Idioma alterado para Português.", Toast.LENGTH_SHORT).show();
+        });
     }
 
     private void showSettingsSubpage(String titleText, View content) {

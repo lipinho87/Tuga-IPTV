@@ -554,7 +554,7 @@ public class VideoDetailActivity extends Activity {
 
     private TextView label(String value, int sizeSp, int color, boolean bold) {
         TextView text = new TextView(this);
-        text.setText(value);
+        text.setText(AppLanguage.text(this, value));
         text.setTextColor(color);
         text.setTextSize(sizeSp * uiScale);
         if (bold) text.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
