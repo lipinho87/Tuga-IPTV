@@ -35,6 +35,10 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String STATE_HOME_VISIBLE = "main_home_visible";
+    private static final String NOTIFICATION_PREFS = "tugaiptv_notifications";
+    private static final String NOTIFICATION_ITEMS = "items";
+    private static final String PENDING_UPDATE_VERSION = "pending_update_version";
+    private static final int INSTALL_REQUEST_CODE = 8142;
     private static final int BG = Color.rgb(17, 18, 22);
     private static final int PANEL = Color.rgb(57, 58, 64);
     private static final int MUTED = Color.rgb(185, 186, 192);
@@ -404,6 +408,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (trialInfo != null) refreshTrialStatus();
+        confirmCompletedUpdate();
         if (pendingInstallApk != null) {
             File apk = pendingInstallApk;
             pendingInstallApk = null;
@@ -620,7 +625,7 @@ public class MainActivity extends Activity {
         brandNameParams.leftMargin = dp(8);
         header.addView(logo, brandNameParams);
 
-        String[] toolbarIcons = {"♟", "⌂", "↻", "⚙", "⏻"};
+        String[] toolbarIcons = {"🔔", "⌂", "↻", "⚙", "⏻"};
         String[] toolbarNames = {"Notificações", "Dados do portal", "Verificar atualizações", "Definições", "Sair"};
         for (int i = 0; i < toolbarIcons.length; i++) {
             TextView action = label(toolbarIcons[i], 22, Color.WHITE, true);
@@ -629,11 +634,13 @@ public class MainActivity extends Activity {
             action.setFocusable(true);
             action.setClickable(true);
             String name = toolbarNames[i];
-            action.setContentDescription(name);
+            action.setContentDescription(AppLanguage.text(this, name));
             action.setOnClickListener(v -> {
-                if ("Verificar atualizações".equals(name)) checkForUpdates(true);
+                if ("Notificações".equals(name)) showNotifications();
+                else if ("Verificar atualizações".equals(name)) checkForUpdates(true);
                 else if ("Dados do portal".equals(name)) showPairingScreen();
                 else if ("Definições".equals(name)) showSettings();
+                else if ("Sair".equals(name)) confirmExit();
                 else showSectionMessage(name);
             });
             LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(dp(42), dp(42));
@@ -802,6 +809,91 @@ public class MainActivity extends Activity {
                 .setMessage("Esta área será ligada à lista quando criarmos o respetivo ecrã e a ligação ao website.")
                 .setPositiveButton("OK", (dialog, which) -> dialog.dismiss())
                 .show();
+    }
+
+    private void confirmExit() {
+        new AlertDialog.Builder(this)
+                .setTitle(AppLanguage.text(this, "Sair"))
+                .setMessage(AppLanguage.text(this, "Desejas sair da aplicação?"))
+                .setPositiveButton(AppLanguage.text(this, "Sim"), (dialog, which) -> finish())
+                .setNegativeButton(AppLanguage.text(this, "Não"), (dialog, which) -> dialog.dismiss())
+                .show();
+    }
+
+    private void showNotifications() {
+        JSONArray loadedItems;
+        try {
+            loadedItems = new JSONArray(getSharedPreferences(NOTIFICATION_PREFS, MODE_PRIVATE)
+                    .getString(NOTIFICATION_ITEMS, "[]"));
+        } catch (JSONException ignored) {
+            loadedItems = new JSONArray();
+        }
+        final JSONArray items = loadedItems;
+        if (items.length() == 0) {
+            new AlertDialog.Builder(this)
+                    .setTitle(AppLanguage.text(this, "Notificações"))
+                    .setMessage(AppLanguage.text(this, "Sem notificações."))
+                    .setPositiveButton(AppLanguage.text(this, "OK"), (dialog, which) -> dialog.dismiss())
+                    .show();
+            return;
+        }
+        String[] entries = new String[items.length()];
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null) {
+                entries[i] = "";
+                continue;
+            }
+            entries[i] = item.optString("title") + "\n" + item.optString("message");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(AppLanguage.text(this, "Notificações"))
+                .setItems(entries, (dialog, which) -> {
+                    JSONObject item = items.optJSONObject(which);
+                    if (item != null && item.optBoolean("has_update")) checkForUpdates(true);
+                })
+                .setNeutralButton(AppLanguage.text(this, "Limpar notificações"),
+                        (dialog, which) -> getSharedPreferences(NOTIFICATION_PREFS, MODE_PRIVATE)
+                                .edit().remove(NOTIFICATION_ITEMS).remove("last_notified_version").apply())
+                .setNegativeButton(AppLanguage.text(this, "Fechar"), (dialog, which) -> dialog.dismiss())
+                .show();
+    }
+
+    private void addNotification(String title, String message, boolean hasUpdate) {
+        android.content.SharedPreferences prefs = getSharedPreferences(NOTIFICATION_PREFS, MODE_PRIVATE);
+        if (hasUpdate) {
+            String version = title.substring(title.lastIndexOf(' ') + 1);
+            if (version.equals(prefs.getString("last_notified_version", ""))) return;
+            prefs.edit().putString("last_notified_version", version).apply();
+        }
+        JSONArray current;
+        try { current = new JSONArray(prefs.getString(NOTIFICATION_ITEMS, "[]")); }
+        catch (JSONException ignored) { current = new JSONArray(); }
+        JSONArray updated = new JSONArray();
+        JSONObject entry = new JSONObject();
+        try {
+            entry.put("title", title);
+            entry.put("message", message);
+            entry.put("has_update", hasUpdate);
+            entry.put("created_at", System.currentTimeMillis());
+            updated.put(entry);
+            for (int i = 0; i < current.length() && updated.length() < 30; i++) {
+                JSONObject old = current.optJSONObject(i);
+                if (old != null) updated.put(old);
+            }
+        } catch (JSONException ignored) { return; }
+        prefs.edit().putString(NOTIFICATION_ITEMS, updated.toString()).apply();
+    }
+
+    private void confirmCompletedUpdate() {
+        android.content.SharedPreferences prefs = getSharedPreferences(NOTIFICATION_PREFS, MODE_PRIVATE);
+        String expected = prefs.getString(PENDING_UPDATE_VERSION, "");
+        if (expected.isEmpty() || !expected.equals(BuildConfig.VERSION_NAME)) return;
+        prefs.edit().remove(PENDING_UPDATE_VERSION).apply();
+        addNotification(AppLanguage.text(this, "Instalação completa"),
+                AppLanguage.text(this, "A versão ") + expected
+                        + AppLanguage.text(this, " foi instalada com sucesso."), false);
+        Toast.makeText(this, AppLanguage.text(this, "Instalação completa"), Toast.LENGTH_LONG).show();
     }
 
     private void showSettings() {
@@ -1015,6 +1107,9 @@ public class MainActivity extends Activity {
             if (notes.length() > 1800) notes = notes.substring(0, 1800) + "…";
             String message = "Versão " + update.version + " disponível.\n\n"
                     + update.title + "\n\nAtualizações:\n" + notes;
+            addNotification(AppLanguage.text(this, "Nova versão disponível: ") + update.version,
+                    AppLanguage.text(this, "Versão ") + update.version + " disponível. "
+                            + update.title, true);
             new AlertDialog.Builder(this)
                     .setTitle("Nova versão disponível")
                     .setMessage(message)
@@ -1025,6 +1120,8 @@ public class MainActivity extends Activity {
     }
 
     private void downloadUpdate(AppUpdateManager.Update update) {
+        getSharedPreferences(NOTIFICATION_PREFS, MODE_PRIVATE).edit()
+                .putString(PENDING_UPDATE_VERSION, update.version).apply();
         android.app.ProgressDialog progress = new android.app.ProgressDialog(this);
         progress.setMessage("A descarregar a versão " + update.version + "…");
         progress.setCancelable(false);
@@ -1032,6 +1129,8 @@ public class MainActivity extends Activity {
         AppUpdateManager.download(this, update.downloadUrl, (apk, error) -> {
             if (progress.isShowing()) progress.dismiss();
             if (error != null || apk == null) {
+                getSharedPreferences(NOTIFICATION_PREFS, MODE_PRIVATE).edit()
+                        .remove(PENDING_UPDATE_VERSION).apply();
                 showUpdateError(error == null ? "Não foi possível descarregar o APK." : error);
                 return;
             }
@@ -1057,9 +1156,23 @@ public class MainActivity extends Activity {
             Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE);
             install.setData(uri);
             install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(install);
+            startActivityForResult(install, INSTALL_REQUEST_CODE);
         } catch (Exception exception) {
             showUpdateError("Não foi possível abrir o instalador do Android.");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != INSTALL_REQUEST_CODE) return;
+        String expected = getSharedPreferences(NOTIFICATION_PREFS, MODE_PRIVATE)
+                .getString(PENDING_UPDATE_VERSION, "");
+        if (!expected.isEmpty() && expected.equals(BuildConfig.VERSION_NAME)) {
+            confirmCompletedUpdate();
+        } else if (resultCode != RESULT_OK) {
+            getSharedPreferences(NOTIFICATION_PREFS, MODE_PRIVATE).edit()
+                    .remove(PENDING_UPDATE_VERSION).apply();
         }
     }
 
