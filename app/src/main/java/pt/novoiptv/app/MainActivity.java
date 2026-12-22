@@ -12,11 +12,15 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -73,25 +77,41 @@ public class MainActivity extends Activity {
         }, 3000);
     }
 
+    private LinearLayout brandLockup(int textSize, int iconSize) {
+        LinearLayout brand = new LinearLayout(this);
+        brand.setOrientation(LinearLayout.HORIZONTAL);
+        brand.setGravity(Gravity.CENTER);
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.tuga_iptv_mark);
+        mark.setContentDescription("Logótipo TugaIPTV");
+        mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        brand.addView(mark, new LinearLayout.LayoutParams(dp(iconSize), dp(iconSize)));
+
+        TextView name = new TextView(this);
+        SpannableString coloredName = new SpannableString("TugaIPTV");
+        coloredName.setSpan(new ForegroundColorSpan(Color.rgb(235, 65, 75)), 0, 4,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        coloredName.setSpan(new ForegroundColorSpan(ACCENT), 4, 8,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        name.setText(coloredName);
+        name.setTextSize(textSize * uiScale);
+        name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        name.setLetterSpacing(0.06f);
+        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        nameParams.leftMargin = dp(8);
+        brand.addView(name, nameParams);
+        return brand;
+    }
+
     private void showSplashScreen() {
         LinearLayout splash = new LinearLayout(this);
         splash.setOrientation(LinearLayout.VERTICAL);
         splash.setGravity(Gravity.CENTER);
         splash.setBackgroundColor(BG);
 
-        ImageView brandMark = new ImageView(this);
-        brandMark.setImageResource(R.drawable.tuga_iptv_mark);
-        brandMark.setContentDescription("Logótipo TugaIPTV");
-        brandMark.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        splash.addView(brandMark, new LinearLayout.LayoutParams(dp(132), dp(132)));
-
-        TextView brandName = label("TugaIPTV", 30, Color.WHITE, true);
-        brandName.setLetterSpacing(0.08f);
-        brandName.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        nameParams.topMargin = dp(18);
-        splash.addView(brandName, nameParams);
+        splash.addView(brandLockup(30, 72), new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(82)));
 
         android.widget.ProgressBar progress = new android.widget.ProgressBar(this);
         progress.setIndeterminate(true);
@@ -121,21 +141,15 @@ public class MainActivity extends Activity {
         page.setPadding(dp(44), dp(28), dp(44), dp(26));
         page.setBackgroundColor(BG);
 
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView brandMark = new ImageView(this);
-        brandMark.setImageResource(R.drawable.tuga_iptv_mark);
-        brandMark.setContentDescription("Logótipo TugaIPTV");
-        header.addView(brandMark, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        TextView logo = label("TugaIPTV", 18, Color.WHITE, true);
-        logo.setLetterSpacing(0.08f);
-        LinearLayout.LayoutParams brandNameParams = new LinearLayout.LayoutParams(0, dp(52), 1);
-        brandNameParams.leftMargin = dp(10);
-        header.addView(logo, brandNameParams);
+        FrameLayout header = new FrameLayout(this);
+        header.addView(brandLockup(18, 42), new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, dp(52), Gravity.CENTER));
         TextView online = label("●", 16, ACCENT, true);
         online.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        header.addView(online, new LinearLayout.LayoutParams(dp(42), dp(52)));
-        page.addView(header);
+        FrameLayout.LayoutParams onlineParams = new FrameLayout.LayoutParams(dp(42), dp(52),
+                Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        header.addView(online, onlineParams);
+        page.addView(header, new LinearLayout.LayoutParams(-1, dp(52)));
 
         trialInfo = label("A consultar o período de teste…", 16, Color.WHITE, true);
         trialInfo.setPadding(dp(16), dp(12), dp(16), dp(12));
@@ -613,17 +627,14 @@ public class MainActivity extends Activity {
         page.setPadding(dp(28), dp(16), dp(28), dp(14));
         page.setBackgroundColor(homeBg);
 
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView brandMark = new ImageView(this);
-        brandMark.setImageResource(R.drawable.tuga_iptv_mark);
-        brandMark.setContentDescription("Logótipo TugaIPTV");
-        header.addView(brandMark, new LinearLayout.LayoutParams(dp(40), dp(40)));
-        TextView logo = label("TugaIPTV", 18, Color.WHITE, true);
-        logo.setLetterSpacing(0.08f);
-        LinearLayout.LayoutParams brandNameParams = new LinearLayout.LayoutParams(0, dp(44), 1);
-        brandNameParams.leftMargin = dp(8);
-        header.addView(logo, brandNameParams);
+        FrameLayout header = new FrameLayout(this);
+        header.addView(brandLockup(18, 38), new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, dp(44), Gravity.CENTER));
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
+        FrameLayout.LayoutParams actionsParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, dp(44), Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        header.addView(actions, actionsParams);
 
         String[] toolbarNames = {"Notificações", "Dados do portal", "Verificar atualizações", "Definições", "Sair"};
         String[] toolbarLabels = {"Notificações", "Portal", "Atualizar", "Definições", "Sair"};
@@ -649,14 +660,14 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, dp(38));
             actionParams.leftMargin = dp(7);
-            header.addView(action, actionParams);
+            actions.addView(action, actionParams);
         }
         TextView online = label("●", 12, ACCENT, true);
         online.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams onlineParams = new LinearLayout.LayoutParams(dp(18), dp(42));
         onlineParams.leftMargin = dp(4);
-        header.addView(online, onlineParams);
-        page.addView(header);
+        actions.addView(online, onlineParams);
+        page.addView(header, new LinearLayout.LayoutParams(-1, dp(44)));
 
         TextView licenseStatus = label(licenseStatusMessage(), 13, Color.WHITE, true);
         licenseStatus.setPadding(dp(13), dp(7), dp(13), dp(7));
