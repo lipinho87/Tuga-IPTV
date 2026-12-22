@@ -51,6 +51,7 @@ public class PlayerActivity extends Activity {
     public static final String EXTRA_STREAM_HEADERS = "stream_headers";
     public static final String EXTRA_EPISODE_CODE = "episode_code";
     public static final String EXTRA_EPISODE_TITLE = "episode_title";
+    public static final String EXTRA_MEDIA_KIND = "media_kind";
 
     private static final class QueueItem {
         final IptvPlaylistLoader.Channel channel;
@@ -179,6 +180,12 @@ public class PlayerActivity extends Activity {
                 .setPrioritizeTimeOverSizeThresholdsForStreaming(true)
                 .build();
         player = new ExoPlayer.Builder(this).setLoadControl(loadControl).build();
+        if ("vod".equals(getIntent().getStringExtra(EXTRA_MEDIA_KIND))) {
+            String subtitleLanguage = AppLanguage.isEnglish(this) ? "en" : "pt";
+            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                    .setPreferredTextLanguage(subtitleLanguage)
+                    .build());
+        }
         playerView.setPlayer(player);
         player.addListener(new androidx.media3.common.Player.Listener() {
             @Override public void onPlaybackStateChanged(int playbackState) {
