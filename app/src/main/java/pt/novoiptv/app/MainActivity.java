@@ -625,16 +625,19 @@ public class MainActivity extends Activity {
         brandNameParams.leftMargin = dp(8);
         header.addView(logo, brandNameParams);
 
-        String[] toolbarIcons = {"🔔", "⌂", "↻", "⚙", "⏻"};
         String[] toolbarNames = {"Notificações", "Dados do portal", "Verificar atualizações", "Definições", "Sair"};
-        for (int i = 0; i < toolbarIcons.length; i++) {
-            TextView action = label(toolbarIcons[i], 22, Color.WHITE, true);
+        String[] toolbarLabels = {"Notificações", "Portal", "Atualizar", "Definições", "Sair"};
+        for (int i = 0; i < toolbarNames.length; i++) {
+            TextView action = label(toolbarLabels[i], 11, Color.WHITE, true);
             action.setGravity(Gravity.CENTER);
+            action.setPadding(dp(10), 0, dp(10), 0);
             action.setBackground(rounded(Color.rgb(47, 49, 62), dp(24)));
             action.setFocusable(true);
             action.setClickable(true);
             String name = toolbarNames[i];
             action.setContentDescription(AppLanguage.text(this, name));
+            action.setOnFocusChangeListener((view, focused) -> action.setBackground(rounded(
+                    focused ? Color.rgb(64, 67, 82) : Color.rgb(47, 49, 62), dp(24))));
             action.setOnClickListener(v -> {
                 if ("Notificações".equals(name)) showNotifications();
                 else if ("Verificar atualizações".equals(name)) checkForUpdates(true);
@@ -643,7 +646,8 @@ public class MainActivity extends Activity {
                 else if ("Sair".equals(name)) confirmExit();
                 else showSectionMessage(name);
             });
-            LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(dp(42), dp(42));
+            LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(38));
             actionParams.leftMargin = dp(7);
             header.addView(action, actionParams);
         }

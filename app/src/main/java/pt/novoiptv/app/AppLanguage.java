@@ -29,6 +29,7 @@ final class AppLanguage {
         add("Sair", "Exit"); add("Desejas sair da aplicação?", "Do you want to exit the app?");
         add("Sim", "Yes"); add("Não", "No");
         add("Notificações", "Notifications"); add("Sem notificações.", "No notifications.");
+        add("Portal", "Portal"); add("Atualizar", "Update");
         add("Limpar notificações", "Clear notifications"); add("Nova versão disponível", "New version available");
         add("Instalação completa", "Installation complete");
         add("A versão ", "Version "); add(" foi instalada com sucesso.", " was installed successfully.");
