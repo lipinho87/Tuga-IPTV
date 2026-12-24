@@ -265,7 +265,9 @@ async function deviceCheck(request, env) {
   if (!limited.allowed) return jsonResponse(request, 429, { error: 'Demasiadas verificações. Tenta novamente mais tarde.' });
 
   const now = Date.now();
-  const legacyTrialStartedAt = await verifiedLegacyTrialStart(env, data, now);
+  const portal = await verifiedPortalDevice(env, data);
+  const portalTrialStart = Number(portal?.trial_started_at);
+  const legacyTrialStartedAt = portalTrialStart > 0 && portalTrialStart <= now ? portalTrialStart : 0;
   let device = await env.DB.prepare('SELECT * FROM devices WHERE device_id = ?').bind(deviceId).first();
   if (!device) {
     const id = bytesToHex(randomBytes(16));
@@ -300,6 +302,12 @@ async function deviceCheck(request, env) {
     }
   }
 
+  // Checkout grants the trial days the portal still shows, so it must not show more than the device has.
+  if (portal) {
+    await env.DB.prepare('UPDATE portal_devices SET trial_started_at = ? WHERE mac = ? AND trial_started_at > ?')
+      .bind(device.trial_started_at, portal.mac, device.trial_started_at).run();
+  }
+
   let license = null;
   if (device.license_id) {
     license = await env.DB.prepare('SELECT id, status, expires_at FROM licenses WHERE id = ?')
@@ -308,30 +316,39 @@ async function deviceCheck(request, env) {
   const trialExpiresAt = Number(device.trial_started_at) + TRIAL_LENGTH_MS;
   const licenseActive = license && license.status === 'active'
     && (!license.expires_at || Number(license.expires_at) > now);
-  const trialActive = !license && device.status === 'active' && now < trialExpiresAt;
-  const active = device.status === 'active' && (Boolean(licenseActive) || trialActive);
+  const subscribed = !licenseActive && hasSubscription(portal, now);
+  const trialActive = !license && !subscribed && device.status === 'active' && now < trialExpiresAt;
+  const active = device.status === 'active' && (Boolean(licenseActive) || subscribed || trialActive);
   const payload = {
     device_id: deviceId,
     status: active ? 'active' : 'inactive',
-    expires_at: licenseActive ? (license.expires_at || null) : trialExpiresAt,
+    expires_at: licenseActive ? (license.expires_at || null) : subscribed ? null : trialExpiresAt,
     trial: Boolean(trialActive),
     server_time: now,
   };
   return signedLicenseResponse(request, env, payload);
 }
 
-async function verifiedLegacyTrialStart(env, data, now) {
+async function verifiedPortalDevice(env, data) {
   const mac = normalizeMac(data.legacy_mac);
   const key = String(data.legacy_key || '').trim();
-  if (!mac || !/^\d{6}$/.test(key)) return 0;
-  const legacy = await env.DB.prepare(
-    'SELECT key_salt, key_hash, trial_started_at FROM portal_devices WHERE mac = ?',
-  ).bind(mac).first();
-  if (!legacy) return 0;
-  const suppliedHash = await hashDeviceKey(env.TUGA_ENCRYPTION_KEY, mac, key, toBytes(legacy.key_salt));
-  if (!constantTimeEqual(toBytes(legacy.key_hash), suppliedHash)) return 0;
-  const startedAt = Number(legacy.trial_started_at);
-  return Number.isFinite(startedAt) && startedAt > 0 && startedAt <= now ? startedAt : 0;
+  if (!mac || !/^\d{6}$/.test(key)) return null;
+  const portal = await env.DB.prepare(`SELECT mac, key_salt, key_hash, trial_started_at,
+    subscription_status, subscription_period_end FROM portal_devices WHERE mac = ?`).bind(mac).first();
+  if (!portal) return null;
+  const suppliedHash = await hashDeviceKey(env.TUGA_ENCRYPTION_KEY, mac, key, toBytes(portal.key_salt));
+  return constantTimeEqual(toBytes(portal.key_hash), suppliedHash) ? portal : null;
+}
+
+function isPaidStatus(status) {
+  return ['active', 'trialing'].includes(String(status || '').toLowerCase());
+}
+
+function hasSubscription(portal, now) {
+  if (!portal) return false;
+  return isPaidStatus(portal.subscription_status)
+    || (String(portal.subscription_status || '').toLowerCase() === 'canceled'
+      && Number(portal.subscription_period_end || 0) > now);
 }
 
 async function deviceActivate(request, env) {
@@ -544,8 +561,7 @@ async function accessForMac(db, mac) {
   const trialStartedAt = Number(device.trial_started_at || now);
   const trialEndsAt = trialStartedAt + TRIAL_LENGTH_MS;
   const subscriptionStatus = String(device.subscription_status || '').toLowerCase();
-  const subscribed = ['active', 'trialing'].includes(subscriptionStatus)
-    || (subscriptionStatus === 'canceled' && Number(device.subscription_period_end || 0) > now);
+  const subscribed = hasSubscription(device, now);
   const trialActive = now < trialEndsAt;
   return {
     allowed: subscribed || trialActive,
@@ -654,8 +670,25 @@ async function stripeWebhook(request, env) {
 
   const customerId = typeof object.customer === 'string' ? object.customer : object.customer?.id || '';
   const subscriptionId = subscription ? object.id : (typeof object.subscription === 'string' ? object.subscription : object.subscription?.id || '');
-  const status = checkout ? 'trialing' : (event.type === 'customer.subscription.deleted' ? 'canceled' : String(object.status || ''));
-  const periodEnd = Number(object.current_period_end || 0) * 1000;
+  let status = checkout ? 'trialing' : (event.type === 'customer.subscription.deleted' ? 'canceled' : String(object.status || ''));
+  // Newer Stripe API versions report the period on the subscription item.
+  let periodEnd = Number(object.current_period_end || object.items?.data?.[0]?.current_period_end || 0) * 1000;
+  const current = await env.DB.prepare(`SELECT stripe_subscription_id, subscription_status, subscription_period_end
+    FROM portal_devices WHERE mac = ?`).bind(mac).first();
+  const sameSubscription = current?.stripe_subscription_id === subscriptionId;
+  // Stripe does not guarantee event order: a late event
+  // must not revoke a subscription that is paid, nor revive one that has ended.
+  const lateFailure = isPaidStatus(current?.subscription_status) && !isPaidStatus(status)
+    && (!sameSubscription || status === 'incomplete');
+  const lateSuccess = sameSubscription && current.subscription_status === 'canceled' && isPaidStatus(status);
+  if (!checkout && (lateFailure || lateSuccess)) {
+    return jsonResponse(request, 200, { received: true, ignored: true });
+  }
+  // The subscription's own events are more precise than the completed checkout.
+  if (checkout && sameSubscription && current.subscription_status && current.subscription_status !== 'incomplete') {
+    status = current.subscription_status;
+    periodEnd = Number(current.subscription_period_end || 0);
+  }
   await env.DB.prepare(`UPDATE portal_devices SET
       stripe_customer_id = COALESCE(NULLIF(?, ''), stripe_customer_id),
       stripe_subscription_id = COALESCE(NULLIF(?, ''), stripe_subscription_id),

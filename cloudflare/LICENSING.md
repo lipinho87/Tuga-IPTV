@@ -16,7 +16,7 @@ O código de ativação tem entropia aleatória e não é guardado em texto simp
 
 ## Endpoints
 
-- `POST /api/device/check` com `{ "device_id": "<uuid-v4>" }`: regista o dispositivo na primeira chamada e devolve estado/expiração dentro de um envelope assinado RSA-SHA256. Se a instalação tiver um dispositivo de portal legado autenticado, usa a data de início desse trial para não reiniciar a contagem.
+- `POST /api/device/check` com `{ "device_id": "<uuid-v4>" }`: regista o dispositivo na primeira chamada e devolve estado/expiração dentro de um envelope assinado RSA-SHA256. Se a instalação tiver um dispositivo de portal legado autenticado, usa a data de início desse trial para não reiniciar a contagem e aceita a subscrição Stripe desse MAC como licença ativa.
 - `POST /api/device/activate` com `{ "device_id": "<uuid-v4>", "activation_code": "TUGA-..." }`: valida o código e associa a licença ao dispositivo. Reintroduzir o código num dispositivo novo transfere a licença e bloqueia o anterior.
 - `PUT /api/playlists/:id`: atualiza uma lista guardada no portal. Pode alterar o nome e mudar entre M3U e Xtream; as novas credenciais são novamente cifradas antes de serem guardadas.
 - `POST /api/admin/login` com `{ "password": "..." }`: inicia sessão administrativa assinada, válida por oito horas.

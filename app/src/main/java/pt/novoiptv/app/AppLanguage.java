@@ -39,7 +39,7 @@ final class AppLanguage {
         add("Trial gratuito de 10 dias; depois, 4,99 €/mês. Copia o ID ou introduz um código de ativação.",
                 "10-day free trial; then €4.99/month. Copy the ID or enter an activation code.");
         add("Ativar com código", "Activate with code"); add("Verificar licença", "Check license");
-        add("Dispositivo ativado.", "Device activated.");
+        add("Dispositivo ativado.", "Device activated."); add("Para assinar no portal: MAC ", "To subscribe on the portal: MAC "); add("Abrir portal", "Open portal");
         add("Adiciona a tua primeira lista", "Add your first playlist");
         add("Acede ao website de gestão e introduz os dados abaixo para associares a tua lista.",
                 "Open the management website and enter the details below to link your playlist.");

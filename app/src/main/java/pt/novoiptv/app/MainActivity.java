@@ -62,6 +62,9 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         TugaServiceClient.ensureTrialStart(this);
+        // The licence check sends both, to find the subscription paid on the portal.
+        appMacAddress();
+        deviceKey();
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
                 WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().getDecorView().setSystemUiVisibility(
@@ -357,6 +360,15 @@ public class MainActivity extends Activity {
         idNoteParams.topMargin = dp(5);
         page.addView(idNote, idNoteParams);
 
+        TextView portalNote = label("Para assinar no portal: MAC " + appMacAddress() + " · Chave " + deviceKey(),
+                14, Color.rgb(245, 176, 75), true);
+        portalNote.setGravity(Gravity.CENTER);
+        portalNote.setTextIsSelectable(true);
+        LinearLayout.LayoutParams portalNoteParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        portalNoteParams.topMargin = dp(6);
+        page.addView(portalNote, portalNoteParams);
+
         EditText codeInput = new EditText(this);
         codeInput.setSingleLine(true);
         codeInput.setTextColor(Color.WHITE);
@@ -388,6 +400,15 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams retryParams = new LinearLayout.LayoutParams(dp(190), dp(48));
         retryParams.leftMargin = dp(12);
         actions.addView(retry, retryParams);
+        Button portal = outlineButton("Abrir portal");
+        LinearLayout.LayoutParams portalParams = new LinearLayout.LayoutParams(dp(160), dp(48));
+        portalParams.leftMargin = dp(12);
+        actions.addView(portal, portalParams);
+        portal.setOnClickListener(v -> {
+            String url = TugaServiceClient.baseUrl(this);
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+            catch (Exception error) { status.setText("Abre no telemóvel ou computador: " + url); }
+        });
         LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
         page.addView(actions, actionsParams);
@@ -416,6 +437,11 @@ public class MainActivity extends Activity {
         retry.setOnClickListener(v -> checkDeviceLicense());
         setContentView(page);
         activate.requestFocus();
+        // Registers the MAC on the portal, so that it can be used there to subscribe, and then
+        // lets the server align the portal's trial with this device's.
+        TugaServiceClient.accessStatus(this, (access, error) -> {
+            if (access != null) DeviceLicenseClient.check(this, (result, expiration, trial, offline, checkError) -> { });
+        });
     }
 
     @Override
