@@ -89,13 +89,13 @@ public class MainActivity extends Activity {
 
         TextView name = new TextView(this);
         SpannableString coloredName = new SpannableString("TugaIPTV");
-        coloredName.setSpan(new ForegroundColorSpan(Color.rgb(235, 65, 75)), 0, 4,
+        coloredName.setSpan(new ForegroundColorSpan(Color.rgb(255, 75, 85)), 0, 4,
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        coloredName.setSpan(new ForegroundColorSpan(ACCENT), 4, 8,
+        coloredName.setSpan(new ForegroundColorSpan(Color.rgb(52, 229, 173)), 4, 8,
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         name.setText(coloredName);
         name.setTextSize(textSize * uiScale);
-        name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        name.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
         name.setLetterSpacing(0.06f);
         LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -110,8 +110,8 @@ public class MainActivity extends Activity {
         splash.setGravity(Gravity.CENTER);
         splash.setBackgroundColor(BG);
 
-        splash.addView(brandLockup(30, 72), new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(82)));
+        splash.addView(brandLockup(44, 112), new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(124)));
 
         android.widget.ProgressBar progress = new android.widget.ProgressBar(this);
         progress.setIndeterminate(true);
@@ -628,8 +628,8 @@ public class MainActivity extends Activity {
         page.setBackgroundColor(homeBg);
 
         FrameLayout header = new FrameLayout(this);
-        header.addView(brandLockup(18, 38), new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, dp(44), Gravity.CENTER));
+        header.addView(brandLockup(25, 54), new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, dp(60), Gravity.START | Gravity.CENTER_VERTICAL));
         LinearLayout actions = new LinearLayout(this);
         actions.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
         FrameLayout.LayoutParams actionsParams = new FrameLayout.LayoutParams(
@@ -667,7 +667,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams onlineParams = new LinearLayout.LayoutParams(dp(18), dp(42));
         onlineParams.leftMargin = dp(4);
         actions.addView(online, onlineParams);
-        page.addView(header, new LinearLayout.LayoutParams(-1, dp(44)));
+        page.addView(header, new LinearLayout.LayoutParams(-1, dp(60)));
 
         TextView licenseStatus = label(licenseStatusMessage(), 13, Color.WHITE, true);
         licenseStatus.setPadding(dp(13), dp(7), dp(13), dp(7));
