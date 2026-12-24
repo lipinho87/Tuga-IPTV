@@ -8,6 +8,8 @@ const { gunzipSync } = require('node:zlib');
 const { createLicenseClient } = require('./license.cjs');
 const { TrackProbe } = require('./tracks.cjs');
 const { DolbyDecoder } = require('./dolby.cjs');
+const { createUpdater } = require('./updates.cjs');
+const { updateFeed } = require('./package.json');
 
 const DEFAULT_SERVICE_URL = 'https://tugaiptv-portal.tugaiptv.workers.dev';
 let mainWindow;
@@ -284,7 +286,30 @@ function createWindow() {
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
+// Uma só janela: duas cópias a gravar as mesmas definições apagavam alterações uma da outra.
+const onlyInstance = app.requestSingleInstanceLock();
+if (!onlyInstance) app.quit();
+app.on('second-instance', () => {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+});
+
 app.whenReady().then(() => {
+  if (!onlyInstance) return;
+  const updater = createUpdater({ version: app.getVersion(), directory: path.join(app.getPath('userData'), 'updates'), feed: (!app.isPackaged && process.env.TUGA_UPDATE_FEED) || updateFeed });
+  updater.clean(); // instalador da atualização anterior
+  ipcMain.handle('update:check', () => updater.check().then(update => ({ update }), error => ({ error: error.message })));
+  ipcMain.handle('update:install', async event => {
+    try {
+      await updater.download(progress => { if (!event.sender.isDestroyed()) event.sender.send('update:progress', progress); });
+      await updater.install();
+    } catch (error) {
+      return { error: error.message };
+    }
+    setTimeout(() => app.quit(), 300);
+    return {};
+  });
   const license = createLicenseClient({
     file: path.join(app.getPath('userData'), 'license.json'),
     // Chave de teste: só é aceite em desenvolvimento, nunca no executável distribuído.

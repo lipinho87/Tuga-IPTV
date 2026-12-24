@@ -414,7 +414,7 @@ function showSettings() {
   const items = [
     ['▤', 'Listas de reprodução', () => showPlaylists(showSettings)],
     ['⌂', 'Conta e dispositivo', showPairing],
-    ['↻', 'Atualizar agora', showUpdate],
+    ['↻', 'Atualizar agora', () => checkForUpdates(true)],
     ['⇄', 'Formato de transmissão', showStreamFormat],
     ['文', 'Idioma', showLanguage],
     ['▶', 'TV ao vivo', showLive],
@@ -428,11 +428,6 @@ function showSettings() {
 
 const settingsSubpage = (title, html) => openPage('settings', 'settings-page', `${pageHeader(title)}<section class="settings-content">${html}</section>`, showSettings);
 const showSettingsInfo = (title, message) => settingsSubpage(title, `<div class="settings-card">${esc(message)}</div>`);
-
-async function showUpdate() {
-  const version = await window.tuga.version();
-  showSettingsInfo('Atualizar agora', `TugaIPTV para Windows, versão ${version}.\n\nAs atualizações automáticas ainda não estão disponíveis no Windows. Para atualizar, substitui o ficheiro da aplicação pela versão nova.`);
-}
 
 function settingsOptions(title, description, options, selected, choose) {
   settingsSubpage(title, `<p>${esc(description)}</p>${options.map(([value, name]) => `<button class="settings-option ${value === selected ? 'selected' : ''}" data-value="${value}"><span>${value === selected ? '✓' : ''}</span><b>${name}</b></button>`).join('')}`);

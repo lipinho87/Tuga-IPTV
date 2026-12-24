@@ -287,3 +287,4 @@ body:has(.loading-page) .toast{bottom:5vh}
 .loading-box small{color:#9b9eab;font-size:calc(11*var(--dp))}#loading-size{min-height:calc(15*var(--dp));margin-top:calc(3*var(--dp))}
 .loading-bar{width:100%;height:calc(7*var(--dp));margin:calc(6*var(--dp)) 0 calc(12*var(--dp));border-radius:calc(4*var(--dp));background:#363948;overflow:hidden}
 .loading-bar i{display:block;width:0;height:100%;border-radius:inherit;background:var(--gold);transition:width .25s}
+.update-dialog .modal-text{max-height:50vh;overflow-y:auto}.update-dialog .loading-bar{height:8px;margin:6px 0}

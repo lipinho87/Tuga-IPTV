@@ -246,9 +246,9 @@ function showHome() {
     playlists: () => showPlaylists(),
     catchup: showCatchup,
     favorites: () => showSaved('favorites'),
-    notifications: () => showMessage('Notificações', 'Sem notificações.'),
+    notifications: showNotifications,
     portal: showPairing,
-    update: showUpdate,
+    update: () => checkForUpdates(true),
     settings: showSettings,
     exit: () => { if (confirm('Desejas sair da aplicação?')) window.close(); },
   };
@@ -872,7 +872,10 @@ function startApp() {
     updateLicenseBanner();
     if (license.status === 'active' && activePlaylist()) loadCatalog('live').catch(() => {}); // a TV abre logo a seguir
   });
-  showSplash(showPairing);
+  showSplash(() => {
+    showPairing();
+    confirmCompletedUpdate().then(() => checkForUpdates(false)).catch(() => {});
+  });
 }
 
 // Só se sai do ecrã do MAC para a aplicação com a licença ativa.
@@ -953,4 +956,4 @@ async function boot() {
   }
 }
 setInterval(() => recheckLicense().catch(() => {}), LICENSE_RECHECK_MS);
-boot();
+window.addEventListener('DOMContentLoaded', boot); // só depois de todos os ficheiros carregarem

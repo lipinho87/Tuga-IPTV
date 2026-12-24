@@ -368,6 +368,7 @@ function playerDialog(title, options, done = '') {
   };
   (document.fullscreenElement || document.body).append(modal);
   (modal.querySelector('.selected') || modal.querySelector('button:not(:disabled)')).focus();
+  return modal;
 }
 
 function showToast(message) {

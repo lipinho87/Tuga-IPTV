@@ -8,6 +8,12 @@ contextBridge.exposeInMainWorld('tuga', {
   readTracks: from => ipcRenderer.invoke('stream:tracks', from),
   readAudio: (track, from) => ipcRenderer.invoke('stream:audio', track, from),
   onDownload: listener => ipcRenderer.on('network:download', (_event, progress) => listener(progress)),
+  checkUpdate: () => ipcRenderer.invoke('update:check'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  onUpdateProgress: listener => {
+    ipcRenderer.removeAllListeners('update:progress');
+    ipcRenderer.on('update:progress', (_event, progress) => listener(progress));
+  },
   openExternal: url => ipcRenderer.invoke('external:open', url),
   checkLicense: options => ipcRenderer.invoke('license:check', options),
   activateLicense: options => ipcRenderer.invoke('license:activate', options),
