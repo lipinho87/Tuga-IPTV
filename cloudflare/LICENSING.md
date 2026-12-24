@@ -1,6 +1,8 @@
 # Licenciamento por UUID
 
-O licenciamento da app Android usa um UUID v4 aleatório guardado cifrado com AES-GCM e uma chave Android Keystore. A API recebe esse UUID; não lê nem consulta o MAC físico. O identificador mostrado na app é uma representação hexadecimal com pares separados por `:`. O botão **Copiar** copia o UUID canónico usado pela API e pelo painel.
+O licenciamento da app Android usa um identificador em formato UUID v4, derivado por SHA-256 do `ANDROID_ID` (aleatório se este não estiver disponível), guardado cifrado com AES-GCM e uma chave Android Keystore. A API recebe esse UUID; não lê nem consulta o MAC físico. O identificador mostrado na app é uma representação hexadecimal com pares separados por `:`. O botão **Copiar** copia o UUID canónico usado pela API e pelo painel.
+
+O UUID, o MAC e a chave do portal mantêm-se ao desinstalar e reinstalar a app. Mudam com uma reposição de fábrica ou **se o APK for assinado com outra chave**, por isso todas as versões têm de usar a mesma chave de assinatura. As instalações antigas mantêm o UUID aleatório; a app envia também `stable_device_id` e o servidor regista o início do trial nesse ID, que será usado depois de uma reinstalação (no painel, o mesmo equipamento pode por isso aparecer duas vezes).
 
 ## Base de dados
 

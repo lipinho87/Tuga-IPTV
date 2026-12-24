@@ -284,6 +284,22 @@ async function deviceCheck(request, env) {
     }
   }
 
+  // Older installs keep a random ID. Record their trial under the ID the same device will use after
+  // a reinstall, so that reinstalling does not start a new trial.
+  const stableId = normalizeDeviceId(data.stable_device_id);
+  if (stableId && stableId !== deviceId) {
+    const stable = await env.DB.prepare(`INSERT INTO devices(id, device_id, created_at, last_seen, license_id, status, trial_started_at)
+      VALUES (?, ?, ?, ?, NULL, 'active', ?)
+      ON CONFLICT(device_id) DO UPDATE SET trial_started_at = MIN(devices.trial_started_at, excluded.trial_started_at)
+      RETURNING trial_started_at`)
+      .bind(bytesToHex(randomBytes(16)), stableId, now, now, device.trial_started_at).first();
+    if (Number(stable.trial_started_at) < Number(device.trial_started_at)) {
+      await env.DB.prepare('UPDATE devices SET trial_started_at = ? WHERE id = ?')
+        .bind(stable.trial_started_at, device.id).run();
+      device.trial_started_at = stable.trial_started_at;
+    }
+  }
+
   let license = null;
   if (device.license_id) {
     license = await env.DB.prepare('SELECT id, status, expires_at FROM licenses WHERE id = ?')

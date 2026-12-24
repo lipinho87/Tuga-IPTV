@@ -562,7 +562,9 @@ public class MainActivity extends Activity {
         if (mac != null) return mac;
 
         byte[] address = new byte[6];
-        new SecureRandom().nextBytes(address);
+        byte[] stable = SecureDeviceIdentity.stableBytes(this, "mac");
+        if (stable != null) System.arraycopy(stable, 0, address, 0, address.length);
+        else new SecureRandom().nextBytes(address);
         // Locally administered unicast address; Android does not expose the hardware MAC.
         address[0] = (byte) ((address[0] & 0xFE) | 0x02);
         mac = String.format(Locale.ROOT, "%02X:%02X:%02X:%02X:%02X:%02X",
@@ -576,7 +578,12 @@ public class MainActivity extends Activity {
         android.content.SharedPreferences prefs = getSharedPreferences("tugaiptv_device", MODE_PRIVATE);
         String key = prefs.getString("key", null);
         if (key != null) return key;
-        key = String.format(Locale.ROOT, "%06d", 100000 + new SecureRandom().nextInt(900000));
+        // Must be as stable as the MAC: the portal rejects a known MAC with a different key.
+        byte[] stable = SecureDeviceIdentity.stableBytes(this, "portal-key");
+        int number = stable != null
+                ? (int) ((java.nio.ByteBuffer.wrap(stable).getLong() >>> 1) % 900000)
+                : new SecureRandom().nextInt(900000);
+        key = String.format(Locale.ROOT, "%06d", 100000 + number);
         prefs.edit().putString("key", key).apply();
         return key;
     }
