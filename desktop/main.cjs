@@ -4,6 +4,7 @@ const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
 const { randomBytes } = require('node:crypto');
+const { gunzipSync } = require('node:zlib');
 
 const DEFAULT_SERVICE_URL = 'https://tugaiptv-portal.tugaiptv.workers.dev';
 let mainWindow;
@@ -36,7 +37,7 @@ function makeProxyServer() {
     }
     try {
       const requestUrl = new URL(request.url, 'http://127.0.0.1');
-      const remote = safeWebUrl(requestUrl.searchParams.get('url') || '');
+      const initialUrl = safeWebUrl(requestUrl.searchParams.get('url') || '');
       let customHeaders = {};
       try { customHeaders = JSON.parse(requestUrl.searchParams.get('headers') || '{}'); } catch { }
       const headers = {
@@ -46,43 +47,59 @@ function makeProxyServer() {
       if (customHeaders.Referer) headers.referer = customHeaders.Referer;
       if (customHeaders.Origin) headers.origin = customHeaders.Origin;
       if (request.headers.range) headers.range = request.headers.range;
-      const transport = remote.protocol === 'https:' ? https : http;
-      const upstream = transport.request(remote, { method: request.method, headers }, upstreamResponse => {
-        const forwarded = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'cache-control'];
-        for (const header of forwarded) {
-          if (header === 'content-length' && /\.m3u8?$/i.test(remote.pathname)) continue;
-          if (upstreamResponse.headers[header]) response.setHeader(header, upstreamResponse.headers[header]);
-        }
-        response.writeHead(upstreamResponse.statusCode || 502);
-        const isPlaylist = /\.m3u8?$/i.test(remote.pathname)
-          || String(upstreamResponse.headers['content-type'] || '').toLowerCase().includes('mpegurl');
-        if (!isPlaylist || request.method === 'HEAD') {
-          upstreamResponse.pipe(response);
-          return;
-        }
-        const chunks = [];
-        upstreamResponse.on('data', chunk => chunks.push(chunk));
-        upstreamResponse.on('end', () => {
-          const wrap = address => {
-            const target = new URL(address, remote).toString();
-            const query = new URLSearchParams({ url: target, headers: JSON.stringify(customHeaders) });
-            return `http://127.0.0.1:${streamProxyPort}/stream?${query}`;
-          };
-          const body = Buffer.concat(chunks).toString('utf8').split(/\r?\n/).map(line => {
-            const trimmed = line.trim();
-            if (!trimmed) return line;
-            if (!trimmed.startsWith('#')) return wrap(trimmed);
-            return line.replace(/URI="([^"]+)"/g, (_match, uri) => `URI="${wrap(uri)}"`);
-          }).join('\n');
-          response.end(body);
+      let upstream;
+      const connect = (remote, redirectsLeft) => {
+        const transport = remote.protocol === 'https:' ? https : http;
+        upstream = transport.request(remote, { method: request.method, headers }, upstreamResponse => {
+          const location = upstreamResponse.headers.location;
+          if (location && [301, 302, 303, 307, 308].includes(upstreamResponse.statusCode)) {
+            upstreamResponse.resume();
+            try {
+              if (!redirectsLeft) throw new Error('Demasiados redirecionamentos.');
+              connect(safeWebUrl(new URL(location, remote)), redirectsLeft - 1);
+            } catch {
+              response.writeHead(502);
+              response.end();
+            }
+            return;
+          }
+          const isPlaylist = /\.m3u8?$/i.test(remote.pathname)
+            || String(upstreamResponse.headers['content-type'] || '').toLowerCase().includes('mpegurl');
+          const forwarded = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'cache-control'];
+          for (const header of forwarded) {
+            if (header === 'content-length' && isPlaylist) continue;
+            if (upstreamResponse.headers[header]) response.setHeader(header, upstreamResponse.headers[header]);
+          }
+          response.writeHead(upstreamResponse.statusCode || 502);
+          if (!isPlaylist || request.method === 'HEAD') {
+            upstreamResponse.pipe(response);
+            return;
+          }
+          const chunks = [];
+          upstreamResponse.on('data', chunk => chunks.push(chunk));
+          upstreamResponse.on('end', () => {
+            const wrap = address => {
+              const target = new URL(address, remote).toString();
+              const query = new URLSearchParams({ url: target, headers: JSON.stringify(customHeaders) });
+              return `http://127.0.0.1:${streamProxyPort}/stream?${query}`;
+            };
+            const body = Buffer.concat(chunks).toString('utf8').split(/\r?\n/).map(line => {
+              const trimmed = line.trim();
+              if (!trimmed) return line;
+              if (!trimmed.startsWith('#')) return wrap(trimmed);
+              return line.replace(/URI="([^"]+)"/g, (_match, uri) => `URI="${wrap(uri)}"`);
+            }).join('\n');
+            response.end(body);
+          });
         });
-      });
-      upstream.on('error', () => {
-        if (!response.headersSent) response.writeHead(502);
-        response.end();
-      });
+        upstream.on('error', () => {
+          if (!response.headersSent) response.writeHead(502);
+          response.end();
+        });
+        upstream.end();
+      };
       response.on('close', () => upstream.destroy());
-      upstream.end();
+      connect(initialUrl, 5);
     } catch (error) {
       response.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
       response.end(error.message || 'Endereço de transmissão inválido.');
@@ -131,7 +148,9 @@ ipcMain.handle('network:request', async (_event, address, options = {}) => {
       signal: controller.signal,
       redirect: 'follow',
     });
-    const text = await response.text();
+    let body = Buffer.from(await response.arrayBuffer());
+    if (body[0] === 0x1f && body[1] === 0x8b) body = gunzipSync(body); // EPG em .gz
+    const text = new TextDecoder().decode(body);
     return { status: response.status, ok: response.ok, text };
   } finally {
     clearTimeout(timer);

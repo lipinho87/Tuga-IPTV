@@ -12,8 +12,7 @@ const state = {
   // Live TV Android parity
   liveFilteredChannels: [], liveRenderedCount: 0, liveLoading: false,
   liveChannelLoadError: '', liveShowingGuide: false, liveEpgProgrammes: [],
-  liveEpgLoading: false, liveEpgError: '', liveEpgRequestedChannel: null,
-  liveCategorySearch: '', liveChannelSearch: '',
+  liveEpgLoading: false, liveEpgError: '', liveEpgRequest: null,
   CHANNEL_PAGE_SIZE: 120,
 };
 
@@ -160,6 +159,7 @@ function topbar(title, search = '') {
 }
 
 function shell(title, body, search = '') {
+  releasePreview();
   app.innerHTML = `<main class="app-shell">${topbar(title, search)}${body}</main>`;
   app.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => routeAction(button.dataset.action)));
 }
@@ -692,10 +692,19 @@ function vodItemUrl(item) {
 function normalized(item, kind) {
   return { ...item, id: String(item.stream_id || item.series_id || item.id || crypto.randomUUID()), title: item.name || item.title || 'Sem título', category: item.category_name || item.category || 'Outros', logo: item.stream_icon || item.cover || item.logo || '', kind };
 }
+const CATALOG_TTL_MS = 6 * 60 * 60 * 1000;
 async function loadPlaylistCatalog() {
   const playlist = activePlaylist();
   if (!playlist) throw new Error('Adiciona uma lista de reprodução primeiro.');
-  if (playlist._loaded) return;
+  if (playlist._loaded && Date.now() - (playlist._loadedAt || 0) < CATALOG_TTL_MS) return;
+  try {
+    await fetchPlaylistCatalog(playlist);
+  } catch (error) {
+    // Com o fornecedor em baixo, continua a mostrar o último catálogo guardado.
+    if (!playlist.live?.length) throw error;
+  }
+}
+async function fetchPlaylistCatalog(playlist) {
   const loading = $('#catalog-loading'); if (loading) loading.textContent = 'A carregar canais e catálogo…';
   if (playlist.type === 'm3u' && !xtreamSource(playlist)) {
     const data = parseM3u(await requestText(playlist.url, { timeout: 180000 }));
@@ -715,63 +724,354 @@ async function loadPlaylistCatalog() {
     playlist.series = (Array.isArray(series) ? series : []).map(x => normalized({ ...x, category_name: seriesCat.get(String(x.category_id)) || 'Outros' }, 'series'));
   }
   playlist._loaded = true;
+  playlist._loadedAt = Date.now();
   await saveSettings();
   if (loading) loading.textContent = `Carregados: ${playlist.live.length} canais · ${playlist.movies.length} filmes · ${playlist.series.length} séries`;
 }
+// ===== TV ao vivo: réplica do LiveTvActivity do Android =====
+const LIVE_ALL = 'Todas';
+
 function showLive() {
-  state.route = 'live'; state.showingGuide = false;
-  const playlist = activePlaylist();
-  const liveChannels = playlist?.live || [];
-  state.liveChannels = liveChannels;
+  state.route = 'live';
+  releasePreview();
+  const channels = activePlaylist()?.live || [];
+  Object.assign(state, {
+    liveChannels: channels, selectedCategory: LIVE_ALL, selectedChannel: channels[0] || null,
+    liveShowingGuide: false, liveEpgProgrammes: [], liveEpgError: '', liveEpgLoading: false,
+    liveLoading: !channels.length, liveChannelLoadError: '',
+  });
+  app.innerHTML = `<main class="live-page">
+    <header class="live-header"><button class="live-back" id="live-back" title="Voltar">‹</button><h1>TV ao vivo</h1><span class="live-dot">●</span></header>
+    <section class="live-layout">
+      <div class="live-col"><input id="live-category-search" class="live-search" placeholder="Pesquisar categoria     ⌕"><div class="live-scroll" id="live-categories"></div></div>
+      <div class="live-col"><input id="live-channel-search" class="live-search" placeholder="Pesquisar canais     ⌕"><div class="live-scroll" id="live-channels"></div></div>
+      <div class="live-col live-preview" id="live-preview"></div>
+    </section></main>`;
+  $('#live-back').onclick = showHome;
+  $('#live-category-search').oninput = renderLiveCategories;
+  $('#live-channel-search').oninput = renderLiveChannels;
+  $('#live-categories').onclick = event => {
+    const row = event.target.closest('[data-category]');
+    if (!row) return;
+    state.selectedCategory = row.dataset.category;
+    renderLiveCategories();
+    renderLiveChannels();
+  };
+  const list = $('#live-channels');
+  list.onclick = event => {
+    const row = event.target.closest('[data-index]');
+    if (row) selectLiveChannel(state.liveFilteredChannels[Number(row.dataset.index)]);
+  };
+  list.onscroll = () => {
+    if (list.scrollTop + list.clientHeight >= list.scrollHeight - 160) appendLiveChannelPage();
+  };
+  renderLiveScreen();
 
-  const header = `<header class="topbar"><button class="back-button" data-action="home">‹</button><div class="brand" style="min-width:0"><span class="page-title" style="font-size:19px;font-weight:700;color:var(--gold)">TV ao vivo</span></div><span style="color:var(--green);font-size:12px;font-weight:700">●</span></header>`;
-
-  const categoriesHtml = renderCategoriesHtml(liveChannels);
-  const channelsHtml = renderChannelsHtml(liveChannels, '');
-
-  shell('TV ao vivo', `${header}<section class="content live-layout" style="padding:6px;height:calc(100vh - 76px)">
-    <div class="live-col">
-      <input id="category-search" class="live-search" placeholder="Pesquisar categoria     ⌕">
-      <div class="live-scroll" id="categories">${categoriesHtml}</div>
-    </div>
-    <div class="live-col">
-      <input id="channel-search" class="live-search" placeholder="Pesquisar canais     ⌕">
-      <div class="live-scroll" id="channels">${channelsHtml}</div>
-    </div>
-    <div class="live-col live-preview" id="live-preview">
-      ${renderPreviewHtml()}
-    </div>
-  </section><div id="catalog-loading" class="status-text"></div>`);
-
-  bindLiveEvents();
-  loadPlaylistCatalog().then(() => {
-    state.liveChannels = activePlaylist().live || [];
-    $('#categories').innerHTML = renderCategoriesHtml(state.liveChannels);
-    $('#channels').innerHTML = renderChannelsHtml(state.liveChannels, '');
-    bindLiveListEvents();
-    renderPreview();
-  }).catch(e => { const el=$('#catalog-loading'); if(el) el.textContent=e.message; });
+  loadPlaylistCatalog().then(() => updateLiveChannels(''), error => updateLiveChannels(error.message));
 }
+
+function renderLiveScreen() {
+  renderLiveCategories();
+  renderLiveChannels();
+  renderLivePreview();
+  if (state.selectedChannel) loadLiveEpg();
+}
+
+function updateLiveChannels(error) {
+  if (state.route !== 'live') return;
+  const channels = activePlaylist()?.live || [];
+  const unchanged = channels === state.liveChannels && channels.length > 0;
+  state.liveLoading = false;
+  if (unchanged) return;
+  state.liveChannels = channels;
+  state.liveChannelLoadError = error
+    || (activePlaylist() && !channels.length ? 'A lista foi carregada, mas não contém canais de TV ao vivo.' : '');
+  state.selectedChannel = channels[0] || null;
+  state.liveEpgProgrammes = [];
+  state.liveEpgError = '';
+  state.liveEpgLoading = false;
+  renderLiveScreen();
+}
+
 function renderLiveCategories() {
-  const el=$('#categories'); if(!el)return; el.innerHTML=categoryList(state.liveChannels,state.selectedCategory,'category');
-  el.querySelectorAll('[data-category]').forEach(b=>b.onclick=()=>{state.selectedCategory=b.dataset.category;renderLiveCategories();renderChannels();});
+  const root = $('#live-categories');
+  if (!root) return;
+  const query = $('#live-category-search').value.toLowerCase();
+  const rows = [[LIVE_ALL, state.liveChannels.length], ...categoryCounts(state.liveChannels)];
+  const scroll = root.scrollTop;
+  root.innerHTML = rows.filter(([name]) => name.toLowerCase().includes(query))
+    .map(([name, count]) => `<button class="live-row ${name === state.selectedCategory ? 'selected' : ''}" data-category="${esc(name)}">${esc(name)}&nbsp;&nbsp; ${count}</button>`).join('');
+  root.scrollTop = scroll;
 }
-function renderChannels() {
-  const el=$('#channels'); if(!el)return;
-  const q=($('#channel-search')?.value||'').toLowerCase();
-  const list=state.liveChannels.filter(x=>(state.selectedCategory==='Todos'||x.category===state.selectedCategory)&&x.title.toLowerCase().includes(q));
-  el.innerHTML=list.map(x=>`<button class="row ${state.selectedChannel?.id===x.id?'selected':''}" data-channel="${esc(x.id)}">${logoOrIcon(x.logo)}<span class="row-name">${esc(x.title)}</span></button>`).join('')||showCatalogIntro('Não há canais nesta categoria.');
-  el.querySelectorAll('[data-channel]').forEach(b=>b.onclick=()=>selectChannel(list.find(x=>x.id===b.dataset.channel)));
+
+function renderLiveChannels() {
+  const root = $('#live-channels');
+  if (!root) return;
+  const query = $('#live-channel-search').value.toLowerCase();
+  state.liveFilteredChannels = state.liveChannels.filter(channel =>
+    (state.selectedCategory === LIVE_ALL || channel.category === state.selectedCategory)
+    && channel.title.toLowerCase().includes(query));
+  state.liveRenderedCount = 0;
+  root.innerHTML = '';
+  root.scrollTop = 0;
+  if (!state.liveFilteredChannels.length) {
+    const message = state.liveLoading ? 'A carregar canais…'
+      : state.liveChannelLoadError
+      || (state.liveChannels.length ? 'Não foram encontrados canais.' : 'Sem canais. Adiciona ou ativa uma lista IPTV.');
+    root.innerHTML = `<div class="live-empty">${esc(message)}</div>`;
+    return;
+  }
+  appendLiveChannelPage();
 }
-async function selectChannel(item) {
-  state.selectedChannel=item; renderChannels(); const title=$('#preview-title'); if(title)title.textContent=item.title;
-  const video=$('#preview-video'); if(video){ try { if(state.previewPlayer)state.previewPlayer.destroy(); const url=await window.tuga.proxyUrl(liveItemUrl(item),item.headers||{}); video.src=url; await video.play(); state.previewPlayer=video; } catch {} }
-  const box=$('#preview-epg'); if(box)box.textContent='A procurar programação…';
-  try { let active=[]; if(xtreamSource()){const data=await xtreamAction('get_short_epg',{stream_id:item.stream_id,limit:'5'});const entries=Array.isArray(data)?data:(data.epg_listings||[]);const now=Date.now();active=entries.map(x=>({title:decodeEpg(x.title),desc:decodeEpg(x.description),start:getEpoch(x,'start_timestamp','start'),end:getEpoch(x,'stop_timestamp','end')})).filter(x=>x.end>now).slice(0,4);}else{active=await loadM3uEpg(item);} if(box)box.innerHTML=active.length?active.map(x=>`<div><b>${formatTime(x.start)}–${formatTime(x.end)} · ${esc(x.title)}</b><br>${esc(x.desc)}</div>`).join('<br>'):'Sem informação de programação.'; } catch { if(box)box.textContent='Sem informação de programação.'; }
-  const play=$('#play-live'); if(play)play.onclick=()=>playMedia(item.title,liveItemUrl(item),true,item.headers||{});
+
+function appendLiveChannelPage() {
+  const root = $('#live-channels');
+  const channels = state.liveFilteredChannels;
+  const start = state.liveRenderedCount;
+  if (!root || start >= channels.length) return;
+  const end = Math.min(start + state.CHANNEL_PAGE_SIZE, channels.length);
+  root.querySelector('.live-more')?.remove();
+  let html = channels.slice(start, end).map((channel, offset) =>
+    `<button class="live-row ${channel === state.selectedChannel ? 'selected' : ''}" data-index="${start + offset}">▮&nbsp; ${esc(channel.title)}</button>`).join('');
+  if (end < channels.length) html += `<div class="live-more">A carregar mais canais…&nbsp; ${end} / ${channels.length}</div>`;
+  root.insertAdjacentHTML('beforeend', html);
+  state.liveRenderedCount = end;
 }
-function parseXmlTvTime(value){const match=String(value||'').match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\s*([+-])(\d{2})(\d{2}))?/);if(!match)return 0;const offset=match[7]?`${match[7]}${match[8]}:${match[9]}`:'Z';return Date.parse(`${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}${offset}`)||0;}
-async function loadM3uEpg(channel){const address=activePlaylist()?.epgUrl;if(!address||!channel.epgId)throw new Error('Esta lista não tem um endereço EPG associado ao canal.');const text=await requestText(address,{timeout:180000});const xml=new DOMParser().parseFromString(text,'application/xml');if(xml.querySelector('parsererror'))throw new Error('O ficheiro EPG não é XML válido.');const now=Date.now();return [...xml.querySelectorAll(`programme[channel="${CSS.escape(channel.epgId)}"]`)].map(node=>({title:node.querySelector('title')?.textContent?.trim()||'',desc:node.querySelector('desc')?.textContent?.trim()||'',start:parseXmlTvTime(node.getAttribute('start')),end:parseXmlTvTime(node.getAttribute('stop'))})).filter(x=>x.title&&x.end>now).sort((a,b)=>a.start-b.start).slice(0,4);}
+
+function selectLiveChannel(channel) {
+  if (!channel) return;
+  state.selectedChannel = channel;
+  state.liveShowingGuide = false;
+  state.liveEpgProgrammes = [];
+  state.liveEpgError = '';
+  state.liveEpgLoading = false;
+  addHistory(channel.id);
+  document.querySelectorAll('#live-channels [data-index]').forEach(row =>
+    row.classList.toggle('selected', state.liveFilteredChannels[Number(row.dataset.index)] === channel));
+  renderLivePreview();
+  loadLiveEpg();
+}
+
+let historyTimer = 0;
+function addHistory(id) {
+  state.settings.history = [id, ...(state.settings.history || []).filter(item => item !== id)].slice(0, 100);
+  // As definições incluem o catálogo; juntar as gravações evita escrever tudo a cada mudança de canal.
+  clearTimeout(historyTimer);
+  historyTimer = setTimeout(() => saveSettings().catch(() => {}), 1500);
+}
+
+// Liga um endereço ao <video> e devolve a função que o desliga.
+function attachStream(video, url, headers, onError) {
+  let engine = null;
+  let closed = false;
+  const fail = () => { if (!closed) onError(); };
+  const play = () => video.play().catch(() => {});
+  video.addEventListener('error', fail);
+  window.tuga.proxyUrl(url, headers || {}).then(proxy => {
+    if (closed) return;
+    if (/\.m3u8($|[?#])/i.test(url) && window.Hls && Hls.isSupported()) {
+      engine = new Hls();
+      engine.on(Hls.Events.MANIFEST_PARSED, play);
+      engine.on(Hls.Events.ERROR, (_event, data) => { if (data.fatal) fail(); });
+      engine.loadSource(proxy);
+      engine.attachMedia(video);
+    } else if (!/\.(mp4|mkv|webm)($|[?#])/i.test(url) && window.mpegts && mpegts.isSupported()) {
+      engine = mpegts.createPlayer({ type: 'mpegts', url: proxy, isLive: true }, { enableWorker: true, lazyLoad: false });
+      engine.on(mpegts.Events.ERROR, fail);
+      engine.attachMediaElement(video);
+      engine.load();
+      play();
+    } else {
+      video.src = proxy;
+      play();
+    }
+  }).catch(fail);
+  return () => {
+    closed = true;
+    video.removeEventListener('error', fail);
+    if (engine) engine.destroy();
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  };
+}
+
+function releasePreview() {
+  const release = state.previewPlayer;
+  state.previewPlayer = null;
+  if (release) release();
+}
+
+function renderLivePreview() {
+  releasePreview();
+  const root = $('#live-preview');
+  if (!root) return;
+  if (state.liveShowingGuide) { renderLiveGuide(root); return; }
+  const channel = state.selectedChannel;
+  if (!channel) {
+    const message = state.liveLoading ? 'A carregar canais da lista…'
+      : state.liveChannelLoadError || 'Ainda não há canais nesta lista.\nAdiciona uma lista IPTV para começar.';
+    root.innerHTML = `<div class="live-no-channel">${esc(message)}</div><button id="live-add" class="live-action-btn live-add">＋&nbsp; Adicionar lista</button>`;
+    $('#live-add').onclick = showPlaylists;
+    return;
+  }
+  const favorite = (state.settings.favorites || []).includes(channel.id);
+  root.innerHTML = `<div class="live-preview-frame" id="live-frame" title="Abrir o canal em ecrã inteiro"><video id="live-video" playsinline></video><span id="live-status" class="live-preview-status">A carregar pré-visualização…</span></div>
+    <div class="live-preview-details">
+      <div class="live-channel-title">▶&nbsp; ${esc(channel.title)}</div>
+      <div class="live-programme"><p id="live-programme"></p></div>
+      <div class="live-actions">
+        <button class="live-action-btn" id="live-epg">EPG</button>
+        <button class="live-action-btn" id="live-favorite">${favorite ? '♥' : '♡'}&nbsp; Favoritos</button>
+        <button class="live-action-btn" id="live-lock">▣&nbsp; Bloquear</button>
+        <button class="live-action-btn" id="live-fullscreen">⛶&nbsp; Ecrã inteiro</button>
+      </div>
+    </div>`;
+  updateLiveProgramme();
+  $('#live-frame').onclick = openLivePlayer;
+  $('#live-fullscreen').onclick = openLivePlayer;
+  $('#live-epg').onclick = () => {
+    state.liveShowingGuide = true;
+    if (!state.liveEpgProgrammes.length && !state.liveEpgLoading) loadLiveEpg();
+    else renderLivePreview();
+  };
+  $('#live-favorite').onclick = async () => {
+    const ids = new Set(state.settings.favorites || []);
+    const added = !ids.delete(channel.id);
+    if (added) ids.add(channel.id);
+    state.settings.favorites = [...ids];
+    $('#live-favorite').innerHTML = added ? '♥&nbsp; Nos favoritos' : '♡&nbsp; Favoritos';
+    await saveSettings();
+  };
+  $('#live-lock').onclick = () => showMessage('Bloquear canal', 'O controlo parental será configurado numa próxima etapa.');
+
+  const video = $('#live-video');
+  const status = $('#live-status');
+  video.onloadeddata = () => status.classList.add('hidden');
+  state.previewPlayer = attachStream(video, liveItemUrl(channel), channel.headers, () => {
+    status.textContent = 'Não foi possível reproduzir este canal.';
+    status.classList.remove('hidden');
+  });
+}
+
+function renderLiveGuide(root) {
+  const { liveEpgProgrammes: programmes, liveEpgLoading: loading, liveEpgError: error } = state;
+  const empty = !programmes.length && !loading
+    ? `<div class="live-guide-empty">${esc(error || 'Ainda não há informação EPG para este canal. Clica em atualizar para tentar novamente.')}</div>` : '';
+  root.innerHTML = `<div class="live-guide-header">${esc(state.selectedChannel?.title || 'Guia de programação')}</div>
+    <div class="live-guide-sub">${esc(loading ? 'A carregar programação…' : error || 'Programação do canal')}</div>
+    <div class="live-guide-scroll">${empty}${programmes.map(item => `<article class="live-guide-item"><div class="live-guide-title">${esc(item.title)}</div><div class="live-guide-time">${liveProgrammeTime(item)}</div>${item.desc ? `<div class="live-guide-desc">${esc(item.desc)}</div>` : ''}</article>`).join('')}</div>
+    <button class="live-action-btn live-guide-btn" id="live-guide-back">‹&nbsp; Voltar ao canal</button>
+    <button class="live-action-btn live-guide-btn" id="live-guide-refresh">↻&nbsp; Atualizar EPG</button>`;
+  $('#live-guide-back').onclick = () => { state.liveShowingGuide = false; renderLivePreview(); };
+  $('#live-guide-refresh').onclick = () => { m3uEpgCache = null; loadLiveEpg(); };
+}
+
+const liveProgrammeTime = item => `${formatTime(item.start)} – ${formatTime(item.end)}`;
+
+function liveProgrammeText() {
+  if (state.liveEpgLoading) return 'A carregar programação…';
+  const [current, next] = state.liveEpgProgrammes;
+  if (!current) return state.liveEpgError || 'Ainda não há informação EPG para este canal.';
+  const onAir = current.start <= Date.now();
+  let text = `${onAir ? 'NO AR' : 'A SEGUIR'}  ·  ${liveProgrammeTime(current)}  ·  ${current.title}`;
+  if (next && onAir) text += `\nA seguir: ${liveProgrammeTime(next)}  ·  ${next.title}`;
+  return text;
+}
+
+function updateLiveProgramme() {
+  const element = $('#live-programme');
+  if (element) element.textContent = liveProgrammeText();
+}
+
+async function loadLiveEpg() {
+  const channel = state.selectedChannel;
+  if (!channel || state.liveEpgLoading) return;
+  const request = state.liveEpgRequest = {};
+  state.liveEpgLoading = true;
+  state.liveEpgError = '';
+  updateLiveProgramme();
+  if (state.liveShowingGuide) renderLivePreview();
+  let programmes = [];
+  let error = '';
+  try {
+    programmes = xtreamSource() ? await loadXtreamEpg(channel) : await loadM3uEpg(channel);
+    if (!programmes.length) error = 'O EPG não contém programas futuros para este canal.';
+  } catch (failure) {
+    error = failure.message || 'Não foi possível carregar a programação.';
+  }
+  if (state.liveEpgRequest !== request || state.selectedChannel !== channel || state.route !== 'live') return;
+  state.liveEpgLoading = false;
+  state.liveEpgProgrammes = programmes;
+  state.liveEpgError = error;
+  if (state.liveShowingGuide) renderLivePreview();
+  else updateLiveProgramme();
+}
+
+async function loadXtreamEpg(channel) {
+  const data = await xtreamAction('get_short_epg', { stream_id: channel.stream_id, limit: '20' });
+  const entries = Array.isArray(data) ? data : (data.epg_listings || data.data || []);
+  const now = Date.now();
+  return entries.map(item => ({
+    title: decodeEpg(item.title), desc: decodeEpg(item.description),
+    start: getEpoch(item, 'start_timestamp', 'start'), end: getEpoch(item, 'stop_timestamp', 'end'),
+  })).filter(item => item.title && (!item.end || item.end > now)).sort((a, b) => a.start - b.start).slice(0, 100);
+}
+
+function openLivePlayer() {
+  const channel = state.selectedChannel;
+  if (!channel) return;
+  // Muitos fornecedores só permitem uma ligação: fechar a pré-visualização primeiro.
+  releasePreview();
+  playMedia(channel.title, liveItemUrl(channel), true, channel.headers || {});
+  state.playback.id = channel.id;
+  $('#player-epg').textContent = state.liveEpgProgrammes.length ? liveProgrammeText() : '';
+}
+
+function showMessage(title, message) {
+  const modal = document.createElement('div');
+  modal.className = 'modal-backdrop';
+  modal.innerHTML = `<div class="modal"><h2>${esc(title)}</h2><p>${esc(message)}</p><div class="modal-actions"><button class="primary">OK</button></div></div>`;
+  modal.querySelector('button').onclick = () => modal.remove();
+  document.body.append(modal);
+  modal.querySelector('button').focus();
+}
+
+async function preloadActivePlaylist(force) {
+  const playlist = activePlaylist();
+  if (!playlist) return;
+  if (force) playlist._loaded = false;
+  await loadPlaylistCatalog();
+}
+
+function parseXmlTvTime(value) {
+  const match = String(value || '').trim().match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\s*([+-])(\d{2})(\d{2}))?/);
+  if (!match) return 0;
+  const offset = match[7] ? `${match[7]}${match[8]}:${match[9]}` : '';
+  return Date.parse(`${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}${offset}`) || 0;
+}
+
+let m3uEpgCache = null;
+async function m3uEpgDocument(address) {
+  if (m3uEpgCache?.address === address && Date.now() - m3uEpgCache.at < 1800000) return m3uEpgCache.xml;
+  const xml = new DOMParser().parseFromString(await requestText(address, { timeout: 180000 }), 'application/xml');
+  if (xml.querySelector('parsererror')) throw new Error('O ficheiro EPG não é XML válido.');
+  m3uEpgCache = { address, xml, at: Date.now() };
+  return xml;
+}
+
+async function loadM3uEpg(channel) {
+  const address = activePlaylist()?.epgUrl;
+  if (!address) throw new Error('Esta lista M3U não informa um endereço EPG (url-tvg).');
+  if (!channel.epgId) throw new Error('Este canal não tem tvg-id para o associar ao EPG.');
+  const xml = await m3uEpgDocument(address);
+  const now = Date.now();
+  return [...xml.querySelectorAll(`programme[channel="${CSS.escape(channel.epgId)}"]`)].map(node => ({
+    title: node.querySelector('title')?.textContent?.trim() || '',
+    desc: node.querySelector('desc')?.textContent?.trim() || '',
+    start: parseXmlTvTime(node.getAttribute('start')), end: parseXmlTvTime(node.getAttribute('stop')),
+  })).filter(item => item.title && (!item.end || item.end > now)).sort((a, b) => a.start - b.start).slice(0, 100);
+}
 function mediaCard(item, kind) { const image=item.logo||''; return `<article class="media-card" data-media="${esc(item.id)}" data-kind="${kind}"><div class="poster">${image?`<img loading="lazy" src="${esc(image)}" onerror="this.remove()">`:'▶'}</div><div class="media-caption">${esc(item.title)}</div></article>`; }
 function showCatalog(title) {
   const kind=title==='Filmes'?'movie':'series'; state.route=kind; const playlist=activePlaylist();
@@ -808,14 +1108,14 @@ function showCatchup() { state.route='catchup'; shell('Catch Up',`<section class
 function renderCatchChannels(category){const root=$('#catch-channels');root.innerHTML=state.catchupChannels.filter(x=>x.category===category).map(x=>`<button class="row" data-catch-channel="${esc(x.id)}">${esc(x.title)}</button>`).join('');root.querySelectorAll('[data-catch-channel]').forEach(b=>b.onclick=()=>loadCatchPrograms(state.catchupChannels.find(x=>x.id===b.dataset.catchChannel)));}
 async function loadCatchPrograms(channel){$('#catch-title').textContent=channel.title;$('#catch-programs').textContent='A carregar programas…';try{const data=await xtreamAction('get_simple_data_table',{stream_id:channel.stream_id});const list=Array.isArray(data)?data:(data.epg_listings||[]);const root=$('#catch-programs');root.innerHTML=list.map((x,i)=>`<div class="episode-row" data-catch-prog="${i}"><b>${esc(decodeEpg(x.title))}</b><br>${formatTime(getEpoch(x,'start_timestamp','start'),true)} · ${esc(decodeEpg(x.description||''))}</div>`).join('')||'Não há programas disponíveis.';root.querySelectorAll('[data-catch-prog]').forEach((b,i)=>b.onclick=()=>{const p=list[i],s=xtreamSource(),start=getEpoch(p,'start_timestamp','start')/1000,duration=Math.max(1,Math.ceil((getEpoch(p,'stop_timestamp','end')-getEpoch(p,'start_timestamp','start'))/60000));const url=`${s.server}/timeshift/${enc(s.username)}/${enc(s.password)}/${duration}/${formatTimeshift(start)}/${enc(channel.stream_id)}.ts`;playMedia(`${channel.title} · ${decodeEpg(p.title)}`,url,true);});}catch(e){$('#catch-programs').textContent=e.message;}}
 function formatTimeshift(seconds){const d=new Date(seconds*1000);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}%3A${String(d.getHours()).padStart(2,'0')}-${String(d.getMinutes()).padStart(2,'0')}`;}
-function bindLibraryEvents(){const cat=$('#category-search');if(cat)cat.oninput=()=>{document.querySelectorAll('#categories .row,#catalog-categories .row').forEach(x=>x.classList.toggle('hidden',!x.textContent.toLowerCase().includes(cat.value.toLowerCase())));};const q=$('#channel-search');if(q)q.oninput=renderChannels;const search=$('#catalog-search');if(search)search.oninput=()=>renderVideoCatalog(state.route==='movie'?'movie':'series');}
+function bindLibraryEvents(){const cat=$('#category-search');if(cat)cat.oninput=()=>{document.querySelectorAll('#catalog-categories .row').forEach(x=>x.classList.toggle('hidden',!x.textContent.toLowerCase().includes(cat.value.toLowerCase())));};const search=$('#catalog-search');if(search)search.oninput=()=>renderVideoCatalog(state.route==='movie'?'movie':'series');}
 function playMedia(title,url,isLive=false,headers={}) {
   const overlay=$('#player-overlay'),video=$('#player-video'); state.playback={title,url,isLive,headers}; overlay.classList.remove('hidden');$('#player-title').textContent=title;$('#player-epg').textContent='';$('#player-error').textContent='';$('#player-live-badge').classList.toggle('hidden',!isLive);$('#player-seek').disabled=isLive;
   if(state.playerEngine){state.playerEngine.destroy();state.playerEngine=null;}if(state.hlsEngine){state.hlsEngine.destroy();state.hlsEngine=null;}video.pause();video.removeAttribute('src');video.load();
   window.tuga.proxyUrl(url,headers).then(proxy=>{if(/\.m3u8($|\?)/i.test(url)&&window.Hls&&Hls.isSupported()){state.hlsEngine=new Hls();state.hlsEngine.loadSource(proxy);state.hlsEngine.attachMedia(video);state.hlsEngine.on(Hls.Events.MANIFEST_PARSED,()=>video.play().catch(()=>{}));}else if(window.mpegts&&mpegts.isSupported()&&(/\.ts($|\?)/i.test(url)||isLive)){state.playerEngine=mpegts.createPlayer({type:'mpegts',url:proxy,isLive,hasAudio:true},{enableWorker:true,lazyLoad:false,stashInitialSize:128});state.playerEngine.attachMediaElement(video);state.playerEngine.load();state.playerEngine.play().catch(()=>{});state.playerEngine.on(mpegts.Events.ERROR,(_t,_d,detail)=>$('#player-error').textContent=detail||'Erro na transmissão');}else{video.src=proxy;video.play().catch(()=>{});}}).catch(e=>$('#player-error').textContent=e.message);
   $('#player-quality').textContent='A detetar qualidade…';video.onloadedmetadata=()=>$('#player-quality').textContent=video.videoHeight?`${video.videoHeight}p`:'Qualidade indisponível';
 }
-function closePlayer(){const video=$('#player-video');video.pause();video.removeAttribute('src');if(state.playerEngine)state.playerEngine.destroy();if(state.hlsEngine)state.hlsEngine.destroy();state.playerEngine=state.hlsEngine=null;$('#player-overlay').classList.add('hidden');}
+function closePlayer(){const video=$('#player-video');video.pause();video.removeAttribute('src');if(state.playerEngine)state.playerEngine.destroy();if(state.hlsEngine)state.hlsEngine.destroy();state.playerEngine=state.hlsEngine=null;$('#player-overlay').classList.add('hidden');if(state.route==='live')renderLivePreview();}
 function showSaved(which){state.route=which;const ids=new Set(state.settings[which]||[]);const all=[...(activePlaylist()?.live||[]),...(activePlaylist()?.movies||[]),...(activePlaylist()?.series||[])];const list=all.filter(x=>ids.has(x.id));shell(which==='favorites'?'Favoritos':'Histórico',`<section class="content"><div class="items-grid">${list.map(x=>mediaCard(x,x.kind)).join('')||showCatalogIntro('Ainda não há conteúdos.')}</div></section>`);}
 function showError(message){app.innerHTML=`<main class="splash"><div class="brand-mark large">T</div><h1>Tuga IPTV</h1><p>${esc(message)}</p><button id="retry" class="primary">Tentar novamente</button></main>`;$('#retry').onclick=boot;}
 async function boot(){try{state.settings=await window.tuga.readSettings();state.playlists=state.settings.playlists||[];if(!state.settings.mac||!state.settings.key)Object.assign(state.settings,randomDeviceIdentity());if(!state.settings.setupDone){await saveSettings();showSplash(showPairing);return;}showSplash(showHome);}catch(e){showError(e.message||'Não foi possível iniciar a aplicação.');}}
