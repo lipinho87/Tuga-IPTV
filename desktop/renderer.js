@@ -3,12 +3,18 @@ const $ = selector => document.querySelector(selector);
 const app = $('#app');
 const state = {
   settings: {}, route: 'home', playlists: [], active: null,
-  liveCategories: [], liveChannels: [], selectedCategory: 'Todos', selectedChannel: null,
+  liveCategories: [], liveChannels: [], selectedCategory: 'Todas', selectedChannel: null,
   epg: [], movies: [], movieCategories: [], selectedMovieCategory: 'Todos',
   series: [], seriesCategories: [], selectedSeriesCategory: 'Todos',
   catchupChannels: [], catchupCategories: [], selectedCatchupCategory: 'Todos',
   selectedCatchupChannel: null, catchupPrograms: [], playback: null,
   previewPlayer: null, playerEngine: null, hlsEngine: null, lastModal: null,
+  // Live TV Android parity
+  liveFilteredChannels: [], liveRenderedCount: 0, liveLoading: false,
+  liveChannelLoadError: '', liveShowingGuide: false, liveEpgProgrammes: [],
+  liveEpgLoading: false, liveEpgError: '', liveEpgRequestedChannel: null,
+  liveCategorySearch: '', liveChannelSearch: '',
+  CHANNEL_PAGE_SIZE: 120,
 };
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
@@ -167,11 +173,53 @@ function routeAction(action) {
 function showHome() {
   state.route = 'home';
   const playlist = activePlaylist();
-  shell('Início', `<section class="content home-content"><div style="flex:1"><div class="home-main">
-    <article class="home-card" data-open="live"><span class="emoji">📺</span><h2>TV ao vivo</h2><p>Canais, categorias e programação</p></article>
-    <article class="home-card" data-open="movies"><span class="emoji">🎬</span><h2>Filmes</h2><p>Catálogo completo e pesquisa</p></article>
-    <article class="home-card" data-open="series"><span class="emoji">🎞️</span><h2>Séries</h2><p>Temporadas e episódios</p></article>
-  </div><div class="home-bottom"><button class="quick-button" data-open="catchup">◴ &nbsp; Catch Up</button><button class="quick-button" data-open="favorites">♡ &nbsp; Favoritos</button><button class="quick-button" data-open="history">◷ &nbsp; Histórico</button><button class="quick-button" data-action="playlists">☷ &nbsp; Listas de reprodução</button></div></div></section><footer class="footer"><span>Lista ativa: ${esc(playlist?.name || 'Nenhuma')}</span><span>Tuga IPTV para Windows</span></footer>`);
+  const isTrial = state.settings.licenseTrial;
+  const expiresAt = state.settings.licenseExpiresAt || 0;
+  let licenseHtml = '';
+  if (isTrial && expiresAt > 0) {
+    const remaining = expiresAt - Date.now();
+    const days = Math.max(0, Math.ceil(remaining / 86400000));
+    licenseHtml = `<div class="license-banner trial">${days === 1 ? 'Trial gratuito: falta 1 dia · depois, 4,99 €/mês' : `Trial gratuito: faltam ${days} dias · depois, 4,99 €/mês`}</div>`;
+  } else if (expiresAt > 0) {
+    licenseHtml = `<div class="license-banner active">Licença ativa · 4,99 €/mês após o período de teste</div>`;
+  } else {
+    licenseHtml = `<div class="license-banner active">Licença ativa</div>`;
+  }
+
+  const now = new Date();
+  const timeStr = now.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+  const dateStr = now.toLocaleDateString('pt-PT', { weekday: 'long', day: '2-digit', month: '2-digit' });
+
+  shell('Início', `<section class="content home-content">
+    ${licenseHtml}
+    <div class="home-columns">
+      <div class="home-column">
+        <article class="home-card" data-open="live"><span class="emoji">📺</span><h2>TV ao vivo</h2><p>Canais, categorias e programação</p></article>
+      </div>
+      <div class="home-column">
+        <article class="home-card" data-open="movies"><span class="emoji">🎬</span><h2>Filmes</h2><p>Catálogo completo e pesquisa</p></article>
+        <button class="quick-button shortcut" data-action="playlists">☷ &nbsp; Listas de reprodução</button>
+      </div>
+      <div class="home-column">
+        <article class="home-card" data-open="series"><span class="emoji">🎞️</span><h2>Séries</h2><p>Temporadas e episódios</p></article>
+        <div class="quick-row">
+          <button class="quick-button half" data-open="catchup">◴ &nbsp; Catch Up</button>
+          <button class="quick-button half" data-open="favorites">♡ &nbsp; Favoritos</button>
+        </div>
+      </div>
+    </div>
+  </section><footer class="footer"><span>Lista ativa: ${esc(playlist?.name || 'Nenhuma')}</span><div class="footer-clock"><span class="footer-time">${timeStr}</span><span class="footer-date">${dateStr}</span></div></footer>`);
+
+  // Atualizar relógio a cada minuto
+  if (window.homeClockInterval) clearInterval(window.homeClockInterval);
+  window.homeClockInterval = setInterval(() => {
+    const now = new Date();
+    const timeEl = document.querySelector('.footer-time');
+    const dateEl = document.querySelector('.footer-date');
+    if (timeEl) timeEl.textContent = now.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+    if (dateEl) dateEl.textContent = now.toLocaleDateString('pt-PT', { weekday: 'long', day: '2-digit', month: '2-digit' });
+  }, 60000);
+
   app.querySelectorAll('[data-open]').forEach(card => card.addEventListener('click', () => {
     const section = card.dataset.open;
     if (section === 'live') showLive();
@@ -180,34 +228,141 @@ function showHome() {
     if (section === 'catchup') showCatchup();
     if (section === 'favorites' || section === 'history') showSaved(section);
   }));
+  app.querySelectorAll('[data-action="playlists"]').forEach(btn => btn.addEventListener('click', () => routeAction('playlists')));
 }
 
 function showSplash(next) {
-  app.innerHTML = `<main class="splash"><div class="brand-mark large">T</div><h1>Tuga IPTV</h1><div class="spinner"></div></main>`;
+  app.innerHTML = `<main class="splash"><img class="splash-logo" src="../tugaiptv-logo-proposta.svg" alt="Tuga IPTV"><div class="spinner"></div></main>`;
   setTimeout(next, 3000);
 }
 
 function showPairing() {
   state.route = 'pairing';
   const serviceUrl = state.settings.serviceUrl || SERVICE_DEFAULT;
-  shell('Associar dispositivo', `<section class="content"><div class="info-page"><h2>Gestão de listas</h2><p>Usa estes dados para associar a aplicação ao portal Tuga IPTV. Também podes continuar e adicionar uma lista diretamente.</p>
-    <div class="copy-row"><span>Endereço MAC</span><code>${esc(state.settings.mac)}</code><button class="secondary" data-copy="${esc(state.settings.mac)}">Copiar</button></div>
-    <div class="copy-row"><span>Código</span><code>${esc(state.settings.key)}</code><button class="secondary" data-copy="${esc(state.settings.key)}">Copiar</button></div>
-    <div class="field full"><label>Endereço do portal</label><input id="service-url" value="${esc(serviceUrl)}"></div>
-    <div class="home-bottom"><button id="pair-sync" class="primary">Sincronizar listas do portal</button><button id="pair-open" class="secondary">Abrir portal</button><button id="pair-continue" class="secondary">Continuar para o menu</button></div>
-    <p id="pair-status" class="status-text"></p></div></section>`);
-  app.querySelectorAll('[data-copy]').forEach(btn => btn.onclick = () => navigator.clipboard.writeText(btn.dataset.copy));
-  $('#pair-open').onclick = () => window.tuga.openExternal(serviceUrl);
-  $('#service-url').onchange = async event => {
-    state.settings.serviceUrl = event.target.value.trim().replace(/\/+$/, '');
-    await saveSettings();
+  const isTrial = state.settings.licenseTrial;
+  const expiresAt = state.settings.licenseExpiresAt || 0;
+  let trialHtml = '';
+  if (isTrial && expiresAt > 0) {
+    const remaining = expiresAt - Date.now();
+    const days = Math.max(0, Math.ceil(remaining / 86400000));
+    trialHtml = `<div class="pair-banner trial">${days === 1 ? 'Trial gratuito: falta 1 dia · depois, 4,99 €/mês' : `Trial gratuito: faltam ${days} dias · depois, 4,99 €/mês`}</div>`;
+  } else if (expiresAt > 0) {
+    trialHtml = `<div class="pair-banner active">Licença ativa · 4,99 €/mês após o período de teste</div>`;
+  } else {
+    trialHtml = `<div class="pair-banner active">Licença ativa</div>`;
+  }
+
+  const html = `<section class="content pairing-content">
+    <header class="pair-header">
+      <div class="pair-brand">
+        <img src="../tugaiptv-logo-proposta.svg" alt="TugaIPTV" class="pair-logo">
+        <div class="pair-brand-text">
+          <span class="pair-brand-tuga">Tuga</span><span class="pair-brand-iptv">IPTV</span>
+        </div>
+      </div>
+      <span class="pair-online" title="Online" aria-label="Online">●</span>
+    </header>
+    ${trialHtml}
+    <div class="pair-columns">
+      <div class="pair-col pair-col-left">
+        <h2 class="pair-title">Adiciona a tua primeira lista</h2>
+        <p class="pair-instructions">Acede ao website de gestão e introduz os dados abaixo para associares a tua lista.</p>
+        <div class="pair-field-row" id="pair-mac-row">
+          <span class="pair-field-icon" aria-hidden="true">▣</span>
+          <div class="pair-field-content">
+            <span class="pair-field-label">Endereço MAC</span>
+            <span class="pair-field-value" id="pair-mac">${esc(state.settings.mac)}</span>
+          </div>
+          <button class="pair-copy-btn" data-copy="${esc(state.settings.mac)}" data-item="Endereço MAC" title="Copiar MAC">⧉ Copiar</button>
+        </div>
+        <div class="pair-field-row" id="pair-key-row">
+          <span class="pair-field-icon" aria-hidden="true">▣</span>
+          <div class="pair-field-content">
+            <span class="pair-field-label">Chave do dispositivo</span>
+            <span class="pair-field-value" id="pair-key">${esc(state.settings.key)}</span>
+          </div>
+          <button class="pair-copy-btn" data-copy="${esc(state.settings.key)}" data-item="Chave do dispositivo" title="Copiar chave">⧉ Copiar</button>
+        </div>
+        <p class="pair-mac-note">O Windows não disponibiliza o MAC físico; este é um identificador próprio da app.</p>
+        <div class="pair-buttons">
+          <button id="pair-continue" class="pair-btn outline">Continuar</button>
+          <button id="pair-refresh" class="pair-btn outline">Recarregar</button>
+          <button id="pair-cancel" class="pair-btn outline">Cancelar</button>
+        </div>
+      </div>
+      <div class="pair-col pair-col-right">
+        <button id="pair-website" class="pair-website-btn">${serviceUrl ? '⌁  Abrir website de gestão' : '⌁  Configurar website'}</button>
+        <button id="pair-local" class="pair-btn outline pair-local-btn">＋  Adicionar lista pela aplicação</button>
+        <div class="pair-qr-placeholder" aria-label="Código QR">O código QR será apresentado<br>quando o website estiver disponível.</div>
+      </div>
+    </div>
+    <p id="pair-status" class="status-text"></p>
+  </section>`;
+
+  shell('Associar dispositivo', html);
+
+  // Copy buttons with focus states like Android
+  app.querySelectorAll('.pair-copy-btn').forEach(btn => {
+    btn.onclick = () => {
+      navigator.clipboard.writeText(btn.dataset.copy);
+      const originalText = btn.textContent;
+      btn.textContent = 'Copiado!';
+      setTimeout(() => btn.textContent = originalText, 1500);
+    };
+    btn.onfocus = () => {
+      btn.style.background = '#283531';
+      btn.style.borderColor = 'var(--gold)';
+      btn.style.borderWidth = '2px';
+    };
+    btn.onblur = () => {
+      btn.style.background = '';
+      btn.style.borderColor = '';
+      btn.style.borderWidth = '';
+    };
+  });
+
+  // Website button
+  $('#pair-website').onclick = () => {
+    const url = state.settings.serviceUrl || SERVICE_DEFAULT;
+    if (url && !url.includes('tugaiptv.workers.dev')) {
+      window.tuga.openExternal(url);
+    } else {
+      showServiceUrlDialog();
+    }
   };
-  $('#pair-sync').onclick = () => syncWebsite(true);
+
+  // Local playlist button
+  $('#pair-local').onclick = () => {
+    state.settings.setupDone = true;
+    saveSettings().then(() => showPlaylists());
+  };
+
+  // Continue button
   $('#pair-continue').onclick = async () => {
     state.settings.setupDone = true;
     await saveSettings();
     showHome();
   };
+
+  // Refresh button - sync
+  $('#pair-refresh').onclick = () => syncWebsite(true);
+
+  // Cancel button
+  $('#pair-cancel').onclick = () => showHome();
+}
+
+function showServiceUrlDialog() {
+  const current = state.settings.serviceUrl || SERVICE_DEFAULT;
+  const input = prompt('Introduz o endereço do serviço TugaIPTV (https://...):', current);
+  if (input && input.trim()) {
+    const url = input.trim().replace(/\/+$/, '');
+    if (!url.startsWith('https://')) {
+      alert('Usa um endereço https:// para proteger a chave e os dados da lista.');
+      return;
+    }
+    state.settings.serviceUrl = url;
+    saveSettings().then(() => showPairing());
+  }
 }
 
 function randomDeviceIdentity() {
@@ -258,18 +413,218 @@ async function syncWebsite(showStatus = false) {
 function showPlaylists() {
   state.route = 'playlists';
   const activeId = state.settings.activeId;
-  const rows = state.playlists.map(item => `<div class="row"><span class="row-name">${esc(item.name)}</span><span class="pill">${esc(item.type === 'xtream' ? 'Xtream' : 'M3U')}${item.id === activeId ? ' · Ativa' : ''}</span><button class="secondary" data-use="${esc(item.id)}">${item.id === activeId ? 'Ativa' : 'Usar'}</button><button class="secondary" data-delete="${esc(item.id)}">×</button></div>`).join('');
-  shell('Listas de reprodução', `<section class="content"><div class="info-page"><div class="panel-header"><h2>As tuas listas</h2><div class="spacer"></div><button id="add-playlist" class="primary">＋ Adicionar lista</button><button id="sync-playlists" class="secondary">Sincronizar</button></div><div id="playlist-list" class="scroll-list">${rows || '<p class="status-text">Ainda não tens listas guardadas.</p>'}</div><p id="playlist-status" class="status-text"></p></div></section>`);
-  $('#add-playlist').onclick = showAddPlaylist;
-  $('#sync-playlists').onclick = () => syncWebsite(false).then(() => showPlaylists());
-  app.querySelectorAll('[data-use]').forEach(btn => btn.onclick = async () => {
-    state.settings.activeId = btn.dataset.use; await saveSettings(); showPlaylists();
+  const rows = state.playlists.map(item => {
+    const isActive = item.id === activeId;
+    const fromSite = item.source === 'site';
+    const typeLabel = item.type === 'xtream' ? 'Xtream Codes' : 'URL M3U';
+    const actionLabel = fromSite ? (isActive ? 'Ativa' : 'Ativar') : (isActive ? 'Ativa' : 'Usar');
+    const actionAttr = fromSite ? 'data-activate' : 'data-use';
+    return `<div class="playlist-row${isActive ? ' active' : ''}" data-id="${esc(item.id)}">
+      <span class="playlist-icon">♫</span>
+      <div class="playlist-info">
+        <span class="playlist-name">${esc(item.name)}</span>
+        <span class="playlist-meta">${esc(typeLabel)}${isActive ? '  •  Ativa' : ''}${fromSite ? '  •  Portal' : ''}</span>
+      </div>
+      <button class="playlist-btn secondary" ${actionAttr}="${esc(item.id)}">${esc(actionLabel)}</button>
+      <button class="playlist-btn secondary edit-btn" data-edit="${esc(item.id)}" title="Editar">✎</button>
+      <button class="playlist-btn secondary delete-btn" data-delete="${esc(item.id)}" title="Remover">×</button>
+    </div>`;
+  }).join('');
+
+  shell('Listas de reprodução', `<section class="content playlists-content">
+    <div class="info-page">
+      <div class="panel-header">
+        <button class="back-button" data-action="home">‹</button>
+        <h2>Listas de reprodução</h2>
+        <div class="spacer"></div>
+        <button id="sync-playlists" class="secondary">↻  Atualizar</button>
+        <button id="add-playlist" class="primary">＋  Adicionar lista</button>
+      </div>
+      <p class="playlist-intro">Adiciona a tua lista ou toca Atualizar para importar uma lista guardada no portal. As listas existentes mantêm-se quando atualizas a app.</p>
+      <div id="playlist-list" class="scroll-list">${rows || '<p class="status-text">Ainda não tens listas. Toca em ‘Adicionar lista’ para começar.</p>'}</div>
+      <p id="playlist-status" class="status-text"></p>
+    </div>
+  </section>`);
+
+  $('#add-playlist').onclick = () => showPlaylistDialog(null);
+  $('#sync-playlists').onclick = () => refreshPortalPlaylists(true);
+  app.querySelectorAll('[data-use], [data-activate]').forEach(btn => {
+    const id = btn.dataset.use || btn.dataset.activate;
+    const fromSite = btn.hasAttribute('data-activate');
+    btn.onclick = async () => {
+      if (fromSite) {
+        await activatePortalPlaylist(id);
+      } else {
+        state.settings.activeId = id;
+        await saveSettings();
+      }
+      showPlaylists();
+    };
   });
-  app.querySelectorAll('[data-delete]').forEach(btn => btn.onclick = async () => {
-    state.playlists = state.playlists.filter(item => item.id !== btn.dataset.delete);
-    if (state.settings.activeId === btn.dataset.delete) state.settings.activeId = state.playlists[0]?.id || '';
-    await saveSettings(); showPlaylists();
+  app.querySelectorAll('[data-edit]').forEach(btn => {
+    btn.onclick = () => showPlaylistDialog(state.playlists.find(p => p.id === btn.dataset.edit));
   });
+  app.querySelectorAll('[data-delete]').forEach(btn => {
+    btn.onclick = () => confirmRemovePlaylist(btn.dataset.delete);
+  });
+}
+
+async function refreshPortalPlaylists(notify) {
+  const syncBtn = $('#sync-playlists');
+  if (syncBtn) { syncBtn.disabled = true; syncBtn.textContent = 'A sincronizar…'; }
+  try {
+    const oldActive = state.settings.activeId;
+    await syncWebsite(false);
+    showPlaylists();
+    if (notify) {
+      const status = $('#playlist-status');
+      if (status) status.textContent = 'Listas do portal atualizadas.';
+    }
+    if (oldActive !== state.settings.activeId) {
+      await preloadActivePlaylist(true);
+    }
+  } finally {
+    if (syncBtn) { syncBtn.disabled = false; syncBtn.textContent = '↻  Atualizar'; }
+  }
+}
+
+async function activatePortalPlaylist(id) {
+  const status = $('#playlist-status');
+  try {
+    const result = await requestJson(`${apiBase()}&action=activate_playlist&playlist_id=${enc(id)}`, { timeout: 30000 });
+    if (result.success) {
+      state.settings.activeId = id;
+      await saveSettings();
+      if (status) status.textContent = 'Lista ativada.';
+    } else {
+      if (status) status.textContent = result.message || 'Falha ao ativar lista.';
+    }
+  } catch (e) {
+    if (status) status.textContent = e.message;
+  }
+}
+
+function showPlaylistDialog(existing) {
+  const isEdit = !!existing;
+  const fromSite = existing?.source === 'site';
+  const type = existing?.type || 'm3u';
+
+  const modal = document.createElement('div');
+  modal.className = 'modal-backdrop';
+  modal.innerHTML = `<div class="modal"><h2>${isEdit ? 'Editar lista de reprodução' : 'Adicionar lista de reprodução'}</h2>
+    <div class="playlist-tabs">
+      <button class="tab-btn${type === 'm3u' ? ' active' : ''}" data-tab="m3u">URL M3U</button>
+      <button class="tab-btn${type === 'xtream' ? ' active' : ''}" data-tab="xtream">Xtream Codes API</button>
+    </div>
+    <div class="form-grid" id="playlist-form">
+      <!-- fields injected here -->
+    </div>
+    <div id="pl-error" class="status-text"></div>
+    <p class="playlist-note">${fromSite ? 'As alterações serão sincronizadas com o serviço TugaIPTV.' : 'Os dados são guardados localmente neste dispositivo.'}</p>
+    <div class="modal-actions"><button class="secondary" id="pl-cancel">Fechar</button><button class="primary" id="pl-save">${isEdit ? 'Guardar alterações' : 'Adicionar lista'}</button></div></div>`;
+
+  document.body.append(modal);
+  renderPlaylistForm(type, existing, modal);
+
+  modal.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.onclick = () => {
+      modal.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderPlaylistForm(btn.dataset.tab, existing, modal);
+    };
+  });
+
+  $('#pl-cancel', modal).onclick = () => modal.remove();
+  modal.onclick = e => { if (e.target === modal) modal.remove(); };
+  $('#pl-save', modal).onclick = () => savePlaylist(modal, existing);
+}
+
+function renderPlaylistForm(type, existing, modal) {
+  const form = modal.querySelector('#playlist-form');
+  if (type === 'm3u') {
+    form.innerHTML = `
+      <div class="field"><label>Nome da lista</label><input id="pl-name" placeholder="Ex.: A minha lista" value="${esc(existing?.name || '')}"></div>
+      <div class="field full"><label>URL M3U</label><input id="pl-url" placeholder="https://servidor/lista.m3u" value="${esc(existing?.url || '')}"></div>
+    `;
+  } else {
+    form.innerHTML = `
+      <div class="field"><label>Nome da lista</label><input id="pl-name" placeholder="Ex.: A minha lista" value="${esc(existing?.name || '')}"></div>
+      <div class="field full"><label>Endereço do servidor</label><input id="pl-server" placeholder="https://servidor:porta" value="${esc(existing?.server || '')}"></div>
+      <div class="field"><label>Utilizador</label><input id="pl-user" placeholder="Utilizador Xtream" value="${esc(existing?.username || '')}"></div>
+      <div class="field"><label>Palavra-passe</label><input id="pl-pass" type="password" placeholder="Palavra-passe Xtream" value="${esc(existing?.password || '')}"></div>
+    `;
+  }
+}
+
+async function savePlaylist(modal, existing) {
+  const errorEl = modal.querySelector('#pl-error');
+  const isEdit = !!existing;
+  const fromSite = existing?.source === 'site';
+  const activeTab = modal.querySelector('.tab-btn.active')?.dataset.tab || 'm3u';
+
+  const name = modal.querySelector('#pl-name').value.trim();
+  if (!name) { errorEl.textContent = 'Escreve um nome para a lista'; return; }
+
+  let item = { name, type: activeTab, source: fromSite ? 'site' : 'local' };
+
+  try {
+    if (activeTab === 'm3u') {
+      const url = modal.querySelector('#pl-url').value.trim();
+      if (!/^https?:\/\//i.test(url)) { errorEl.textContent = 'Introduz um endereço HTTP ou HTTPS válido'; return; }
+      item.url = url;
+    } else {
+      const server = modal.querySelector('#pl-server').value.trim().replace(/\/+$/, '');
+      const username = modal.querySelector('#pl-user').value.trim();
+      const password = modal.querySelector('#pl-pass').value;
+      if (!/^https?:\/\//i.test(server)) { errorEl.textContent = 'O servidor deve começar por http:// ou https://'; return; }
+      if (!username) { errorEl.textContent = 'Introduz o utilizador'; return; }
+      if (!password) { errorEl.textContent = 'Introduz a palavra-passe'; return; }
+      item.server = server; item.username = username; item.password = password;
+    }
+
+    if (isEdit && fromSite) {
+      await requestJson(`${apiBase()}&action=update_playlist&playlist_id=${enc(existing.id)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(item)
+      });
+      if (existing.id === state.settings.activeId) await preloadActivePlaylist(true);
+    } else if (isEdit) {
+      const idx = state.playlists.findIndex(p => p.id === existing.id);
+      if (idx >= 0) { item.id = existing.id; state.playlists[idx] = item; }
+      if (existing.id === state.settings.activeId) await preloadActivePlaylist(true);
+    } else {
+      item.id = crypto.randomUUID().replaceAll('-', '');
+      state.playlists.unshift(item);
+      state.settings.activeId = item.id;
+    }
+
+    await saveSettings();
+    modal.remove();
+    showPlaylists();
+    if (!isEdit || fromSite) {
+      const status = $('#playlist-status');
+      if (status) status.textContent = isEdit ? 'Lista atualizada.' : 'Lista guardada; a carregar canais, filmes e séries…';
+      if (!fromSite) loadPlaylistCatalog().catch(e => { const s = $('#playlist-status'); if (s) s.textContent = e.message; });
+    }
+  } catch (e) {
+    errorEl.textContent = e.message || 'Não foi possível guardar a lista';
+  }
+}
+
+function confirmRemovePlaylist(id) {
+  const playlist = state.playlists.find(p => p.id === id);
+  if (!playlist) return;
+  const fromSite = playlist.source === 'site';
+  if (confirm(`Queres remover ‘${playlist.name}’ deste dispositivo?`)) {
+    if (fromSite) {
+      requestJson(`${apiBase()}&action=delete_playlist&playlist_id=${enc(id)}`, { method: 'POST' })
+        .then(() => showPlaylists())
+        .catch(e => { const s = $('#playlist-status'); if (s) s.textContent = e.message; });
+    } else {
+      state.playlists = state.playlists.filter(p => p.id !== id);
+      if (state.settings.activeId === id) state.settings.activeId = state.playlists[0]?.id || '';
+      saveSettings().then(showPlaylists);
+    }
+  }
 }
 
 function showAddPlaylist() {
@@ -364,10 +719,38 @@ async function loadPlaylistCatalog() {
   if (loading) loading.textContent = `Carregados: ${playlist.live.length} canais · ${playlist.movies.length} filmes · ${playlist.series.length} séries`;
 }
 function showLive() {
-  state.route = 'live'; const playlist = activePlaylist();
-  shell('TV ao vivo', `<section class="content live-layout"><aside class="list-panel"><input id="category-search" class="search" placeholder="Pesquisar categoria"><div class="scroll-list" id="categories">${categoryList(playlist?.live || [], state.selectedCategory, 'category')}</div></aside><aside class="list-panel"><input id="channel-search" class="search" placeholder="Pesquisar canal"><div class="scroll-list" id="channels"></div></aside><section class="channel-preview"><div class="preview-video"><video id="preview-video" muted autoplay playsinline></video></div><div class="preview-title" id="preview-title">Escolhe um canal</div><div class="epg-preview" id="preview-epg">A programação do canal aparecerá aqui.</div><button class="primary" id="play-live">▶ Ver canal</button></section></section><div id="catalog-loading" class="status-text"></div>`);
-  bindLibraryEvents();
-  loadPlaylistCatalog().then(() => { state.liveChannels = activePlaylist().live || []; renderLiveCategories(); renderChannels(); }).catch(e => { const el=$('#catalog-loading'); if(el) el.textContent=e.message; });
+  state.route = 'live'; state.showingGuide = false;
+  const playlist = activePlaylist();
+  const liveChannels = playlist?.live || [];
+  state.liveChannels = liveChannels;
+
+  const header = `<header class="topbar"><button class="back-button" data-action="home">‹</button><div class="brand" style="min-width:0"><span class="page-title" style="font-size:19px;font-weight:700;color:var(--gold)">TV ao vivo</span></div><span style="color:var(--green);font-size:12px;font-weight:700">●</span></header>`;
+
+  const categoriesHtml = renderCategoriesHtml(liveChannels);
+  const channelsHtml = renderChannelsHtml(liveChannels, '');
+
+  shell('TV ao vivo', `${header}<section class="content live-layout" style="padding:6px;height:calc(100vh - 76px)">
+    <div class="live-col">
+      <input id="category-search" class="live-search" placeholder="Pesquisar categoria     ⌕">
+      <div class="live-scroll" id="categories">${categoriesHtml}</div>
+    </div>
+    <div class="live-col">
+      <input id="channel-search" class="live-search" placeholder="Pesquisar canais     ⌕">
+      <div class="live-scroll" id="channels">${channelsHtml}</div>
+    </div>
+    <div class="live-col live-preview" id="live-preview">
+      ${renderPreviewHtml()}
+    </div>
+  </section><div id="catalog-loading" class="status-text"></div>`);
+
+  bindLiveEvents();
+  loadPlaylistCatalog().then(() => {
+    state.liveChannels = activePlaylist().live || [];
+    $('#categories').innerHTML = renderCategoriesHtml(state.liveChannels);
+    $('#channels').innerHTML = renderChannelsHtml(state.liveChannels, '');
+    bindLiveListEvents();
+    renderPreview();
+  }).catch(e => { const el=$('#catalog-loading'); if(el) el.textContent=e.message; });
 }
 function renderLiveCategories() {
   const el=$('#categories'); if(!el)return; el.innerHTML=categoryList(state.liveChannels,state.selectedCategory,'category');

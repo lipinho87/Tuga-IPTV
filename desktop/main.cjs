@@ -151,6 +151,7 @@ function createWindow() {
     backgroundColor: '#0f1122',
     title: 'Tuga IPTV',
     autoHideMenuBar: true,
+    show: false, // não mostrar até estar pronto
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -159,6 +160,11 @@ function createWindow() {
     },
   });
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.maximize(); // abre maximizada
+  });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     try { shell.openExternal(safeWebUrl(url).toString()); } catch { }
     return { action: 'deny' };
