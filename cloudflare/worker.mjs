@@ -34,6 +34,9 @@ async function handleApi(request, env, url) {
   if (url.pathname === '/api/app/latest' && request.method === 'GET') {
     return latestAppRelease(request);
   }
+  if (url.pathname === '/api/app/windows' && request.method === 'GET') {
+    return latestWindowsRelease(request);
+  }
 
   if (url.pathname === '/api/auth/login' && request.method === 'POST') {
     return login(request, env);
@@ -186,6 +189,34 @@ async function latestAppRelease(request) {
     notes: release.body || '',
     published_at: release.published_at || '',
     download_url: apk.browser_download_url,
+  });
+}
+
+// As versões Windows têm etiquetas próprias (windows-v1.2.3) e nunca são a "latest" do GitHub.
+async function latestWindowsRelease(request) {
+  const response = await fetch('https://api.github.com/repos/lipinho87/Tuga-IPTV/releases?per_page=100', {
+    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'TugaIPTV-Portal' },
+    cf: { cacheTtl: 300, cacheEverything: true },
+  });
+  if (!response.ok) return jsonResponse(request, 502, {
+    error: 'Não foi possível consultar a versão mais recente da app.',
+  });
+  const [latest] = (await response.json())
+    .filter(release => !release.draft && !release.prerelease)
+    .map(release => ({
+      release,
+      version: /^windows-v(\d+\.\d+\.\d+)$/.exec(release.tag_name)?.[1],
+      installer: release.assets.find(asset => asset.name === 'TugaIPTV-Setup.exe'),
+    }))
+    .filter(item => item.version && item.installer)
+    .sort((a, b) => b.version.localeCompare(a.version, 'en', { numeric: true }));
+  if (!latest) return jsonResponse(request, 404, {
+    error: 'Ainda não existe um instalador para Windows publicado.',
+  });
+  return jsonResponse(request, 200, {
+    version: latest.version,
+    published_at: latest.release.published_at || '',
+    download_url: latest.installer.browser_download_url,
   });
 }
 

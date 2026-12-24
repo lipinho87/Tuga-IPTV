@@ -193,6 +193,15 @@
     }
   }
 
+  async function loadWindowsRelease() {
+    try {
+      const release = await api('/api/app/windows');
+      $('windows-version').textContent = release.version;
+      $('download-windows').href = release.download_url;
+      $('windows-date').textContent = new Date(release.published_at).toLocaleDateString('pt-PT');
+    } catch { /* fica a ligação indicada na página */ }
+  }
+
   $('logout').addEventListener('click', async () => {
     try { await api('/api/auth/session', { method: 'DELETE' }); } catch { /* local sign-out still works */ }
     token = '';
@@ -398,6 +407,7 @@
   const requestedPage = location.hash.slice(1);
   setPage(['playlists', 'activation', 'app'].includes(requestedPage) ? requestedPage : 'playlists');
   loadAppRelease();
+  loadWindowsRelease();
   if (token) {
     Promise.all([api('/api/playlists'), api('/api/app/access')]).then(([result, currentAccess]) => {
       setAccess(currentAccess);
