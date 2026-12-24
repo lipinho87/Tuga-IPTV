@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
-const { randomBytes } = require('node:crypto');
+const { createHash } = require('node:crypto');
 const { gunzipSync } = require('node:zlib');
 const { createLicenseClient } = require('./license.cjs');
 
@@ -113,14 +113,66 @@ async function preferencesPath() {
 }
 
 async function readPreferences() {
+  let settings;
   try {
-    return JSON.parse(await fs.readFile(await preferencesPath(), 'utf8'));
+    settings = JSON.parse(await fs.readFile(await preferencesPath(), 'utf8'));
   } catch {
     return {};
   }
+  // Versões antigas guardavam aqui o catálogo inteiro (centenas de MB); agora fica em ficheiros próprios.
+  let migrated = false;
+  for (const playlist of settings.playlists || []) {
+    if (!Array.isArray(playlist.live)) continue;
+    playlist.counts = { live: playlist.live.length, movies: playlist.movies?.length || 0, series: playlist.series?.length || 0 };
+    for (const field of ['live', 'movies', 'series', '_loaded', '_loadedAt']) delete playlist[field];
+    migrated = true;
+  }
+  if (migrated) await writePreferences(settings);
+  return settings;
 }
 
-async function writePreferences(value) {
+const CATALOG_KINDS = ['live', 'movies', 'series'];
+const catalogDirectory = () => path.join(app.getPath('userData'), 'catalogs');
+function catalogPath(source, kind) {
+  if (!CATALOG_KINDS.includes(kind)) throw new Error('Tipo de catálogo inválido.');
+  return path.join(catalogDirectory(), `${createHash('sha256').update(String(source)).digest('hex').slice(0, 32)}-${kind}.json`);
+}
+
+async function readCatalog(source, kind) {
+  const file = catalogPath(source, kind);
+  try {
+    const [text, info] = await Promise.all([fs.readFile(file, 'utf8'), fs.stat(file)]);
+    return { text, savedAt: info.mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
+async function writeCatalog(source, kind, text) {
+  const file = catalogPath(source, kind);
+  await fs.mkdir(catalogDirectory(), { recursive: true });
+  await fs.writeFile(`${file}.tmp`, text, 'utf8');
+  await fs.rename(`${file}.tmp`, file);
+}
+
+// Remove catálogos de listas que já não são usadas há um mês.
+async function pruneCatalogs() {
+  const limit = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  for (const name of await fs.readdir(catalogDirectory()).catch(() => [])) {
+    const file = path.join(catalogDirectory(), name);
+    if ((await fs.stat(file)).mtimeMs < limit) await fs.rm(file, { force: true });
+  }
+}
+
+let preferencesQueue = Promise.resolve();
+function writePreferences(value) {
+  // Uma gravação de cada vez, para não disputarem o ficheiro temporário.
+  const write = preferencesQueue.then(() => savePreferences(value));
+  preferencesQueue = write.catch(() => {});
+  return write;
+}
+
+async function savePreferences(value) {
   const file = await preferencesPath();
   await fs.mkdir(path.dirname(file), { recursive: true });
   const temp = file + '.tmp';
@@ -132,6 +184,8 @@ async function writePreferences(value) {
 ipcMain.handle('app:version', () => app.getVersion());
 ipcMain.handle('settings:read', readPreferences);
 ipcMain.handle('settings:write', (_event, value) => writePreferences(value));
+ipcMain.handle('catalog:read', (_event, source, kind) => readCatalog(source, kind));
+ipcMain.handle('catalog:write', (_event, source, kind, text) => writeCatalog(source, kind, text));
 ipcMain.handle('stream:port', () => streamProxyPort);
 ipcMain.handle('stream:proxy-url', (_event, url, headers) => {
   const safeUrl = safeWebUrl(url).toString();
@@ -201,6 +255,7 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('license:check', (_event, options) => license.check(options));
   ipcMain.handle('license:activate', (_event, options) => license.activate(options));
+  pruneCatalogs().catch(() => {});
   streamProxy = makeProxyServer();
   streamProxy.listen(0, '127.0.0.1', () => {
     streamProxyPort = streamProxy.address().port;

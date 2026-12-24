@@ -192,8 +192,9 @@ const ICONS = {
   favorites: icon('<path d="M12 20s-7.5-4.6-7.5-10.200A4.3 4.3 0 0 1 12 7.200a4.3 4.3 0 0 1 7.5 2.600C19.5 15.4 12 20 12 20z"/>'),
 };
 
-function homeCard(section, title, subtitle, items, unit) {
-  const detail = items?.length ? `${items.length.toLocaleString('pt-PT')} ${unit}` : subtitle;
+function homeCard(section, title, subtitle, unit) {
+  const count = activePlaylist()?.counts?.[section];
+  const detail = count ? `${count.toLocaleString('pt-PT')} ${unit}` : subtitle;
   return `<button class="home-card ${section}" data-open="${section}"><span class="home-card-icon">${ICONS[section]}</span><span class="home-card-title">${title}</span><span class="home-card-detail">${detail}</span></button>`;
 }
 
@@ -221,13 +222,13 @@ function showHome() {
     </header>
     ${licenseBannerHtml('home-license')}
     <section class="home-grid">
-      ${homeCard('live', 'TV ao vivo', 'Canais e programação', playlist?.live, 'canais')}
+      ${homeCard('live', 'TV ao vivo', 'Canais e programação', 'canais')}
       <div class="home-column">
-        ${homeCard('movies', 'Filmes', 'Catálogo e pesquisa', playlist?.movies, 'filmes')}
+        ${homeCard('movies', 'Filmes', 'Catálogo e pesquisa', 'filmes')}
         ${homeShortcut('playlists', 'Listas de reprodução')}
       </div>
       <div class="home-column">
-        ${homeCard('series', 'Séries', 'Temporadas e episódios', playlist?.series, 'séries')}
+        ${homeCard('series', 'Séries', 'Temporadas e episódios', 'séries')}
         <div class="home-shortcuts">${homeShortcut('catchup', 'Catch Up')}${homeShortcut('favorites', 'Favoritos')}</div>
       </div>
     </section>
@@ -416,7 +417,7 @@ async function syncPortalPlaylists() {
   const remote = (result.playlists || []).map(item => {
     const old = previous.get(item.id);
     const sameSource = old && ['type', 'url', 'server', 'username', 'password'].every(key => (old[key] || '') === (item[key] || ''));
-    // Mantém o catálogo já carregado quando a origem da lista não mudou.
+    // Mantém os totais do catálogo quando a origem da lista não mudou.
     return sameSource ? { ...old, ...item, source: 'site' } : { ...item, source: 'site' };
   });
   state.playlists = [...remote, ...local];
@@ -517,8 +518,8 @@ async function loadActiveCatalogWithStatus() {
   if (!playlist) return;
   setPlaylistStatus('A carregar canais, filmes e séries…');
   try {
-    await loadPlaylistCatalog();
-    setPlaylistStatus(`Carregados ${playlist.live.length} canais, ${playlist.movies.length} filmes e ${playlist.series.length} séries.`);
+    const [live, movies, series] = await Promise.all(CATALOG_KINDS.map(loadCatalog));
+    setPlaylistStatus(`Carregados ${live.length} canais, ${movies.length} filmes e ${series.length} séries.`);
   } catch (error) {
     setPlaylistStatus(error.message);
   }
@@ -718,7 +719,7 @@ function showAddPlaylist() {
       await saveSettings();
       modal.remove();
       showPlaylists();
-      loadPlaylistCatalog().catch(error => { const status = $('#playlist-status'); if (status) status.textContent = error.message; });
+      loadActiveCatalogWithStatus();
     } catch (e) { error.textContent = e.message; }
   };
 }
@@ -743,52 +744,105 @@ function vodItemUrl(item) {
   const s = xtreamSource();
   return `${s.server}/movie/${enc(s.username)}/${enc(s.password)}/${enc(item.stream_id)}.${enc(item.container_extension || 'mp4')}`;
 }
-function normalized(item, kind) {
-  return { ...item, id: String(item.stream_id || item.series_id || item.id || crypto.randomUUID()), title: item.name || item.title || 'Sem título', category: item.category_name || item.category || 'Outros', logo: item.stream_icon || item.cover || item.logo || '', kind };
-}
+// ===== Catálogos: um ficheiro por tipo, fora das definições e carregado só quando é preciso =====
 const CATALOG_TTL_MS = 6 * 60 * 60 * 1000;
-async function loadPlaylistCatalog() {
+const CATALOG_KINDS = ['live', 'movies', 'series'];
+const XTREAM_ACTIONS = {
+  live: ['get_live_categories', 'get_live_streams', 'live'],
+  movies: ['get_vod_categories', 'get_vod_streams', 'movie'],
+  series: ['get_series_categories', 'get_series', 'series'],
+};
+const catalogs = new Map(); // `${origem}\n${tipo}` -> { items, savedAt }
+const catalogRequests = new Map();
+const catalogSource = playlist => JSON.stringify([playlist.type, playlist.url, playlist.server, playlist.username, playlist.password]);
+const catalogKey = (playlist, kind) => `${catalogSource(playlist)}\n${kind}`;
+
+function catalogItems(kind, playlist = activePlaylist()) {
+  return (playlist && catalogs.get(catalogKey(playlist, kind))?.items) || [];
+}
+
+// Guarda só os campos que a app usa; as respostas dos fornecedores trazem muitos mais.
+function normalized(item, kind) {
+  const result = {
+    id: String(item.stream_id || item.series_id || item.id || crypto.randomUUID()),
+    title: item.name || item.title || 'Sem título',
+    category: item.category_name || item.category || 'Outros',
+    logo: item.stream_icon || item.cover || item.logo || '',
+    kind,
+  };
+  for (const field of ['stream_id', 'container_extension', 'url', 'headers', 'epgId', 'catchupDays', 'hasArchive', 'tv_archive']) {
+    if (item[field]) result[field] = item[field];
+  }
+  return result;
+}
+
+// A sincronização com o portal pode ter trocado o objeto durante o download.
+const currentPlaylist = playlist => state.playlists.find(item => item.id === playlist.id) || playlist;
+
+function storeCatalog(playlist, kind, items) {
+  const source = catalogSource(playlist);
+  // Em memória fica só a lista ativa; as outras voltam do disco.
+  const active = activePlaylist();
+  for (const key of catalogs.keys()) if (active && !key.startsWith(`${catalogSource(active)}\n`)) catalogs.delete(key);
+  catalogs.set(`${source}\n${kind}`, { items, savedAt: Date.now() });
+  const current = currentPlaylist(playlist);
+  current.counts = { ...current.counts, [kind]: items.length };
+  window.tuga.writeCatalog(source, kind, JSON.stringify(items)).catch(() => {});
+}
+
+async function fetchCatalog(playlist, kind) {
+  if (playlist.type === 'm3u' && !xtreamSource(playlist)) {
+    const { entries, epgUrl } = parseM3u(await requestText(playlist.url, { timeout: 180000 }));
+    currentPlaylist(playlist).epgUrl = epgUrl;
+    const groups = { live: [], movie: [], series: [] };
+    for (const entry of entries) groups[entry.kind].push(normalized({ ...entry, id: entry.url }, entry.kind));
+    storeCatalog(playlist, 'live', groups.live);
+    storeCatalog(playlist, 'movies', groups.movie);
+    storeCatalog(playlist, 'series', groups.series);
+  } else {
+    const [categoriesAction, itemsAction, itemKind] = XTREAM_ACTIONS[kind];
+    const [categories, items] = await Promise.all([xtreamAction(categoriesAction, {}, playlist), xtreamAction(itemsAction, {}, playlist)]);
+    const names = new Map((Array.isArray(categories) ? categories : []).map(row => [String(row.category_id), row.category_name]));
+    storeCatalog(playlist, kind, (Array.isArray(items) ? items : []).map(item =>
+      normalized({ ...item, category_name: names.get(String(item.category_id)) || 'Outros' }, itemKind)));
+  }
+  await saveSettings();
+}
+
+function refreshCatalog(playlist, kind) {
+  // Uma lista M3U traz os três tipos no mesmo ficheiro, por isso partilha o pedido.
+  const shared = playlist.type === 'm3u' && !xtreamSource(playlist);
+  const key = shared ? catalogSource(playlist) : catalogKey(playlist, kind);
+  if (!catalogRequests.has(key)) {
+    catalogRequests.set(key, fetchCatalog(playlist, kind).finally(() => catalogRequests.delete(key)));
+  }
+  return catalogRequests.get(key);
+}
+
+async function loadCatalog(kind) {
   const playlist = activePlaylist();
   if (!playlist) throw new Error('Adiciona uma lista de reprodução primeiro.');
-  if (playlist._loaded && Date.now() - (playlist._loadedAt || 0) < CATALOG_TTL_MS) return;
-  try {
-    await fetchPlaylistCatalog(playlist);
-  } catch (error) {
-    // Com o fornecedor em baixo, continua a mostrar o último catálogo guardado.
-    if (!playlist.live?.length) throw error;
+  const key = catalogKey(playlist, kind);
+  if (!catalogs.has(key)) {
+    const saved = await window.tuga.readCatalog(catalogSource(playlist), kind);
+    if (saved && !catalogs.has(key)) {
+      try { catalogs.set(key, { items: JSON.parse(saved.text), savedAt: saved.savedAt }); } catch { /* ficheiro danificado: pede de novo */ }
+    }
   }
+  const current = catalogs.get(key);
+  if (!current) await refreshCatalog(playlist, kind);
+  // Como no Android: mostra já o que está guardado e atualiza em segundo plano.
+  else if (Date.now() - current.savedAt > CATALOG_TTL_MS) refreshCatalog(playlist, kind).catch(() => {});
+  return catalogItems(kind, playlist);
 }
-async function fetchPlaylistCatalog(playlist) {
-  const loading = $('#catalog-loading'); if (loading) loading.textContent = 'A carregar canais e catálogo…';
-  if (playlist.type === 'm3u' && !xtreamSource(playlist)) {
-    const data = parseM3u(await requestText(playlist.url, { timeout: 180000 }));
-    playlist.epgUrl = data.epgUrl;
-    playlist.live = data.entries.filter(x => x.kind === 'live').map((x,i) => normalized({ ...x, stream_id: x.url, name: x.title }, 'live'));
-    playlist.movies = data.entries.filter(x => x.kind === 'movie').map((x,i) => normalized({ ...x, stream_id: x.url, name: x.title }, 'movie'));
-    playlist.series = data.entries.filter(x => x.kind === 'series').map((x,i) => normalized({ ...x, series_id: x.url, name: x.title }, 'series'));
-  } else {
-    const groups = await Promise.all(['get_live_categories','get_vod_categories','get_series_categories'].map(action => xtreamAction(action)));
-    const cats = groups.map(rows => Array.isArray(rows) ? rows : []);
-    const liveCat = new Map(cats[0].map(x => [String(x.category_id), x.category_name]));
-    const vodCat = new Map(cats[1].map(x => [String(x.category_id), x.category_name]));
-    const seriesCat = new Map(cats[2].map(x => [String(x.category_id), x.category_name]));
-    const [live,movies,series] = await Promise.all(['get_live_streams','get_vod_streams','get_series'].map(action => xtreamAction(action)));
-    playlist.live = (Array.isArray(live) ? live : []).map(x => normalized({ ...x, category_name: liveCat.get(String(x.category_id)) || 'Outros' }, 'live'));
-    playlist.movies = (Array.isArray(movies) ? movies : []).map(x => normalized({ ...x, category_name: vodCat.get(String(x.category_id)) || 'Outros' }, 'movie'));
-    playlist.series = (Array.isArray(series) ? series : []).map(x => normalized({ ...x, category_name: seriesCat.get(String(x.category_id)) || 'Outros' }, 'series'));
-  }
-  playlist._loaded = true;
-  playlist._loadedAt = Date.now();
-  await saveSettings();
-  if (loading) loading.textContent = `Carregados: ${playlist.live.length} canais · ${playlist.movies.length} filmes · ${playlist.series.length} séries`;
-}
+
 // ===== TV ao vivo: réplica do LiveTvActivity do Android =====
 const LIVE_ALL = 'Todas';
 
 function showLive() {
   state.route = 'live';
   releasePreview();
-  const channels = activePlaylist()?.live || [];
+  const channels = catalogItems('live');
   Object.assign(state, {
     liveChannels: channels, selectedCategory: LIVE_ALL, selectedChannel: channels[0] || null,
     liveShowingGuide: false, liveEpgProgrammes: [], liveEpgError: '', liveEpgLoading: false,
@@ -803,7 +857,7 @@ function showLive() {
     </section></main>`;
   $('#live-back').onclick = showHome;
   $('#live-category-search').oninput = renderLiveCategories;
-  $('#live-channel-search').oninput = renderLiveChannels;
+  $('#live-channel-search').oninput = debounce(renderLiveChannels);
   $('#live-categories').onclick = event => {
     const row = event.target.closest('[data-category]');
     if (!row) return;
@@ -821,7 +875,7 @@ function showLive() {
   };
   renderLiveScreen();
 
-  loadPlaylistCatalog().then(() => updateLiveChannels(''), error => updateLiveChannels(error.message));
+  loadCatalog('live').then(() => updateLiveChannels(''), error => updateLiveChannels(error.message));
 }
 
 function renderLiveScreen() {
@@ -833,7 +887,7 @@ function renderLiveScreen() {
 
 function updateLiveChannels(error) {
   if (state.route !== 'live') return;
-  const channels = activePlaylist()?.live || [];
+  const channels = catalogItems('live');
   const unchanged = channels === state.liveChannels && channels.length > 0;
   state.liveLoading = false;
   if (unchanged) return;
@@ -909,7 +963,6 @@ function selectLiveChannel(channel) {
 let historyTimer = 0;
 function addHistory(id) {
   state.settings.history = [id, ...(state.settings.history || []).filter(item => item !== id)].slice(0, 100);
-  // As definições incluem o catálogo; juntar as gravações evita escrever tudo a cada mudança de canal.
   clearTimeout(historyTimer);
   historyTimer = setTimeout(() => saveSettings().catch(() => {}), 1500);
 }
@@ -930,7 +983,11 @@ function attachStream(video, url, headers, onError) {
       engine.loadSource(proxy);
       engine.attachMedia(video);
     } else if (!/\.(mp4|mkv|webm)($|[?#])/i.test(url) && window.mpegts && mpegts.isSupported()) {
-      engine = mpegts.createPlayer({ type: 'mpegts', url: proxy, isLive: true }, { enableWorker: true, lazyLoad: false });
+      engine = mpegts.createPlayer({ type: 'mpegts', url: proxy, isLive: true }, {
+        enableWorker: true, lazyLoad: false,
+        stashInitialSize: 64 * 1024, // começa a descodificar mais cedo
+        autoCleanupSourceBuffer: true, // não acumula horas de vídeo em memória
+      });
       engine.on(mpegts.Events.ERROR, fail);
       engine.attachMediaElement(video);
       engine.load();
@@ -1004,6 +1061,7 @@ function renderLivePreview() {
   video.onloadeddata = () => status.classList.add('hidden');
   state.previewPlayer = attachStream(video, liveItemUrl(channel), channel.headers, () => {
     status.textContent = 'Não foi possível reproduzir este canal.';
+    if (state.sharedVideo) $('#player-error').textContent = status.textContent;
     status.classList.remove('hidden');
   });
 }
@@ -1075,11 +1133,43 @@ async function loadXtreamEpg(channel) {
 function openLivePlayer() {
   const channel = state.selectedChannel;
   if (!channel) return;
-  // Muitos fornecedores só permitem uma ligação: fechar a pré-visualização primeiro.
-  releasePreview();
-  playMedia(channel.title, liveItemUrl(channel), true, channel.headers || {});
+  const preview = $('#live-video');
+  if (preview && preview.readyState >= 2 && state.previewPlayer) {
+    // Já está a dar: passa o mesmo vídeo para ecrã inteiro, sem voltar a ligar ao canal.
+    showPlayerOverlay(channel.title, liveItemUrl(channel), true, channel.headers || {});
+    const main = $('#player-video');
+    state.sharedVideo = { preview, main };
+    main.replaceWith(preview);
+    preview.id = 'player-video';
+    preview.ontimeupdate = main.ontimeupdate;
+    preview.volume = main.volume;
+    preview.style.filter = main.style.filter;
+    showPlayerQuality(preview);
+    preview.play().catch(() => {});
+  } else {
+    // Muitos fornecedores só permitem uma ligação: fechar a pré-visualização primeiro.
+    releasePreview();
+    playMedia(channel.title, liveItemUrl(channel), true, channel.headers || {});
+  }
   state.playback.id = channel.id;
   $('#player-epg').textContent = state.liveEpgProgrammes.length ? liveProgrammeText() : '';
+}
+
+// Devolve o vídeo partilhado à pré-visualização; true se continuou a dar.
+function returnSharedVideo() {
+  const shared = state.sharedVideo;
+  if (!shared) return false;
+  state.sharedVideo = null;
+  shared.preview.replaceWith(shared.main);
+  shared.main.volume = shared.preview.volume;
+  shared.preview.id = 'live-video';
+  shared.preview.ontimeupdate = null;
+  shared.preview.style.filter = '';
+  const frame = state.route === 'live' && $('#live-frame');
+  if (!frame || !state.previewPlayer) { releasePreview(); return false; }
+  frame.prepend(shared.preview);
+  shared.preview.play().catch(() => {});
+  return true;
 }
 
 function showMessage(title, message) {
@@ -1121,25 +1211,61 @@ async function loadM3uEpg(channel) {
 }
 function mediaCard(item, kind) { const image=item.logo||''; return `<article class="media-card" data-media="${esc(item.id)}" data-kind="${kind}"><div class="poster">${image?`<img loading="lazy" src="${esc(image)}" onerror="this.remove()">`:'▶'}</div><div class="media-caption">${esc(item.title)}</div></article>`; }
 function showCatalog(title) {
-  const kind=title==='Filmes'?'movie':'series'; state.route=kind; const playlist=activePlaylist();
+  const kind = title === 'Filmes' ? 'movie' : 'series';
+  const catalog = kind === 'movie' ? 'movies' : 'series';
+  state.route = kind;
   shell(title,`<section class="content catalog-layout"><aside class="panel"><input id="category-search" class="search" placeholder="Pesquisar categoria"><div id="catalog-categories" class="scroll-list"></div></aside><section class="panel"><div class="toolbar-row"><input id="catalog-search" class="search" placeholder="Pesquisar ${title.toLowerCase()}"><span class="pill" id="catalog-count">0</span></div><div id="catalog-grid" class="items-grid"></div></section></section><div id="catalog-loading" class="status-text">A preparar catálogo…</div>`,'');
-  loadPlaylistCatalog().then(()=>{state[ kind==='movie'?'movies':'series']=playlist[kind==='movie'?'movies':'series']||[]; renderVideoCatalog(kind);}).catch(e=>{const el=$('#catalog-loading');if(el)el.textContent=e.message;});
+  const grid = $('#catalog-grid');
+  grid.onscroll = () => { if (grid.scrollTop + grid.clientHeight >= grid.scrollHeight - 600) appendCatalogPage(kind); };
+  grid.onclick = event => {
+    const card = event.target.closest('[data-media]');
+    if (card) openVideoDetail(state.catalogFiltered.find(item => item.id === card.dataset.media), kind);
+  };
+  loadCatalog(catalog).then(items => {
+    if (state.route !== kind) return;
+    state[catalog] = items;
+    $('#catalog-loading').textContent = '';
+    renderVideoCatalog(kind);
+  }).catch(error => { const element = $('#catalog-loading'); if (element) element.textContent = error.message; });
   bindLibraryEvents();
 }
 function renderVideoCatalog(kind) {
   const list=kind==='movie'?state.movies:state.series; const selected=kind==='movie'?state.selectedMovieCategory:state.selectedSeriesCategory;
   const cats=$('#catalog-categories'),grid=$('#catalog-grid'); if(!cats||!grid)return;
+  const scroll=cats.scrollTop;
   cats.innerHTML=categoryList(list,selected,'catalog-category');
+  cats.scrollTop=scroll;
   cats.querySelectorAll('[data-catalog-category]').forEach(b=>b.onclick=()=>{if(kind==='movie')state.selectedMovieCategory=b.dataset.catalogCategory;else state.selectedSeriesCategory=b.dataset.catalogCategory;renderVideoCatalog(kind);});
-  const q=($('#catalog-search')?.value||'').toLowerCase(); const filtered=list.filter(x=>(selected==='Todos'||x.category===selected)&&x.title.toLowerCase().includes(q));
-  $('#catalog-count').textContent=String(filtered.length); grid.innerHTML=filtered.map(x=>mediaCard(x,kind)).join('')||showCatalogIntro('Não foram encontrados títulos.');
-  grid.querySelectorAll('[data-media]').forEach(card=>card.onclick=()=>openVideoDetail(filtered.find(x=>x.id===card.dataset.media),kind));
+  renderCatalogGrid(kind);
+}
+function renderCatalogGrid(kind) {
+  const grid=$('#catalog-grid'); if(!grid)return;
+  const list=kind==='movie'?state.movies:state.series; const selected=kind==='movie'?state.selectedMovieCategory:state.selectedSeriesCategory;
+  const q=($('#catalog-search')?.value||'').toLowerCase();
+  state.catalogFiltered=list.filter(x=>(selected==='Todos'||x.category===selected)&&x.title.toLowerCase().includes(q));
+  state.catalogRendered=0;
+  $('#catalog-count').textContent=String(state.catalogFiltered.length);
+  grid.innerHTML=state.catalogFiltered.length?'':showCatalogIntro('Não foram encontrados títulos.');
+  grid.scrollTop=0;
+  appendCatalogPage(kind);
+}
+function appendCatalogPage(kind) {
+  const page=state.catalogFiltered.slice(state.catalogRendered,state.catalogRendered+state.CHANNEL_PAGE_SIZE);
+  if(!page.length)return;
+  state.catalogRendered+=page.length;
+  const grid=$('#catalog-grid');
+  grid.insertAdjacentHTML('beforeend',page.map(item=>mediaCard(item,kind)).join(''));
+  if(grid.clientHeight&&grid.scrollHeight<=grid.clientHeight)appendCatalogPage(kind); // ecrãs grandes: enche até haver scroll
+}
+function debounce(action, delay = 150) {
+  let timer = 0;
+  return () => { clearTimeout(timer); timer = setTimeout(action, delay); };
 }
 async function openVideoDetail(item,kind) {
   if(kind==='movie'){playMedia(item.title,vodItemUrl(item),false);return;}
-  state.route='series-detail'; const body=`<section class="content"><div class="info-page"><button id="detail-back" class="secondary">‹ Voltar às séries</button><h1>${esc(item.title)}</h1><p>${esc(item.plot||'')}</p><div id="seasons" class="seasons">A carregar temporadas…</div><div id="episodes"></div></div></section>`;
+  state.route='series-detail'; const body=`<section class="content"><div class="info-page"><button id="detail-back" class="secondary">‹ Voltar às séries</button><h1>${esc(item.title)}</h1><p id="detail-plot"></p><div id="seasons" class="seasons">A carregar temporadas…</div><div id="episodes"></div></div></section>`;
   shell('Séries',body); $('#detail-back').onclick=()=>showCatalog('Séries');
-  try { const data=await xtreamAction('get_series_info',{series_id:item.id}); const info=data.info||{}; const episodes=data.episodes||{}; const seasons=Object.keys(episodes).sort((a,b)=>Number(a)-Number(b)); const area=$('#seasons');
+  try { const data=await xtreamAction('get_series_info',{series_id:item.id}); const info=data.info||{};if(info.plot)$('#detail-plot').textContent=info.plot; const episodes=data.episodes||{}; const seasons=Object.keys(episodes).sort((a,b)=>Number(a)-Number(b)); const area=$('#seasons');
     if(!seasons.length){area.textContent='Não foram encontradas temporadas.';return;}
     area.innerHTML=seasons.map((s,i)=>`<button class="season-button ${i===0?'selected':''}" data-season="${esc(s)}">Temporada ${esc(s)}</button>`).join('');
     area.querySelectorAll('[data-season]').forEach(b=>b.onclick=()=>{area.querySelectorAll('.season-button').forEach(x=>x.classList.toggle('selected',x===b));renderEpisodes(episodes[b.dataset.season],item);});
@@ -1150,20 +1276,33 @@ function renderEpisodes(episodes,series) { const root=$('#episodes'); if(!root)r
   root.querySelectorAll('[data-episode]').forEach((b,i)=>b.onclick=()=>{const ep=episodes[i],s=xtreamSource(),ext=ep.container_extension||'mp4'; const url=ep.url||`${s.server}/series/${enc(s.username)}/${enc(s.password)}/${enc(ep.id)}.${enc(ext)}`;playMedia(`${series.title} · S${String(ep.season||'1').padStart(2,'0')}E${String(ep.episode_num||i+1).padStart(2,'0')}`,url,false);});
 }
 function showCatchup() { state.route='catchup'; shell('Catch Up',`<section class="content live-layout"><aside class="list-panel"><h3>Categorias</h3><div id="catch-categories" class="scroll-list"></div></aside><aside class="list-panel"><h3>Canais com gravações</h3><div id="catch-channels" class="scroll-list"></div></aside><section class="panel"><h3 id="catch-title">Escolhe um canal</h3><div id="catch-programs" class="scroll-list"></div></section></section><div id="catalog-loading" class="status-text">A carregar canais Catch Up…</div>`);
-  loadPlaylistCatalog().then(()=>{const pl=activePlaylist();state.catchupChannels=(pl.live||[]).filter(x=>x.hasArchive||Number(x.tv_archive||x.catchupDays)>0);state.catchupCategories=[...new Set(state.catchupChannels.map(x=>x.category))];$('#catch-categories').innerHTML=state.catchupCategories.map(x=>`<button class="row" data-catch-cat="${esc(x)}">${esc(x)}</button>`).join('')||'A lista não indica canais com Catch Up.';$('#catch-categories').querySelectorAll('[data-catch-cat]').forEach(b=>b.onclick=()=>renderCatchChannels(b.dataset.catchCat));if(state.catchupCategories[0])renderCatchChannels(state.catchupCategories[0]);const l=$('#catalog-loading');if(l)l.textContent='';}).catch(e=>$('#catalog-loading').textContent=e.message);
+  loadCatalog('live').then(items=>{if(state.route!=='catchup')return;state.catchupChannels=items.filter(x=>x.hasArchive||Number(x.tv_archive||x.catchupDays)>0);state.catchupCategories=[...new Set(state.catchupChannels.map(x=>x.category))];$('#catch-categories').innerHTML=state.catchupCategories.map(x=>`<button class="row" data-catch-cat="${esc(x)}">${esc(x)}</button>`).join('')||'A lista não indica canais com Catch Up.';$('#catch-categories').querySelectorAll('[data-catch-cat]').forEach(b=>b.onclick=()=>renderCatchChannels(b.dataset.catchCat));if(state.catchupCategories[0])renderCatchChannels(state.catchupCategories[0]);const l=$('#catalog-loading');if(l)l.textContent='';}).catch(e=>$('#catalog-loading').textContent=e.message);
 }
 function renderCatchChannels(category){const root=$('#catch-channels');root.innerHTML=state.catchupChannels.filter(x=>x.category===category).map(x=>`<button class="row" data-catch-channel="${esc(x.id)}">${esc(x.title)}</button>`).join('');root.querySelectorAll('[data-catch-channel]').forEach(b=>b.onclick=()=>loadCatchPrograms(state.catchupChannels.find(x=>x.id===b.dataset.catchChannel)));}
 async function loadCatchPrograms(channel){$('#catch-title').textContent=channel.title;$('#catch-programs').textContent='A carregar programas…';try{const data=await xtreamAction('get_simple_data_table',{stream_id:channel.stream_id});const list=Array.isArray(data)?data:(data.epg_listings||[]);const root=$('#catch-programs');root.innerHTML=list.map((x,i)=>`<div class="episode-row" data-catch-prog="${i}"><b>${esc(decodeEpg(x.title))}</b><br>${formatTime(getEpoch(x,'start_timestamp','start'),true)} · ${esc(decodeEpg(x.description||''))}</div>`).join('')||'Não há programas disponíveis.';root.querySelectorAll('[data-catch-prog]').forEach((b,i)=>b.onclick=()=>{const p=list[i],s=xtreamSource(),start=getEpoch(p,'start_timestamp','start')/1000,duration=Math.max(1,Math.ceil((getEpoch(p,'stop_timestamp','end')-getEpoch(p,'start_timestamp','start'))/60000));const url=`${s.server}/timeshift/${enc(s.username)}/${enc(s.password)}/${duration}/${formatTimeshift(start)}/${enc(channel.stream_id)}.ts`;playMedia(`${channel.title} · ${decodeEpg(p.title)}`,url,true);});}catch(e){$('#catch-programs').textContent=e.message;}}
 function formatTimeshift(seconds){const d=new Date(seconds*1000);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}%3A${String(d.getHours()).padStart(2,'0')}-${String(d.getMinutes()).padStart(2,'0')}`;}
-function bindLibraryEvents(){const cat=$('#category-search');if(cat)cat.oninput=()=>{document.querySelectorAll('#catalog-categories .row').forEach(x=>x.classList.toggle('hidden',!x.textContent.toLowerCase().includes(cat.value.toLowerCase())));};const search=$('#catalog-search');if(search)search.oninput=()=>renderVideoCatalog(state.route==='movie'?'movie':'series');}
-function playMedia(title,url,isLive=false,headers={}) {
-  const overlay=$('#player-overlay'),video=$('#player-video'); state.playback={title,url,isLive,headers}; overlay.classList.remove('hidden');$('#player-title').textContent=title;$('#player-epg').textContent='';$('#player-error').textContent='';$('#player-live-badge').classList.toggle('hidden',!isLive);$('#player-seek').disabled=isLive;
-  if(state.playerEngine){state.playerEngine.destroy();state.playerEngine=null;}if(state.hlsEngine){state.hlsEngine.destroy();state.hlsEngine=null;}video.pause();video.removeAttribute('src');video.load();
-  window.tuga.proxyUrl(url,headers).then(proxy=>{if(/\.m3u8($|\?)/i.test(url)&&window.Hls&&Hls.isSupported()){state.hlsEngine=new Hls();state.hlsEngine.loadSource(proxy);state.hlsEngine.attachMedia(video);state.hlsEngine.on(Hls.Events.MANIFEST_PARSED,()=>video.play().catch(()=>{}));}else if(window.mpegts&&mpegts.isSupported()&&(/\.ts($|\?)/i.test(url)||isLive)){state.playerEngine=mpegts.createPlayer({type:'mpegts',url:proxy,isLive,hasAudio:true},{enableWorker:true,lazyLoad:false,stashInitialSize:128});state.playerEngine.attachMediaElement(video);state.playerEngine.load();state.playerEngine.play().catch(()=>{});state.playerEngine.on(mpegts.Events.ERROR,(_t,_d,detail)=>$('#player-error').textContent=detail||'Erro na transmissão');}else{video.src=proxy;video.play().catch(()=>{});}}).catch(e=>$('#player-error').textContent=e.message);
-  $('#player-quality').textContent='A detetar qualidade…';video.onloadedmetadata=()=>$('#player-quality').textContent=video.videoHeight?`${video.videoHeight}p`:'Qualidade indisponível';
+function bindLibraryEvents(){const cat=$('#category-search');if(cat)cat.oninput=()=>{document.querySelectorAll('#catalog-categories .row').forEach(x=>x.classList.toggle('hidden',!x.textContent.toLowerCase().includes(cat.value.toLowerCase())));};const search=$('#catalog-search');if(search)search.oninput=debounce(()=>renderCatalogGrid(state.route==='movie'?'movie':'series'));}
+function showPlayerOverlay(title,url,isLive,headers) {
+  const overlay=$('#player-overlay'); state.playback={title,url,isLive,headers}; overlay.classList.remove('hidden');$('#player-title').textContent=title;$('#player-epg').textContent='';$('#player-error').textContent='';$('#player-live-badge').classList.toggle('hidden',!isLive);$('#player-seek').disabled=isLive;
 }
-function closePlayer(){const video=$('#player-video');video.pause();video.removeAttribute('src');if(state.playerEngine)state.playerEngine.destroy();if(state.hlsEngine)state.hlsEngine.destroy();state.playerEngine=state.hlsEngine=null;$('#player-overlay').classList.add('hidden');if(state.route==='live')renderLivePreview();}
-function showSaved(which){state.route=which;const ids=new Set(state.settings[which]||[]);const all=[...(activePlaylist()?.live||[]),...(activePlaylist()?.movies||[]),...(activePlaylist()?.series||[])];const list=all.filter(x=>ids.has(x.id));shell(which==='favorites'?'Favoritos':'Histórico',`<section class="content"><div class="items-grid">${list.map(x=>mediaCard(x,x.kind)).join('')||showCatalogIntro('Ainda não há conteúdos.')}</div></section>`);}
+function showPlayerQuality(video) { $('#player-quality').textContent=video.videoHeight?`${video.videoHeight}p`:'Qualidade indisponível'; }
+function playMedia(title,url,isLive=false,headers={}) {
+  showPlayerOverlay(title,url,isLive,headers); const video=$('#player-video');
+  if(state.playerEngine){state.playerEngine.destroy();state.playerEngine=null;}if(state.hlsEngine){state.hlsEngine.destroy();state.hlsEngine=null;}video.pause();video.removeAttribute('src');video.load();
+  window.tuga.proxyUrl(url,headers).then(proxy=>{if(/\.m3u8($|\?)/i.test(url)&&window.Hls&&Hls.isSupported()){state.hlsEngine=new Hls();state.hlsEngine.loadSource(proxy);state.hlsEngine.attachMedia(video);state.hlsEngine.on(Hls.Events.MANIFEST_PARSED,()=>video.play().catch(()=>{}));state.hlsEngine.on(Hls.Events.ERROR,(_event,data)=>{if(data.fatal)$('#player-error').textContent='Não foi possível reproduzir este conteúdo.';});}else if(window.mpegts&&mpegts.isSupported()&&(/\.ts($|\?)/i.test(url)||isLive)){state.playerEngine=mpegts.createPlayer({type:'mpegts',url:proxy,isLive,hasAudio:true},{enableWorker:true,lazyLoad:false,stashInitialSize:64*1024,autoCleanupSourceBuffer:true});state.playerEngine.attachMediaElement(video);state.playerEngine.load();state.playerEngine.play().catch(()=>{});state.playerEngine.on(mpegts.Events.ERROR,()=>$('#player-error').textContent='Não foi possível reproduzir este conteúdo.');}else{video.src=proxy;video.play().catch(()=>{});}}).catch(e=>$('#player-error').textContent=e.message);
+  $('#player-quality').textContent='A detetar qualidade…';video.onloadedmetadata=()=>showPlayerQuality(video);
+}
+function closePlayer(){if(returnSharedVideo()){$('#player-overlay').classList.add('hidden');return;}const video=$('#player-video');video.pause();video.removeAttribute('src');if(state.playerEngine)state.playerEngine.destroy();if(state.hlsEngine)state.hlsEngine.destroy();state.playerEngine=state.hlsEngine=null;$('#player-overlay').classList.add('hidden');if(state.route==='live')renderLivePreview();}
+async function showSaved(which) {
+  state.route = which;
+  const draw = body => shell(which === 'favorites' ? 'Favoritos' : 'Histórico', `<section class="content"><div class="items-grid">${body}</div></section>`);
+  draw(showCatalogIntro('A carregar…'));
+  const ids = new Set(state.settings[which] || []);
+  const groups = ids.size ? await Promise.all(CATALOG_KINDS.map(kind => loadCatalog(kind).catch(() => []))) : [];
+  if (state.route !== which) return;
+  const items = groups.flat().filter(item => ids.has(item.id));
+  draw(items.map(item => mediaCard(item, item.kind)).join('') || showCatalogIntro('Ainda não há conteúdos.'));
+}
 function showError(message){app.innerHTML=`<main class="splash"><div class="brand-mark large">T</div><h1>Tuga IPTV</h1><p>${esc(message)}</p><button id="retry" class="primary">Tentar novamente</button></main>`;$('#retry').onclick=boot;}
 // ===== Licença: mesmo fluxo do MainActivity.checkDeviceLicense() do Android =====
 const LICENSE_RECHECK_MS = 60 * 60 * 1000;
@@ -1206,8 +1345,10 @@ async function startWithLicense() {
   state.route = 'splash';
   const splash = new Promise(resolve => showSplash(resolve));
   const [license] = await Promise.all([checkLicense(), splash]);
-  if (license.status === 'active') showPairing();
-  else showActivation();
+  if (license.status === 'active') {
+    showPairing();
+    if (activePlaylist()) loadCatalog('live').catch(() => {}); // a TV abre logo a seguir
+  } else showActivation();
 }
 
 function licenseProblem() {
