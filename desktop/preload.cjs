@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('tuga', {
   proxyUrl: (url, headers, tracks) => ipcRenderer.invoke('stream:proxy-url', url, headers, tracks),
   readTracks: from => ipcRenderer.invoke('stream:tracks', from),
   readAudio: (track, from) => ipcRenderer.invoke('stream:audio', track, from),
+  onDownload: listener => ipcRenderer.on('network:download', (_event, progress) => listener(progress)),
   openExternal: url => ipcRenderer.invoke('external:open', url),
   checkLicense: options => ipcRenderer.invoke('license:check', options),
   activateLicense: options => ipcRenderer.invoke('license:activate', options),

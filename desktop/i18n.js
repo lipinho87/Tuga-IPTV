@@ -72,6 +72,39 @@ const ENGLISH = {
   "Todos": "All",
   "Todas": "All",
   "Voltar": "Back",
+  "Adiciona a tua lista ou toca Atualizar para importar uma lista guardada no portal. As listas existentes mantêm-se quando atualizas a app.": "Add your playlist or tap Refresh to import one saved in the portal. Existing playlists are kept when you update the app.",
+  "Editar": "Edit",
+  "Remover": "Remove",
+  "Remover lista": "Remove playlist",
+  "Queres remover esta lista deste dispositivo?": "Remove this playlist from this device?",
+  "Adicionar lista de reprodução": "Add playlist",
+  "Editar lista de reprodução": "Edit playlist",
+  "Nome da lista": "Playlist name",
+  "Ex.: A minha lista": "E.g. My playlist",
+  "Endereço do servidor": "Server address",
+  "https://servidor:porta": "https://server:port",
+  "https://servidor/lista.m3u": "https://server/playlist.m3u",
+  "Utilizador": "Username",
+  "Utilizador Xtream": "Xtream username",
+  "Palavra-passe": "Password",
+  "Palavra-passe Xtream": "Xtream password",
+  "Guardar alterações": "Save changes",
+  "As alterações serão sincronizadas com o serviço TugaIPTV.": "Changes will be synced with the TugaIPTV service.",
+  "Os dados são guardados localmente neste dispositivo.": "Data is stored locally on this device.",
+  "Escreve um nome para a lista": "Enter a name for the playlist",
+  "Introduz um endereço HTTP ou HTTPS válido": "Enter a valid HTTP or HTTPS address",
+  "O servidor deve começar por http:// ou https://": "The server must start with http:// or https://",
+  "Introduz o utilizador": "Enter the username",
+  "Introduz a palavra-passe": "Enter the password",
+  "A lista já não existe neste dispositivo.": "This playlist no longer exists on this device.",
+  "Lista atualizada.": "Playlist updated.",
+  "Lista guardada; a carregar canais, filmes e séries…": "Playlist saved; loading channels, movies and series…",
+  "Lista ativa: ": "Active playlist: ",
+  "A preparar a lista…": "Preparing the playlist…",
+  "A carregar canais de TV ao vivo…": "Loading live TV channels…",
+  "A carregar filmes…": "Loading movies…",
+  "A carregar séries…": "Loading series…",
+  "Na primeira carga, o catálogo completo pode demorar alguns minutos.": "The first time, loading the full catalogue can take a few minutes.",
   "Fechar": "Close",
   "Guardar": "Save",
   "Todo": "All",
@@ -175,7 +208,10 @@ const ENGLISH = {
 const ENGLISH_PREFIXES = Object.keys(ENGLISH).filter(key => /\s$/.test(key)).sort((a, b) => b.length - a.length);
 
 function englishText(value) {
+  const loaded = /^(Carregamento parcial\. )?Carregados (\d+) canais, (\d+) filmes e (\d+) séries\.(.*)$/.exec(value);
+  if (loaded) return `${loaded[1] ? 'Partially loaded. ' : ''}Loaded ${loaded[2]} channels, ${loaded[3]} movies and ${loaded[4]} series.${loaded[5]}`;
   const [, before, text, after] = /^([^\p{L}\p{N}]*)([\s\S]*?)((?:\s+⌕|\s)*)$/u.exec(value);
+  if (ENGLISH[value] !== undefined) return ENGLISH[value];
   const exact = ENGLISH[text];
   if (exact !== undefined) return before + exact + after;
   const prefix = ENGLISH_PREFIXES.find(key => text.startsWith(key));
@@ -196,7 +232,7 @@ function translateNode(node) {
     if (text !== node.nodeValue) node.nodeValue = text;
     return;
   }
-  if (node.nodeType !== Node.ELEMENT_NODE || /^(SCRIPT|STYLE)$/.test(node.tagName)) return;
+  if (node.nodeType !== Node.ELEMENT_NODE || node.translate === false || /^(SCRIPT|STYLE)$/.test(node.tagName)) return;
   for (const name of ['placeholder', 'title']) {
     const value = node.getAttribute(name);
     const text = value && englishText(value);

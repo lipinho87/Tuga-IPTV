@@ -412,7 +412,7 @@ const STREAM_FORMATS = [['auto', 'Automático (recomendado)'], ['hls', 'HLS'], [
 
 function showSettings() {
   const items = [
-    ['▤', 'Listas de reprodução', showPlaylists],
+    ['▤', 'Listas de reprodução', () => showPlaylists(showSettings)],
     ['⌂', 'Conta e dispositivo', showPairing],
     ['↻', 'Atualizar agora', showUpdate],
     ['⇄', 'Formato de transmissão', showStreamFormat],

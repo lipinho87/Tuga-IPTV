@@ -69,11 +69,11 @@ function apiBase(source) {
   return `${source.server}/player_api.php?username=${enc(source.username)}&password=${enc(source.password)}`;
 }
 
-async function xtreamAction(action, params = {}, playlist = activePlaylist()) {
+async function xtreamAction(action, params = {}, playlist = activePlaylist(), progressId = '') {
   const source = xtreamSource(playlist);
   if (!source) throw new Error('Esta função precisa de uma lista Xtream Codes.');
   const query = new URLSearchParams({ action, ...params });
-  return requestJson(`${apiBase(source)}&${query.toString()}`, { timeout: 90000 });
+  return requestJson(`${apiBase(source)}&${query.toString()}`, { timeout: 90000, progressId });
 }
 
 function m3uAttributes(line) {
@@ -243,7 +243,7 @@ function showHome() {
     live: showLive,
     movies: () => showCatalog('Filmes'),
     series: () => showCatalog('Séries'),
-    playlists: showPlaylists,
+    playlists: () => showPlaylists(),
     catchup: showCatchup,
     favorites: () => showSaved('favorites'),
     notifications: () => showMessage('Notificações', 'Sem notificações.'),
@@ -331,7 +331,7 @@ function showPairing() {
   // Website button
   $('#pair-website').onclick = () => window.tuga.openExternal(serviceBase());
 
-  $('#pair-local').onclick = () => leavePairing(showPlaylists);
+  $('#pair-local').onclick = () => leavePairing(() => showPlaylists(showPairing));
   $('#pair-continue').onclick = () => leavePairing(showHome);
 
   // Refresh button - sync
@@ -417,288 +417,6 @@ async function syncWebsite(showStatus = false) {
   }
 }
 
-function showPlaylists() {
-  state.route = 'playlists';
-  const activeId = state.settings.activeId;
-  const rows = state.playlists.map(item => {
-    const isActive = item.id === activeId;
-    const fromSite = item.source === 'site';
-    const typeLabel = item.type === 'xtream' ? 'Xtream Codes' : 'URL M3U';
-    const actionLabel = fromSite ? (isActive ? 'Ativa' : 'Ativar') : (isActive ? 'Ativa' : 'Usar');
-    const actionAttr = fromSite ? 'data-activate' : 'data-use';
-    return `<div class="playlist-row${isActive ? ' active' : ''}" data-id="${esc(item.id)}">
-      <span class="playlist-icon">♫</span>
-      <div class="playlist-info">
-        <span class="playlist-name">${esc(item.name)}</span>
-        <span class="playlist-meta">${esc(typeLabel)}${isActive ? '  •  Ativa' : ''}${fromSite ? '  •  Portal' : ''}</span>
-      </div>
-      <button class="playlist-btn secondary" ${actionAttr}="${esc(item.id)}">${esc(actionLabel)}</button>
-      <button class="playlist-btn secondary edit-btn" data-edit="${esc(item.id)}" title="Editar">✎</button>
-      <button class="playlist-btn secondary delete-btn" data-delete="${esc(item.id)}" title="Remover">×</button>
-    </div>`;
-  }).join('');
-
-  shell('Listas de reprodução', `<section class="content playlists-content">
-    <div class="info-page">
-      <div class="panel-header">
-        <button class="back-button" data-action="home">‹</button>
-        <h2>Listas de reprodução</h2>
-        <div class="spacer"></div>
-        <button id="sync-playlists" class="secondary">↻  Atualizar</button>
-        <button id="add-playlist" class="primary">＋  Adicionar lista</button>
-      </div>
-      <p class="playlist-intro">Adiciona a tua lista ou toca Atualizar para importar uma lista guardada no portal. As listas existentes mantêm-se quando atualizas a app.</p>
-      <div id="playlist-list" class="scroll-list">${rows || '<p class="status-text">Ainda não tens listas. Toca em ‘Adicionar lista’ para começar.</p>'}</div>
-      <p id="playlist-status" class="status-text"></p>
-    </div>
-  </section>`);
-
-  $('#add-playlist').onclick = () => showPlaylistDialog(null);
-  $('#sync-playlists').onclick = refreshPortalPlaylists;
-  app.querySelectorAll('[data-use], [data-activate]').forEach(btn => {
-    const id = btn.dataset.use || btn.dataset.activate;
-    const fromSite = btn.hasAttribute('data-activate');
-    btn.onclick = async () => {
-      btn.disabled = true;
-      if (fromSite) {
-        await activatePortalPlaylist(id);
-        btn.disabled = false;
-        return;
-      }
-      state.settings.activeId = id;
-      await saveSettings();
-      showPlaylists();
-    };
-  });
-  app.querySelectorAll('[data-edit]').forEach(btn => {
-    btn.onclick = () => showPlaylistDialog(state.playlists.find(p => p.id === btn.dataset.edit));
-  });
-  app.querySelectorAll('[data-delete]').forEach(btn => {
-    btn.onclick = () => confirmRemovePlaylist(btn.dataset.delete);
-  });
-}
-
-function setPlaylistStatus(message) {
-  const status = $('#playlist-status');
-  if (status) status.textContent = message;
-}
-
-function renderPlaylistsIfOpen() {
-  if (state.route === 'playlists') showPlaylists();
-}
-
-async function loadActiveCatalogWithStatus() {
-  const playlist = activePlaylist();
-  if (!playlist) return;
-  setPlaylistStatus('A carregar canais, filmes e séries…');
-  try {
-    const [live, movies, series] = await Promise.all(CATALOG_KINDS.map(loadCatalog));
-    setPlaylistStatus(`Carregados ${live.length} canais, ${movies.length} filmes e ${series.length} séries.`);
-  } catch (error) {
-    setPlaylistStatus(error.message);
-  }
-}
-
-async function refreshPortalPlaylists() {
-  const syncBtn = $('#sync-playlists');
-  if (syncBtn) { syncBtn.disabled = true; syncBtn.textContent = 'A sincronizar…'; }
-  const oldActive = state.settings.activeId;
-  let message = 'Listas do portal atualizadas.';
-  try {
-    await syncPortalPlaylists();
-  } catch (error) {
-    message = error.message || 'Falha ao sincronizar.';
-  }
-  renderPlaylistsIfOpen();
-  setPlaylistStatus(message);
-  if (oldActive !== state.settings.activeId) await loadActiveCatalogWithStatus();
-}
-
-async function activatePortalPlaylist(id) {
-  setPlaylistStatus('A ativar a lista…');
-  try {
-    await portalRequest(`/api/playlists/${enc(id)}/active`, 'PUT');
-    await syncPortalPlaylists();
-  } catch (error) {
-    setPlaylistStatus(error.message);
-    return;
-  }
-  renderPlaylistsIfOpen();
-  await loadActiveCatalogWithStatus();
-}
-
-async function deletePortalPlaylist(id) {
-  setPlaylistStatus('A remover a lista…');
-  try {
-    await portalRequest(`/api/playlists/${enc(id)}`, 'DELETE');
-    await syncPortalPlaylists();
-  } catch (error) {
-    setPlaylistStatus(error.message);
-    return;
-  }
-  renderPlaylistsIfOpen();
-  setPlaylistStatus('Lista removida.');
-}
-
-function showPlaylistDialog(existing) {
-  const isEdit = !!existing;
-  const fromSite = existing?.source === 'site';
-  const type = existing?.type || 'm3u';
-
-  const modal = document.createElement('div');
-  modal.className = 'modal-backdrop';
-  modal.innerHTML = `<div class="modal"><h2>${isEdit ? 'Editar lista de reprodução' : 'Adicionar lista de reprodução'}</h2>
-    <div class="playlist-tabs">
-      <button class="tab-btn${type === 'm3u' ? ' active' : ''}" data-tab="m3u">URL M3U</button>
-      <button class="tab-btn${type === 'xtream' ? ' active' : ''}" data-tab="xtream">Xtream Codes API</button>
-    </div>
-    <div class="form-grid" id="playlist-form">
-      <!-- fields injected here -->
-    </div>
-    <div id="pl-error" class="status-text"></div>
-    <p class="playlist-note">${fromSite ? 'As alterações serão sincronizadas com o serviço TugaIPTV.' : 'Os dados são guardados localmente neste dispositivo.'}</p>
-    <div class="modal-actions"><button class="secondary" id="pl-cancel">Fechar</button><button class="primary" id="pl-save">${isEdit ? 'Guardar alterações' : 'Adicionar lista'}</button></div></div>`;
-
-  document.body.append(modal);
-  renderPlaylistForm(type, existing, modal);
-
-  modal.querySelectorAll('.tab-btn').forEach(btn => {
-    btn.onclick = () => {
-      modal.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      renderPlaylistForm(btn.dataset.tab, existing, modal);
-    };
-  });
-
-  $('#pl-cancel', modal).onclick = () => modal.remove();
-  modal.onclick = e => { if (e.target === modal) modal.remove(); };
-  $('#pl-save', modal).onclick = () => savePlaylist(modal, existing);
-}
-
-function renderPlaylistForm(type, existing, modal) {
-  const form = modal.querySelector('#playlist-form');
-  if (type === 'm3u') {
-    form.innerHTML = `
-      <div class="field"><label>Nome da lista</label><input id="pl-name" placeholder="Ex.: A minha lista" value="${esc(existing?.name || '')}"></div>
-      <div class="field full"><label>URL M3U</label><input id="pl-url" placeholder="https://servidor/lista.m3u" value="${esc(existing?.url || '')}"></div>
-    `;
-  } else {
-    form.innerHTML = `
-      <div class="field"><label>Nome da lista</label><input id="pl-name" placeholder="Ex.: A minha lista" value="${esc(existing?.name || '')}"></div>
-      <div class="field full"><label>Endereço do servidor</label><input id="pl-server" placeholder="https://servidor:porta" value="${esc(existing?.server || '')}"></div>
-      <div class="field"><label>Utilizador</label><input id="pl-user" placeholder="Utilizador Xtream" value="${esc(existing?.username || '')}"></div>
-      <div class="field"><label>Palavra-passe</label><input id="pl-pass" type="password" placeholder="Palavra-passe Xtream" value="${esc(existing?.password || '')}"></div>
-    `;
-  }
-}
-
-async function savePlaylist(modal, existing) {
-  const errorEl = modal.querySelector('#pl-error');
-  const isEdit = !!existing;
-  const fromSite = existing?.source === 'site';
-  const activeTab = modal.querySelector('.tab-btn.active')?.dataset.tab || 'm3u';
-
-  const name = modal.querySelector('#pl-name').value.trim();
-  if (!name) { errorEl.textContent = 'Escreve um nome para a lista'; return; }
-
-  let item = { name, type: activeTab, source: fromSite ? 'site' : 'local' };
-
-  try {
-    if (activeTab === 'm3u') {
-      const url = modal.querySelector('#pl-url').value.trim();
-      if (!/^https?:\/\//i.test(url)) { errorEl.textContent = 'Introduz um endereço HTTP ou HTTPS válido'; return; }
-      item.url = url;
-    } else {
-      const server = modal.querySelector('#pl-server').value.trim().replace(/\/+$/, '');
-      const username = modal.querySelector('#pl-user').value.trim();
-      const password = modal.querySelector('#pl-pass').value;
-      if (!/^https?:\/\//i.test(server)) { errorEl.textContent = 'O servidor deve começar por http:// ou https://'; return; }
-      if (!username) { errorEl.textContent = 'Introduz o utilizador'; return; }
-      if (!password) { errorEl.textContent = 'Introduz a palavra-passe'; return; }
-      item.server = server; item.username = username; item.password = password;
-    }
-
-    if (isEdit && fromSite) {
-      delete item.source;
-      await portalRequest(`/api/playlists/${enc(existing.id)}`, 'PUT', item);
-      await syncPortalPlaylists();
-    } else if (isEdit) {
-      const idx = state.playlists.findIndex(p => p.id === existing.id);
-      if (idx >= 0) { item.id = existing.id; state.playlists[idx] = item; }
-    } else {
-      item.id = crypto.randomUUID().replaceAll('-', '');
-      state.playlists.unshift(item);
-      state.settings.activeId = item.id;
-    }
-
-    await saveSettings();
-    modal.remove();
-    showPlaylists();
-    setPlaylistStatus(isEdit ? 'Lista atualizada.' : 'Lista guardada.');
-    if (!isEdit || existing.id === state.settings.activeId) loadActiveCatalogWithStatus();
-  } catch (e) {
-    errorEl.textContent = e.message || 'Não foi possível guardar a lista';
-  }
-}
-
-function confirmRemovePlaylist(id) {
-  const playlist = state.playlists.find(p => p.id === id);
-  if (!playlist) return;
-  const fromSite = playlist.source === 'site';
-  if (confirm(`Queres remover ‘${playlist.name}’ deste dispositivo?`)) {
-    if (fromSite) {
-      deletePortalPlaylist(id);
-    } else {
-      state.playlists = state.playlists.filter(p => p.id !== id);
-      if (state.settings.activeId === id) state.settings.activeId = state.playlists[0]?.id || '';
-      saveSettings().then(showPlaylists);
-    }
-  }
-}
-
-function showAddPlaylist() {
-  const modal = document.createElement('div');
-  modal.className = 'modal-backdrop';
-  modal.innerHTML = `<div class="modal"><h2>Adicionar lista</h2><div class="form-grid">
-    <div class="field"><label>Nome</label><input id="pl-name" placeholder="A minha lista"></div>
-    <div class="field"><label>Tipo de lista</label><select id="pl-type"><option value="xtream">Xtream Codes API</option><option value="m3u">URL M3U</option></select></div>
-    <div id="xtream-fields" class="field full"><div class="form-grid"><div class="field full"><label>Endereço do servidor</label><input id="pl-server" placeholder="http://servidor:porta"></div><div class="field"><label>Utilizador</label><input id="pl-user"></div><div class="field"><label>Palavra-passe</label><input id="pl-pass" type="password"></div></div></div>
-    <div id="m3u-fields" class="field full hidden"><label>URL M3U</label><input id="pl-url" placeholder="http://servidor/get.php?... "></div>
-  </div><div id="pl-error" class="status-text"></div><div class="modal-actions"><button class="secondary" id="pl-cancel">Cancelar</button><button class="primary" id="pl-save">Guardar e ativar</button></div></div>`;
-  document.body.append(modal);
-  $('#pl-type').onchange = () => {
-    $('#xtream-fields').classList.toggle('hidden', $('#pl-type').value !== 'xtream');
-    $('#m3u-fields').classList.toggle('hidden', $('#pl-type').value !== 'm3u');
-  };
-  $('#pl-cancel').onclick = () => modal.remove();
-  modal.onclick = event => { if (event.target === modal) modal.remove(); };
-  $('#pl-save').onclick = async () => {
-    const error = $('#pl-error');
-    const type = $('#pl-type').value;
-    const item = { id: crypto.randomUUID().replaceAll('-', ''), name: $('#pl-name').value.trim() || 'Lista IPTV', type, source: 'local' };
-    try {
-      if (type === 'xtream') {
-        item.server = $('#pl-server').value.trim().replace(/\/+$/, '');
-        item.username = $('#pl-user').value.trim();
-        item.password = $('#pl-pass').value;
-        if (!item.server || !item.username || !item.password) throw new Error('Preenche o servidor, utilizador e palavra-passe.');
-        await requestJson(apiBase(item), { timeout: 25000 });
-      } else {
-        item.url = $('#pl-url').value.trim();
-        if (!item.url) throw new Error('Introduz o endereço M3U.');
-        new URL(item.url);
-      }
-      state.playlists.unshift(item);
-      state.settings.activeId = item.id;
-      await saveSettings();
-      modal.remove();
-      showPlaylists();
-      loadActiveCatalogWithStatus();
-    } catch (e) { error.textContent = e.message; }
-  };
-}
-
-const liveTypes = { live: 'TV ao vivo', movie: 'Filmes', series: 'Séries' };
 // Mesma regra do LiveStreamFormat.apply() do Android.
 function streamFormat(url) {
   const target = { hls: '.m3u8', mpegts: '.ts' }[state.settings.streamFormat];
@@ -762,7 +480,7 @@ function storeCatalog(playlist, kind, items) {
 
 async function fetchCatalog(playlist, kind) {
   if (playlist.type === 'm3u' && !xtreamSource(playlist)) {
-    const { entries, epgUrl } = parseM3u(await requestText(playlist.url, { timeout: 180000 }));
+    const { entries, epgUrl } = parseM3u(await requestText(playlist.url, { timeout: 180000, progressId: catalogRequestKey(playlist, kind) }));
     currentPlaylist(playlist).epgUrl = epgUrl;
     const groups = { live: [], movie: [], series: [] };
     for (const entry of entries) groups[entry.kind].push(normalized({ ...entry, id: entry.url }, entry.kind));
@@ -771,7 +489,7 @@ async function fetchCatalog(playlist, kind) {
     storeCatalog(playlist, 'series', groups.series);
   } else {
     const [categoriesAction, itemsAction, itemKind] = XTREAM_ACTIONS[kind];
-    const [categories, items] = await Promise.all([xtreamAction(categoriesAction, {}, playlist), xtreamAction(itemsAction, {}, playlist)]);
+    const [categories, items] = await Promise.all([xtreamAction(categoriesAction, {}, playlist), xtreamAction(itemsAction, {}, playlist, catalogRequestKey(playlist, kind))]);
     const names = new Map((Array.isArray(categories) ? categories : []).map(row => [String(row.category_id), row.category_name]));
     storeCatalog(playlist, kind, (Array.isArray(items) ? items : []).map(item =>
       normalized({ ...item, category_name: names.get(String(item.category_id)) || 'Outros' }, itemKind)));
@@ -779,10 +497,13 @@ async function fetchCatalog(playlist, kind) {
   await saveSettings();
 }
 
+// Uma lista M3U traz os três tipos no mesmo ficheiro, por isso partilha o pedido.
+function catalogRequestKey(playlist, kind) {
+  return playlist.type === 'm3u' && !xtreamSource(playlist) ? catalogSource(playlist) : catalogKey(playlist, kind);
+}
+
 function refreshCatalog(playlist, kind) {
-  // Uma lista M3U traz os três tipos no mesmo ficheiro, por isso partilha o pedido.
-  const shared = playlist.type === 'm3u' && !xtreamSource(playlist);
-  const key = shared ? catalogSource(playlist) : catalogKey(playlist, kind);
+  const key = catalogRequestKey(playlist, kind);
   if (!catalogRequests.has(key)) {
     catalogRequests.set(key, fetchCatalog(playlist, kind).finally(() => catalogRequests.delete(key)));
   }
@@ -958,7 +679,7 @@ function renderLivePreview() {
     const message = state.liveLoading ? 'A carregar canais da lista…'
       : state.liveChannelLoadError || 'Ainda não há canais nesta lista.\nAdiciona uma lista IPTV para começar.';
     root.innerHTML = `<div class="live-no-channel">${esc(message)}</div><button id="live-add" class="live-action-btn live-add">＋&nbsp; Adicionar lista</button>`;
-    $('#live-add').onclick = showPlaylists;
+    $('#live-add').onclick = () => showPlaylists(showLive);
     return;
   }
   const favorite = (state.settings.favorites || []).includes(channel.id);

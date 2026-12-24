@@ -209,7 +209,24 @@ ipcMain.handle('stream:proxy-url', (_event, url, headers, tracks) => {
   }
   return `http://127.0.0.1:${streamProxyPort}/stream?${query}`;
 });
-ipcMain.handle('network:request', async (_event, address, options = {}) => {
+// Lê a resposta e vai dizendo quanto já chegou, para o ecrã de carregamento.
+async function readBody(response, report) {
+  // Com compressão, Content-Length não corresponde aos bytes que se leem.
+  const total = response.headers.get('content-encoding') ? 0 : Number(response.headers.get('content-length')) || 0;
+  const chunks = [];
+  let received = 0;
+  let last = 0;
+  for await (const chunk of response.body || []) {
+    chunks.push(chunk);
+    received += chunk.length;
+    if (Date.now() - last < 150) continue;
+    last = Date.now();
+    report({ received, total });
+  }
+  return Buffer.concat(chunks);
+}
+
+ipcMain.handle('network:request', async (event, address, options = {}) => {
   const url = safeWebUrl(address);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.min(options.timeout || 45000, 180000));
@@ -221,7 +238,9 @@ ipcMain.handle('network:request', async (_event, address, options = {}) => {
       signal: controller.signal,
       redirect: 'follow',
     });
-    let body = Buffer.from(await response.arrayBuffer());
+    let body = options.progressId
+      ? await readBody(response, progress => { if (!event.sender.isDestroyed()) event.sender.send('network:download', { id: options.progressId, ...progress }); })
+      : Buffer.from(await response.arrayBuffer());
     if (body[0] === 0x1f && body[1] === 0x8b) body = gunzipSync(body); // EPG em .gz
     const text = new TextDecoder().decode(body);
     return { status: response.status, ok: response.ok, text };

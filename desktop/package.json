@@ -38,6 +38,7 @@
       "renderer.js",
       "player.js",
       "library.js",
+      "playlists.js",
       "node_modules/**/*",
       "!node_modules/mediabunny/**",
       "!node_modules/@types/**",
