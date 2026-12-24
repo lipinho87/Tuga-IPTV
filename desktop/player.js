@@ -421,7 +421,9 @@ function showPlayerControls() {
   $('#player-overlay').classList.remove('idle');
   clearTimeout(controlsTimer);
   controlsTimer = setTimeout(() => {
-    if (!playerVideo().paused && !document.querySelector('.player-dialog') && !$('#player-error').textContent) hidePlayerControls();
+    if (!playerOpen()) return;
+    if (playerVideo().paused || document.querySelector('.player-dialog') || $('#player-error').textContent) showPlayerControls(); // volta a tentar
+    else hidePlayerControls();
   }, 4000);
 }
 
@@ -464,7 +466,13 @@ $('#brightness-slider').oninput = event => {
   playerVideo().style.filter = `brightness(${Number(event.target.value) / 100})`;
   $('#brightness-value').textContent = `${event.target.value}%`;
 };
-$('#player-overlay').onmousemove = () => { if (Date.now() > ignoreMovesUntil) showPlayerControls(); };
+let lastMouse = '';
+$('#player-overlay').onmousemove = event => {
+  const position = `${event.screenX},${event.screenY}`; // ignora eventos sem movimento real
+  if (position === lastMouse) return;
+  lastMouse = position;
+  if (Date.now() > ignoreMovesUntil) showPlayerControls();
+};
 $('#player-overlay').onclick = event => {
   if (event.target.tagName !== 'VIDEO' && event.target.id !== 'player-overlay') return;
   if ($('#player-overlay').classList.contains('idle')) showPlayerControls();
