@@ -6,6 +6,9 @@ const { inflateSync } = require('node:zlib');
 const MAX_HEADER = 64 * 1024 * 1024;
 const MAX_SUBTITLE_BLOCK = 256 * 1024;
 const MAX_EARLY = 8 * 1024 * 1024;
+const MAX_DOLBY = 96 * 1024 * 1024; // som Dolby guardado, para recuar sem o voltar a pedir
+const DOLBY = { AC3: 'ac3', EAC3: 'eac3', 'ac-3': 'ac3', 'ec-3': 'eac3' };
+const dolbyCodec = codec => DOLBY[codec.split('/')[0]] || '';
 const ID = {
   segment: 0x18538067, cluster: 0x1f43b675, info: 0x1549a966, tracks: 0x1654ae6b,
   timecode: 0xe7, blockGroup: 0xa0, simpleBlock: 0xa3, block: 0xa1, duration: 0x9b,
@@ -59,14 +62,17 @@ function readMkvTracks(probe, data) {
     const codec = child(entry.data, 0x86)?.toString('latin1').replace(/\0+$/, '') || '';
     const language = (child(entry.data, 0x22b59d) || child(entry.data, 0x22b59c))?.toString('latin1').replace(/\0+$/, '') || 'eng';
     const label = child(entry.data, 0x536e)?.toString('utf8').replace(/\0+$/, '') || '';
-    if (type === 2) probe.audio.push({ id: number, codec: codec.replace(/^A_/, ''), language, label });
-    if (type !== 17) continue;
+    const audioCodec = codec.replace(/^A_/, '');
+    const dolby = type === 2 && Boolean(dolbyCodec(audioCodec));
+    if (type === 2) probe.audio.push({ id: number, codec: audioCodec, language, label, dolby });
+    if (type !== 17 && !dolby) continue;
     const text = /^S_TEXT\/(UTF8|ASS|SSA)$/.test(codec);
     const encoding = child(entry.data, 0x6d80, 0x6240);
     const compression = encoding && child(encoding, 0x5034);
-    probe.subtitles.push({ id: number, language, label, supported: text });
-    if (text) {
-      probe.textTracks.set(number, {
+    if (type === 17) probe.subtitles.push({ id: number, language, label, supported: text });
+    if (text || dolby) {
+      probe.wantedTracks.set(number, {
+        dolby,
         ass: codec !== 'S_TEXT/UTF8',
         compression: compression ? uint(child(compression, 0x4254) || []) : -1,
         settings: compression ? child(compression, 0x4255) : null,
@@ -76,31 +82,64 @@ function readMkvTracks(probe, data) {
   }
 }
 
+// Separa os blocos que vêm agrupados ("lacing") numa só entrada.
+function lacedFrames(data, mode) {
+  const count = data[0] + 1;
+  let at = 1;
+  const sizes = [];
+  if (mode === 1) {
+    while (sizes.length < count - 1) {
+      let size = 0;
+      let byte;
+      do { byte = data[at++]; size += byte; } while (byte === 255);
+      sizes.push(size);
+    }
+  } else if (mode === 3) {
+    for (let i = 0; i < count - 1; i++) {
+      const part = vint(data, at, false);
+      at += part.length;
+      sizes.push(i ? sizes[i - 1] + part.value - (2 ** (7 * part.length - 1) - 1) : part.value);
+    }
+  } else for (let i = 0; i < count - 1; i++) sizes.push((data.length - 1) / count);
+  const frames = sizes.map(size => data.subarray(at, at += size));
+  return [...frames, data.subarray(at)];
+}
+
 function addMkvBlock(probe, block, clusterTime, duration) {
   const number = vint(block, 0, false);
-  const track = number && probe.textTracks.get(number.value);
+  const track = number && probe.wantedTracks.get(number.value);
   if (!track || block.length < number.length + 3) return;
-  let data = block.subarray(number.length + 3);
+  const start = (clusterTime + block.readInt16BE(number.length)) * probe.timeScale;
+  const lacing = (block[number.length + 2] >> 1) & 3;
+  const content = block.subarray(number.length + 3);
+  let data;
   try {
-    if (track.compression === 0) data = inflateSync(data);
-    if (track.compression === 3 && track.settings) data = Buffer.concat([track.settings, data]);
+    data = Buffer.concat((lacing ? lacedFrames(content, lacing) : [content]).flatMap(part => {
+      if (track.compression === 0) return [inflateSync(part)];
+      return track.compression === 3 && track.settings ? [track.settings, part] : [part];
+    }));
   } catch { return; }
+  if (track.dolby) { probe.addDolby(number.value, start, data); return; }
   let text = data.toString('utf8').replace(/\0+$/, '');
   if (track.ass) text = text.split(',').slice(8).join(',');
-  const start = (clusterTime + block.readInt16BE(number.length)) * probe.timeScale;
   probe.addCue(number.value, start, start + (duration ? duration * probe.timeScale : track.defaultDuration || 4), text);
 }
 
 class MkvReader {
   constructor(probe, offset) {
     this.probe = probe;
+    this.start = offset;
+    this.position = offset; // até onde já leu
     this.buffer = Buffer.alloc(0);
     this.skip = 0;
     this.clusterTime = 0;
     this.scanning = offset > 0; // depois de um salto, procura o próximo Cluster
   }
 
-  push(chunk) {
+  push(offset, chunk) {
+    if (offset > this.position || offset + chunk.length <= this.position) return;
+    chunk = chunk.subarray(this.position - offset);
+    this.position += chunk.length;
     if (this.skip >= chunk.length) { this.skip -= chunk.length; return; }
     if (this.skip) { chunk = chunk.subarray(this.skip); this.skip = 0; }
     this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : chunk;
@@ -127,7 +166,7 @@ class MkvReader {
       const wanted = id.value === ID.timecode
         || ((id.value === ID.tracks || id.value === ID.info) && size.value <= MAX_HEADER)
         || ((id.value === ID.blockGroup || id.value === ID.simpleBlock)
-          && size.value <= MAX_SUBTITLE_BLOCK && this.probe.textTracks.size > 0);
+          && size.value <= MAX_SUBTITLE_BLOCK && this.probe.wantedTracks.size > 0);
       if (!wanted) {
         if (to > this.buffer.length) { this.skip = to - this.buffer.length; at = this.buffer.length; break; }
         at = to;
@@ -205,6 +244,24 @@ function mp4Samples(table, timescale) {
   return samples.slice(0, index);
 }
 
+// Atraso da faixa indicado pela lista de edição, em segundos.
+function mp4Delay(track, moov, timescale) {
+  const list = box(track, 'edts', 'elst');
+  const header = box(moov, 'mvhd');
+  if (!list || !header) return 0;
+  const wide = list[0] === 1;
+  const movieScale = header.readUInt32BE(header[0] === 1 ? 20 : 12) || 1;
+  let delay = 0;
+  for (let i = 0; i < list.readUInt32BE(4); i++) {
+    const at = 8 + i * (wide ? 20 : 12);
+    const length = wide ? Number(list.readBigUInt64BE(at)) : list.readUInt32BE(at);
+    const from = wide ? Number(list.readBigInt64BE(at + 8)) : list.readInt32BE(at + 4);
+    if (from >= 0) return delay - from / timescale;
+    delay += length / movieScale;
+  }
+  return delay;
+}
+
 function readMoov(probe, moov) {
   let number = 0;
   for (const { type, data } of boxes(moov)) {
@@ -220,7 +277,14 @@ function readMoov(probe, moov) {
     const packed = header.readUInt16BE(at + (header[0] === 1 ? 12 : 8));
     const language = String.fromCharCode(...[10, 5, 0].map(shift => ((packed >> shift) & 31) + 96));
     const codec = box(table, 'stsd')?.toString('latin1', 12, 16) || '';
-    if (handler === 'soun') probe.audio.push({ id: number, codec, language, label: '' });
+    if (handler === 'soun') {
+      const dolby = Boolean(dolbyCodec(codec));
+      probe.audio.push({ id: number, codec, language, label: '', dolby });
+      if (dolby) {
+        const delay = mp4Delay(data, moov, timescale);
+        for (const sample of mp4Samples(table, timescale)) probe.samples.push({ ...sample, start: sample.start + delay, track: number, dolby });
+      }
+    }
     if (!['sbtl', 'text', 'subt'].includes(handler)) continue;
     const supported = codec === 'tx3g' || codec === 'text';
     probe.subtitles.push({ id: number, language, label: '', supported });
@@ -284,15 +348,19 @@ class Mp4Reader {
     for (; low < samples.length && samples[low].offset < offset + chunk.length; low++) {
       const sample = samples[low];
       if (!collect(sample, offset, chunk)) continue;
-      this.probe.addCue(sample.track, sample.start, sample.end, sample.data.toString('utf8', 2, 2 + sample.data.readUInt16BE(0)));
+      const { data } = sample;
       sample.data = null;
+      if (sample.dolby) {
+        sample.have = 0; // pode voltar a ser preciso depois de um salto para trás
+        this.probe.addDolby(sample.track, sample.start, data);
+      } else this.probe.addCue(sample.track, sample.start, sample.end, data.toString('utf8', 2, 2 + data.readUInt16BE(0)));
     }
   }
 }
 
 class TrackProbe {
   constructor() {
-    Object.assign(this, { ready: false, audio: [], subtitles: [], cues: [], samples: [], textTracks: new Map(), timeScale: 0.001, known: new Set(), mp4: null, format: '' });
+    Object.assign(this, { ready: false, audio: [], subtitles: [], cues: [], samples: [], wantedTracks: new Map(), dolby: new Map(), dolbyQueue: [], dolbySize: 0, readers: [], timeScale: 0.001, known: new Set(), mp4: null, format: '' });
   }
 
   addCue(track, start, end, raw) {
@@ -301,6 +369,60 @@ class TrackProbe {
     if (!text || end <= start || this.known.has(key)) return;
     this.known.add(key);
     this.cues.push({ track, start, end, text });
+  }
+
+  dolbyCodec(track) {
+    return dolbyCodec(this.audio.find(item => item.id === track)?.codec || '');
+  }
+
+  // Posição do primeiro bloco em `time` ou depois.
+  dolbyIndex(list, time) {
+    let low = 0;
+    for (let high = list.length; low < high;) {
+      const middle = (low + high) >> 1;
+      if (list[middle].time < time - 0.0005) low = middle + 1; else high = middle;
+    }
+    return low;
+  }
+
+  addDolby(track, time, bytes) {
+    if (bytes.length < 8) return;
+    if (!this.dolby.has(track)) this.dolby.set(track, []);
+    const list = this.dolby.get(track);
+    const index = this.dolbyIndex(list, time);
+    if (list[index] && list[index].time < time + 0.0005) return; // já o tinha
+    const frame = { track, time, data: Buffer.from(bytes) };
+    list.splice(index, 0, frame);
+    this.dolbyQueue.push(frame);
+    this.dolbySize += bytes.length;
+    while (this.dolbySize > MAX_DOLBY) {
+      const old = this.dolbyQueue.shift();
+      const from = this.dolby.get(old.track);
+      from.splice(this.dolbyIndex(from, old.time), 1);
+      this.dolbySize -= old.data.length;
+    }
+  }
+
+  // Blocos seguidos a partir de `from`, e o anterior (para o descodificador arrancar bem).
+  dolbyFrames(track, from, seconds) {
+    const list = this.dolby.get(track) || [];
+    const first = this.dolbyIndex(list, from - 0.016);
+    const frames = [];
+    for (let i = first; i < list.length && list[i].time < from + (frames.length ? seconds : 1.5); i++) {
+      if (frames.length && list[i].time - frames.at(-1).time > 0.3) break;
+      frames.push(list[i]);
+    }
+    const before = list[first - 1];
+    return { frames, before: before && frames.length && frames[0].time - before.time < 0.3 ? before : null };
+  }
+
+  // Continua a leitura anterior se a nova ligação retomar onde essa ficou.
+  mkvReader(offset) {
+    const known = this.readers.find(reader => reader.start <= offset && offset <= reader.position && reader.position - offset < MAX_EARLY);
+    if (known) return known;
+    const reader = new MkvReader(this, offset);
+    this.readers = [reader, ...this.readers].slice(0, 8);
+    return reader;
   }
 
   // Uma ligação do leitor, a começar em `offset`; devolve a função que recebe os bytes.
@@ -319,7 +441,7 @@ class TrackProbe {
           else if (chunk.toString('latin1', 4, 8) === 'ftyp') { this.format = 'mp4'; this.mp4 = new Mp4Reader(this); }
           else this.format = 'other';
         }
-        if (this.format === 'mkv') (mkv ||= new MkvReader(this, offset)).push(chunk);
+        if (this.format === 'mkv') (mkv ||= this.mkvReader(offset)).push(offset, chunk);
         else if (this.format === 'mp4') this.mp4.push(offset, chunk);
         offset += chunk.length;
       } catch {

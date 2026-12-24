@@ -7,11 +7,13 @@ const { createHash, randomUUID } = require('node:crypto');
 const { gunzipSync } = require('node:zlib');
 const { createLicenseClient } = require('./license.cjs');
 const { TrackProbe } = require('./tracks.cjs');
+const { DolbyDecoder } = require('./dolby.cjs');
 
 const DEFAULT_SERVICE_URL = 'https://tugaiptv-portal.tugaiptv.workers.dev';
 let mainWindow;
 let streamProxy;
 let streamProxyPort = 0;
+const dolbyDecoder = new DolbyDecoder();
 let trackProbe = null; // faixas e legendas do vídeo aberto no leitor
 
 function safeWebUrl(value) {
@@ -73,6 +75,8 @@ function makeProxyServer() {
             if (header === 'content-length' && isPlaylist) continue;
             if (upstreamResponse.headers[header]) response.setHeader(header, upstreamResponse.headers[header]);
           }
+          // O som e as legendas são lidos à passagem: a cache do disco não os pode saltar.
+          if (requestUrl.searchParams.has('tracks')) response.setHeader('cache-control', 'no-store');
           response.writeHead(upstreamResponse.statusCode || 502);
           if (!isPlaylist || request.method === 'HEAD') {
             const status = upstreamResponse.statusCode;
@@ -195,6 +199,7 @@ ipcMain.handle('catalog:read', (_event, source, kind) => readCatalog(source, kin
 ipcMain.handle('catalog:write', (_event, source, kind, text) => writeCatalog(source, kind, text));
 ipcMain.handle('stream:port', () => streamProxyPort);
 ipcMain.handle('stream:tracks', (_event, from) => trackProbe?.read(from) || null);
+ipcMain.handle('stream:audio', (_event, track, from) => (trackProbe ? dolbyDecoder.read(trackProbe, track, from) : null));
 ipcMain.handle('stream:proxy-url', (_event, url, headers, tracks) => {
   const safeUrl = safeWebUrl(url).toString();
   const query = new URLSearchParams({ url: safeUrl, headers: JSON.stringify(headers || {}) });

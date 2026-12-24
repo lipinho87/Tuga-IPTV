@@ -132,6 +132,7 @@ const ENGLISH = {
   "Automático": "Automatic",
   "Desativadas": "Off",
   "Faixa atualizada": "Track updated",
+  "Sem som: não foi possível descodificar o áudio deste vídeo.": "No sound: this video's audio could not be decoded.",
   "Este vídeo não disponibiliza legendas.": "This video has no subtitles.",
   "Este vídeo não disponibiliza outras faixas de áudio.": "This video has no other audio tracks.",
   "O vídeo ainda está a carregar as faixas. Tenta novamente dentro de momentos.": "The video is still loading its tracks. Try again in a moment.",

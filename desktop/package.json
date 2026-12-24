@@ -10,6 +10,7 @@
     "dist": "electron-builder --win portable"
   },
   "dependencies": {
+    "@mediabunny/ac3": "1.66.8",
     "hls.js": "1.7.5",
     "mpegts.js": "1.8.2"
   },
@@ -31,14 +32,22 @@
       "index.html",
       "styles.css",
       "tracks.cjs",
+      "dolby.cjs",
+      "dolby.js",
       "i18n.js",
       "renderer.js",
       "player.js",
       "library.js",
-      "node_modules/**/*"
+      "node_modules/**/*",
+      "!node_modules/mediabunny/**",
+      "!node_modules/@types/**",
+      "!node_modules/@mediabunny/ac3/{src,patches,dist/modules}/**",
+      "!node_modules/@mediabunny/ac3/dist/bundles/mediabunny-ac3.{js,mjs,min.js,min.mjs}"
     ],
     "win": {
-      "target": ["portable"],
+      "target": [
+        "portable"
+      ],
       "artifactName": "Tuga-IPTV-Windows-${version}.${ext}"
     }
   }

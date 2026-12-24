@@ -97,6 +97,7 @@ function playMedia(playback) {
 function stopPlayback() {
   const playback = state.playback;
   clearInterval(playback?.tracksTimer);
+  playback?.dolby?.stop();
   playback?.release?.();
   clearSubtitles();
   state.playback = null;
@@ -230,11 +231,24 @@ function watchEmbeddedTracks(playback, video) {
     playback.embedded = data;
     playback.cues.push(...data.cues);
     showCues(video, data.cues, activeSubtitle()?.id);
+    if (playback.dolby || !data.ready || video.readyState < 1 || video.audioTracks?.length !== 0) return;
+    const dolby = data.audio.find(track => track.dolby);
+    if (dolby) { useDolbyTrack(playback, video, dolby.id); return; }
     const missing = data.audio.map(track => unsupportedAudio(track.codec)).find(Boolean);
-    if (missing && video.readyState >= 1 && video.audioTracks?.length === 0) {
+    if (missing) {
       $('#player-error').textContent = `Sem som: o áudio deste vídeo (${missing}) não é suportado no Windows.`;
     }
   }, 500);
+}
+
+// AC-3 e E-AC-3: o som é descodificado pela app, e as faixas do próprio leitor calam-se.
+function useDolbyTrack(playback, video, id) {
+  if (playback.dolby?.track === id) return;
+  playback.dolby?.stop();
+  [...(video.audioTracks || [])].forEach(track => { track.enabled = false; });
+  playback.dolby = startDolbyAudio(video, id, () => {
+    if (state.playback === playback) $('#player-error').textContent = 'Sem som: não foi possível descodificar o áudio deste vídeo.';
+  });
 }
 
 function activeSubtitle() {
@@ -280,12 +294,22 @@ function showAudioDialog() {
   } else {
     [...(video.audioTracks || [])].forEach((track, index, tracks) => options.push({
       label: trackName(track, `Faixa de áudio ${index + 1}`), selected: track.enabled,
-      action: () => tracks.forEach(other => { other.enabled = other === track; }),
+      action: () => {
+        state.playback.dolby?.stop();
+        state.playback.dolby = null;
+        tracks.forEach(other => { other.enabled = other === track; });
+      },
     }));
   }
   for (const track of state.playback?.embedded?.audio || []) {
     const codec = unsupportedAudio(track.codec);
-    if (codec) options.push({ label: trackName(track, 'Faixa de áudio'), detail: `${codec}: não suportado no Windows`, disabled: true });
+    const { playback } = state;
+    if (track.dolby) {
+      options.push({
+        label: trackName(track, 'Faixa de áudio'), detail: codec, selected: playback.dolby?.track === track.id,
+        action: () => useDolbyTrack(playback, video, track.id),
+      });
+    } else if (codec) options.push({ label: trackName(track, 'Faixa de áudio'), detail: `${codec}: não suportado no Windows`, disabled: true });
   }
   if (options.length < 2) {
     showToast(video.readyState < 2 && !options.length ? 'O vídeo ainda está a carregar as faixas. Tenta novamente dentro de momentos.'
