@@ -35,6 +35,13 @@ npm.cmd start
 - Android: abre a pasta do projeto no Android Studio para compilar.
 - Windows: na pasta `desktop`, executa `npm install` e `npm start` para abrir a aplicação; `npm run dist` cria o executável portátil. O primeiro arranque pede a associação do dispositivo ao portal.
 
+## Publicar uma versão Android
+
+Todas as versões têm de ser assinadas com a mesma chave; com outra, os utilizadores não conseguem atualizar e o trial reinicia. Os APK compilados no Android Studio não devem ser distribuídos.
+
+1. Uma única vez, com o [GitHub CLI](https://cli.github.com) autenticado, executa `powershell -ExecutionPolicy Bypass -File tools\configurar-assinatura.ps1` e guarda uma cópia da pasta indicada fora do computador.
+2. Para cada versão, aumenta `versionCode` e `versionName` em `app/build.gradle.kts`, junta as alterações a `main` e envia a etiqueta correspondente (por exemplo `v1.1.11`). O GitHub Actions compila, assina, confirma a chave e publica o APK.
+
 ## Notas
 
 - O endereço MAC apresentado pela aplicação é um identificador local da app, não o MAC físico do Wi-Fi.

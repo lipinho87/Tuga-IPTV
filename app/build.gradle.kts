@@ -14,9 +14,22 @@ android {
         applicationId = "pt.novoiptv.app"
         minSdk = 23
         targetSdk = 37
-        versionCode = 21
-        versionName = "1.1.10"
+        versionCode = 22
+        versionName = "1.1.11"
         buildConfigField("String", "TUGA_API_BASE_URL", "\"${tugaApiBaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+    }
+
+    // Every published APK must use the same key: Android refuses updates signed with another one,
+    // and the device ID (and so the trial) depends on it. The key itself is never in the repository.
+    val releaseKeystore = System.getenv("TUGA_KEYSTORE_FILE")
+    if (!releaseKeystore.isNullOrBlank()) {
+        signingConfigs.create("release") {
+            storeFile = file(releaseKeystore)
+            storePassword = System.getenv("TUGA_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("TUGA_KEY_ALIAS")
+            keyPassword = System.getenv("TUGA_KEYSTORE_PASSWORD")
+        }
+        buildTypes.getByName("release").signingConfig = signingConfigs.getByName("release")
     }
 
     buildFeatures {
