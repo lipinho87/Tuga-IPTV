@@ -129,6 +129,7 @@ async function writePreferences(value) {
   return true;
 }
 
+ipcMain.handle('app:version', () => app.getVersion());
 ipcMain.handle('settings:read', readPreferences);
 ipcMain.handle('settings:write', (_event, value) => writePreferences(value));
 ipcMain.handle('stream:port', () => streamProxyPort);

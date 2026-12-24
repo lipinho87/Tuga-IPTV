@@ -178,70 +178,110 @@ function routeAction(action) {
   if (action === 'pairing') return showPairing();
 }
 
+// Mesmo logótipo que o brandLockup() do Android; embutido para funcionar também no executável.
+const BRAND_MARK = '<svg class="brand-tv" viewBox="0 0 256 256" aria-hidden="true"><g fill="none" stroke="#29d59a" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"><path d="M72 79 52 45M184 79l20-34"/><rect x="38" y="80" width="180" height="149" rx="31"/></g><circle cx="49" cy="39" r="13" fill="#29d59a"/><circle cx="207" cy="39" r="13" fill="#f44750"/><path fill="#29d59a" d="m101 119 57 29-57 29z"/><path fill="#f44750" d="m158 148-57 29v-29z"/></svg>';
+const brandLockup = (className = '') => `<div class="brand-lockup ${className}" role="img" aria-label="TugaIPTV">${BRAND_MARK}<span><b>Tuga</b><i>IPTV</i></span></div>`;
+
+const icon = body => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+const ICONS = {
+  live: icon('<rect x="2.5" y="6.5" width="19" height="13" rx="2.5"/><path d="m8 2.5 4 4 4-4M10 10.2v5.6l4.8-2.8z"/>'),
+  movies: icon('<path d="M3 10h18v8.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10l-.6-3.2a1.5 1.5 0 0 1 1.2-1.7l14.8-2.7a1 1 0 0 1 1.2.8l.5 2.8zM7.6 4.4l2.6 4.2M12.9 3.400l2.6 4.2"/>'),
+  series: icon('<rect x="6.5" y="3.5" width="15" height="11.5" rx="2"/><path d="M4 7v9a2 2 0 0 0 2 2h12M2 10v8.500a2 2 0 0 0 2 2h11M12.3 6.900v4.700l4-2.350z"/>'),
+  playlists: icon('<path d="M4 6h16M4 12h10M4 18h10M17.5 14v5l3.5-2.500z"/>'),
+  catchup: icon('<path d="M3.5 12a8.5 8.5 0 1 0 2.8-6.300L3.5 8M3.5 3.500V8H8M12 7.500V12l3 2"/>'),
+  favorites: icon('<path d="M12 20s-7.5-4.6-7.5-10.200A4.3 4.3 0 0 1 12 7.200a4.3 4.3 0 0 1 7.5 2.600C19.5 15.4 12 20 12 20z"/>'),
+};
+
+function homeCard(section, title, subtitle, items, unit) {
+  const detail = items?.length ? `${items.length.toLocaleString('pt-PT')} ${unit}` : subtitle;
+  return `<button class="home-card ${section}" data-open="${section}"><span class="home-card-icon">${ICONS[section]}</span><span class="home-card-title">${title}</span><span class="home-card-detail">${detail}</span></button>`;
+}
+
+const homeShortcut = (section, title) => `<button class="home-shortcut" data-open="${section}">${ICONS[section]}<span>${title}</span></button>`;
+
+function updateHomeClock() {
+  const now = new Date();
+  const time = $('#home-time');
+  if (!time) return;
+  time.textContent = now.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+  $('#home-date').textContent = now.toLocaleDateString('pt-PT');
+}
+
+// Estrutura e medidas (dp) do MainActivity.showHomeScreen() do Android.
 function showHome() {
   state.route = 'home';
+  releasePreview();
   const playlist = activePlaylist();
-  const now = new Date();
-  const timeStr = now.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
-  const dateStr = now.toLocaleDateString('pt-PT', { weekday: 'long', day: '2-digit', month: '2-digit' });
-
-  shell('Início', `<section class="content home-content">
-    ${licenseBannerHtml('license-banner')}
-    <div class="home-columns">
+  app.innerHTML = `<main class="home-page">
+    <header class="home-header">${brandLockup()}
+      <nav class="home-toolbar">
+        <button data-open="notifications">Notificações</button><button data-open="portal">Portal</button><button data-open="update">Atualizar</button><button data-open="settings">Definições</button><button data-open="exit">Sair</button>
+        <span class="home-online" title="Online">●</span>
+      </nav>
+    </header>
+    ${licenseBannerHtml('home-license')}
+    <section class="home-grid">
+      ${homeCard('live', 'TV ao vivo', 'Canais e programação', playlist?.live, 'canais')}
       <div class="home-column">
-        <article class="home-card" data-open="live"><span class="emoji">📺</span><h2>TV ao vivo</h2><p>Canais, categorias e programação</p></article>
+        ${homeCard('movies', 'Filmes', 'Catálogo e pesquisa', playlist?.movies, 'filmes')}
+        ${homeShortcut('playlists', 'Listas de reprodução')}
       </div>
       <div class="home-column">
-        <article class="home-card" data-open="movies"><span class="emoji">🎬</span><h2>Filmes</h2><p>Catálogo completo e pesquisa</p></article>
-        <button class="quick-button shortcut" data-action="playlists">☷ &nbsp; Listas de reprodução</button>
+        ${homeCard('series', 'Séries', 'Temporadas e episódios', playlist?.series, 'séries')}
+        <div class="home-shortcuts">${homeShortcut('catchup', 'Catch Up')}${homeShortcut('favorites', 'Favoritos')}</div>
       </div>
-      <div class="home-column">
-        <article class="home-card" data-open="series"><span class="emoji">🎞️</span><h2>Séries</h2><p>Temporadas e episódios</p></article>
-        <div class="quick-row">
-          <button class="quick-button half" data-open="catchup">◴ &nbsp; Catch Up</button>
-          <button class="quick-button half" data-open="favorites">♡ &nbsp; Favoritos</button>
-        </div>
-      </div>
-    </div>
-  </section><footer class="footer"><span>Lista ativa: ${esc(playlist?.name || 'Nenhuma')}</span><div class="footer-clock"><span class="footer-time">${timeStr}</span><span class="footer-date">${dateStr}</span></div></footer>`);
+    </section>
+    <footer class="home-footer">
+      <div><strong>Lista de reprodução atual: ${esc(playlist?.name || 'Nenhuma')}</strong><span>${playlist ? 'Lista guardada neste dispositivo' : 'Adiciona a tua lista ou sincroniza com o portal'}</span></div>
+      <div class="home-clock"><strong id="home-time"></strong><span id="home-date"></span></div>
+    </footer>
+  </main>`;
+  updateHomeClock();
+  const open = {
+    live: showLive,
+    movies: () => showCatalog('Filmes'),
+    series: () => showCatalog('Séries'),
+    playlists: showPlaylists,
+    catchup: showCatchup,
+    favorites: () => showSaved('favorites'),
+    notifications: () => showMessage('Notificações', 'Sem notificações.'),
+    portal: showPairing,
+    update: showVersion,
+    settings: showSettings,
+    exit: () => { if (confirm('Desejas sair da aplicação?')) window.close(); },
+  };
+  app.querySelectorAll('[data-open]').forEach(button => { button.onclick = () => open[button.dataset.open](); });
+}
+setInterval(updateHomeClock, 10000);
 
-  // Atualizar relógio a cada minuto
-  if (window.homeClockInterval) clearInterval(window.homeClockInterval);
-  window.homeClockInterval = setInterval(() => {
-    const now = new Date();
-    const timeEl = document.querySelector('.footer-time');
-    const dateEl = document.querySelector('.footer-date');
-    if (timeEl) timeEl.textContent = now.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
-    if (dateEl) dateEl.textContent = now.toLocaleDateString('pt-PT', { weekday: 'long', day: '2-digit', month: '2-digit' });
-  }, 60000);
+async function showVersion() {
+  showMessage('Versão da aplicação', `TugaIPTV para Windows, versão ${await window.tuga.version()}. As atualizações automáticas ainda não estão disponíveis no Windows.`);
+}
 
-  app.querySelectorAll('[data-open]').forEach(card => card.addEventListener('click', () => {
-    const section = card.dataset.open;
-    if (section === 'live') showLive();
-    if (section === 'movies') showCatalog('Filmes');
-    if (section === 'series') showCatalog('Séries');
-    if (section === 'catchup') showCatchup();
-    if (section === 'favorites' || section === 'history') showSaved(section);
-  }));
-  app.querySelectorAll('[data-action="playlists"]').forEach(btn => btn.addEventListener('click', () => routeAction('playlists')));
+function showSettings() {
+  state.route = 'settings';
+  const items = [
+    ['☷', 'Listas de reprodução', showPlaylists],
+    ['⌂', 'Conta e dispositivo', showPairing],
+    ['▶', 'TV ao vivo', showLive],
+    ['ⓘ', 'Versão da aplicação', showVersion],
+    ['?', 'Ajuda e FAQ', () => showMessage('Ajuda e FAQ', 'Adiciona ou gere as tuas listas em Listas de reprodução. O endereço MAC e a chave do dispositivo estão em Conta e dispositivo.')],
+  ];
+  shell('Definições', `<section class="settings-grid">${items.map(([symbol, title], index) => `<button data-setting="${index}"><span>${symbol}</span>${title}</button>`).join('')}</section>`);
+  app.querySelectorAll('[data-setting]').forEach(button => { button.onclick = items[Number(button.dataset.setting)][2]; });
 }
 
 function showSplash(next) {
-  app.innerHTML = `<main class="splash"><img class="splash-logo" src="../tugaiptv-logo-proposta.svg" alt="Tuga IPTV"><div class="spinner"></div></main>`;
-  setTimeout(next, 3000);
+  app.innerHTML = `<main class="splash">${brandLockup('large')}<div class="spinner"></div></main>`;
+  setTimeout(next, 800);
 }
 
 function showPairing() {
   state.route = 'pairing';
-  const serviceUrl = state.settings.serviceUrl || SERVICE_DEFAULT;
+  releasePreview();
   const html = `<section class="content pairing-content">
     <header class="pair-header">
-      <div class="pair-brand">
-        <img src="../tugaiptv-logo-proposta.svg" alt="TugaIPTV" class="pair-logo">
-        <div class="pair-brand-text">
-          <span class="pair-brand-tuga">Tuga</span><span class="pair-brand-iptv">IPTV</span>
-        </div>
-      </div>
+      ${brandLockup()}
       <span class="pair-online" title="Online" aria-label="Online">●</span>
     </header>
     ${licenseBannerHtml('pair-banner')}
@@ -273,7 +313,7 @@ function showPairing() {
         </div>
       </div>
       <div class="pair-col pair-col-right">
-        <button id="pair-website" class="pair-website-btn">${serviceUrl ? '⌁  Abrir website de gestão' : '⌁  Configurar website'}</button>
+        <button id="pair-website" class="pair-website-btn">⌁  Abrir website de gestão</button>
         <button id="pair-local" class="pair-btn outline pair-local-btn">＋  Adicionar lista pela aplicação</button>
         <div class="pair-qr-placeholder" aria-label="Código QR">O código QR será apresentado<br>quando o website estiver disponível.</div>
       </div>
@@ -281,7 +321,7 @@ function showPairing() {
     <p id="pair-status" class="status-text"></p>
   </section>`;
 
-  shell('Associar dispositivo', html);
+  app.innerHTML = `<main class="app-shell">${html}</main>`;
 
   // Copy buttons with focus states like Android
   app.querySelectorAll('.pair-copy-btn').forEach(btn => {
@@ -304,14 +344,7 @@ function showPairing() {
   });
 
   // Website button
-  $('#pair-website').onclick = () => {
-    const url = state.settings.serviceUrl || SERVICE_DEFAULT;
-    if (url && !url.includes('tugaiptv.workers.dev')) {
-      window.tuga.openExternal(url);
-    } else {
-      showServiceUrlDialog();
-    }
-  };
+  $('#pair-website').onclick = () => window.tuga.openExternal(serviceBase());
 
   // Local playlist button
   $('#pair-local').onclick = () => {
@@ -331,20 +364,6 @@ function showPairing() {
 
   // Cancel button
   $('#pair-cancel').onclick = () => showHome();
-}
-
-function showServiceUrlDialog() {
-  const current = state.settings.serviceUrl || SERVICE_DEFAULT;
-  const input = prompt('Introduz o endereço do serviço TugaIPTV (https://...):', current);
-  if (input && input.trim()) {
-    const url = input.trim().replace(/\/+$/, '');
-    if (!url.startsWith('https://')) {
-      alert('Usa um endereço https:// para proteger a chave e os dados da lista.');
-      return;
-    }
-    state.settings.serviceUrl = url;
-    saveSettings().then(() => showPairing());
-  }
 }
 
 function randomDeviceIdentity() {
@@ -1183,16 +1202,11 @@ async function recheckLicense() {
   element.textContent = text;
 }
 
-function enterApp() {
-  if (state.settings.setupDone) showHome();
-  else showPairing();
-}
-
 async function startWithLicense() {
   state.route = 'splash';
   const splash = new Promise(resolve => showSplash(resolve));
   const [license] = await Promise.all([checkLicense(), splash]);
-  if (license.status === 'active') enterApp();
+  if (license.status === 'active') showPairing();
   else showActivation();
 }
 
@@ -1210,7 +1224,7 @@ function showActivation() {
   document.querySelectorAll('.modal-backdrop').forEach(modal => modal.remove());
   const id = state.license.deviceId;
   app.innerHTML = `<main class="activation">
-    <div class="pair-brand"><div class="pair-brand-text"><span class="pair-brand-tuga">Tuga</span><span class="pair-brand-iptv">IPTV</span></div></div>
+    ${brandLockup()}
     <h1>Ativação do dispositivo</h1>
     <p>Trial gratuito de 10 dias; depois, 4,99 €/mês. Copia o ID ou introduz um código de ativação.</p>
     <div class="pair-field-row activation-id"><span class="pair-field-icon" aria-hidden="true">▣</span><div class="pair-field-content"><span class="pair-field-label">ID do dispositivo (UUID)</span><span class="pair-field-value">${esc(id)}</span></div><button class="pair-copy-btn" id="activation-copy">⧉ Copiar</button></div>
@@ -1232,7 +1246,7 @@ function showActivation() {
     status.textContent = 'A validar o código…';
     const license = await window.tuga.activateLicense({ base: serviceBase(), code });
     submit.disabled = false;
-    if (license.status === 'active') { state.license = license; enterApp(); }
+    if (license.status === 'active') { state.license = license; showPairing(); }
     else status.textContent = license.error || 'Não foi possível ativar o dispositivo.';
   };
   $('#activation-code').onkeydown = event => { if (event.key === 'Enter') submit.click(); };

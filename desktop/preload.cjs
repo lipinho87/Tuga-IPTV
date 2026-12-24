@@ -8,5 +8,6 @@ contextBridge.exposeInMainWorld('tuga', {
   openExternal: url => ipcRenderer.invoke('external:open', url),
   checkLicense: options => ipcRenderer.invoke('license:check', options),
   activateLicense: options => ipcRenderer.invoke('license:activate', options),
+  version: () => ipcRenderer.invoke('app:version'),
   streamPort: () => ipcRenderer.invoke('stream:port'),
 });
