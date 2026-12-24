@@ -3,14 +3,16 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { gunzipSync } = require('node:zlib');
 const { createLicenseClient } = require('./license.cjs');
+const { TrackProbe } = require('./tracks.cjs');
 
 const DEFAULT_SERVICE_URL = 'https://tugaiptv-portal.tugaiptv.workers.dev';
 let mainWindow;
 let streamProxy;
 let streamProxyPort = 0;
+let trackProbe = null; // faixas e legendas do vídeo aberto no leitor
 
 function safeWebUrl(value) {
   const parsed = new URL(value);
@@ -73,6 +75,11 @@ function makeProxyServer() {
           }
           response.writeHead(upstreamResponse.statusCode || 502);
           if (!isPlaylist || request.method === 'HEAD') {
+            const status = upstreamResponse.statusCode;
+            if (trackProbe && requestUrl.searchParams.get('tracks') === trackProbe.id && (status === 200 || status === 206)) {
+              const range = /bytes (\d+)-/.exec(upstreamResponse.headers['content-range'] || '');
+              upstreamResponse.on('data', trackProbe.connection(status === 206 && range ? Number(range[1]) : 0));
+            }
             upstreamResponse.pipe(response);
             return;
           }
@@ -187,9 +194,14 @@ ipcMain.handle('settings:write', (_event, value) => writePreferences(value));
 ipcMain.handle('catalog:read', (_event, source, kind) => readCatalog(source, kind));
 ipcMain.handle('catalog:write', (_event, source, kind, text) => writeCatalog(source, kind, text));
 ipcMain.handle('stream:port', () => streamProxyPort);
-ipcMain.handle('stream:proxy-url', (_event, url, headers) => {
+ipcMain.handle('stream:tracks', (_event, from) => trackProbe?.read(from) || null);
+ipcMain.handle('stream:proxy-url', (_event, url, headers, tracks) => {
   const safeUrl = safeWebUrl(url).toString();
   const query = new URLSearchParams({ url: safeUrl, headers: JSON.stringify(headers || {}) });
+  if (tracks) {
+    trackProbe = Object.assign(new TrackProbe(), { id: randomUUID() });
+    query.set('tracks', trackProbe.id);
+  }
   return `http://127.0.0.1:${streamProxyPort}/stream?${query}`;
 });
 ipcMain.handle('network:request', async (_event, address, options = {}) => {
@@ -232,6 +244,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      enableBlinkFeatures: 'AudioVideoTracks', // permite escolher a faixa de áudio
     },
   });
   mainWindow.loadFile(path.join(__dirname, 'index.html'));

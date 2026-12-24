@@ -30,7 +30,11 @@
       "license.cjs",
       "index.html",
       "styles.css",
+      "tracks.cjs",
+      "i18n.js",
       "renderer.js",
+      "player.js",
+      "library.js",
       "node_modules/**/*"
     ],
     "win": {
