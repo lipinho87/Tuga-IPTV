@@ -27,6 +27,7 @@
     "files": [
       "main.cjs",
       "preload.cjs",
+      "license.cjs",
       "index.html",
       "styles.css",
       "renderer.js",

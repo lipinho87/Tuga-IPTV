@@ -6,5 +6,7 @@ contextBridge.exposeInMainWorld('tuga', {
   request: (url, options) => ipcRenderer.invoke('network:request', url, options || {}),
   proxyUrl: (url, headers) => ipcRenderer.invoke('stream:proxy-url', url, headers || {}),
   openExternal: url => ipcRenderer.invoke('external:open', url),
+  checkLicense: options => ipcRenderer.invoke('license:check', options),
+  activateLicense: options => ipcRenderer.invoke('license:activate', options),
   streamPort: () => ipcRenderer.invoke('stream:port'),
 });

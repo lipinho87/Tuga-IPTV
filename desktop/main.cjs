@@ -5,6 +5,7 @@ const http = require('node:http');
 const https = require('node:https');
 const { randomBytes } = require('node:crypto');
 const { gunzipSync } = require('node:zlib');
+const { createLicenseClient } = require('./license.cjs');
 
 const DEFAULT_SERVICE_URL = 'https://tugaiptv-portal.tugaiptv.workers.dev';
 let mainWindow;
@@ -192,6 +193,13 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  const license = createLicenseClient({
+    file: path.join(app.getPath('userData'), 'license.json'),
+    // Chave de teste: só é aceite em desenvolvimento, nunca no executável distribuído.
+    publicKey: (!app.isPackaged && process.env.TUGA_LICENSE_PUBLIC_KEY) || undefined,
+  });
+  ipcMain.handle('license:check', (_event, options) => license.check(options));
+  ipcMain.handle('license:activate', (_event, options) => license.activate(options));
   streamProxy = makeProxyServer();
   streamProxy.listen(0, '127.0.0.1', () => {
     streamProxyPort = streamProxy.address().port;

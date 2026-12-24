@@ -181,25 +181,12 @@ function routeAction(action) {
 function showHome() {
   state.route = 'home';
   const playlist = activePlaylist();
-  const isTrial = state.settings.licenseTrial;
-  const expiresAt = state.settings.licenseExpiresAt || 0;
-  let licenseHtml = '';
-  if (isTrial && expiresAt > 0) {
-    const remaining = expiresAt - Date.now();
-    const days = Math.max(0, Math.ceil(remaining / 86400000));
-    licenseHtml = `<div class="license-banner trial">${days === 1 ? 'Trial gratuito: falta 1 dia · depois, 4,99 €/mês' : `Trial gratuito: faltam ${days} dias · depois, 4,99 €/mês`}</div>`;
-  } else if (expiresAt > 0) {
-    licenseHtml = `<div class="license-banner active">Licença ativa · 4,99 €/mês após o período de teste</div>`;
-  } else {
-    licenseHtml = `<div class="license-banner active">Licença ativa</div>`;
-  }
-
   const now = new Date();
   const timeStr = now.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
   const dateStr = now.toLocaleDateString('pt-PT', { weekday: 'long', day: '2-digit', month: '2-digit' });
 
   shell('Início', `<section class="content home-content">
-    ${licenseHtml}
+    ${licenseBannerHtml('license-banner')}
     <div class="home-columns">
       <div class="home-column">
         <article class="home-card" data-open="live"><span class="emoji">📺</span><h2>TV ao vivo</h2><p>Canais, categorias e programação</p></article>
@@ -247,19 +234,6 @@ function showSplash(next) {
 function showPairing() {
   state.route = 'pairing';
   const serviceUrl = state.settings.serviceUrl || SERVICE_DEFAULT;
-  const isTrial = state.settings.licenseTrial;
-  const expiresAt = state.settings.licenseExpiresAt || 0;
-  let trialHtml = '';
-  if (isTrial && expiresAt > 0) {
-    const remaining = expiresAt - Date.now();
-    const days = Math.max(0, Math.ceil(remaining / 86400000));
-    trialHtml = `<div class="pair-banner trial">${days === 1 ? 'Trial gratuito: falta 1 dia · depois, 4,99 €/mês' : `Trial gratuito: faltam ${days} dias · depois, 4,99 €/mês`}</div>`;
-  } else if (expiresAt > 0) {
-    trialHtml = `<div class="pair-banner active">Licença ativa · 4,99 €/mês após o período de teste</div>`;
-  } else {
-    trialHtml = `<div class="pair-banner active">Licença ativa</div>`;
-  }
-
   const html = `<section class="content pairing-content">
     <header class="pair-header">
       <div class="pair-brand">
@@ -270,7 +244,7 @@ function showPairing() {
       </div>
       <span class="pair-online" title="Online" aria-label="Online">●</span>
     </header>
-    ${trialHtml}
+    ${licenseBannerHtml('pair-banner')}
     <div class="pair-columns">
       <div class="pair-col pair-col-left">
         <h2 class="pair-title">Adiciona a tua primeira lista</h2>
@@ -409,6 +383,7 @@ async function portalRequest(path, method = 'GET', body = null) {
   try {
     return await send();
   } catch (error) {
+    if (error.status === 402) recheckLicense().catch(() => {});
     if (error.status !== 401) throw error;
     await portalLogin(base);
     return send();
@@ -430,6 +405,7 @@ async function syncPortalPlaylists() {
   if (activeRemote) state.settings.activeId = activeRemote.id;
   else if (!activePlaylist()) state.settings.activeId = state.playlists[0]?.id || '';
   await saveSettings();
+  recheckLicense().catch(() => {});
   return remote.length;
 }
 
@@ -1170,8 +1146,117 @@ function playMedia(title,url,isLive=false,headers={}) {
 function closePlayer(){const video=$('#player-video');video.pause();video.removeAttribute('src');if(state.playerEngine)state.playerEngine.destroy();if(state.hlsEngine)state.hlsEngine.destroy();state.playerEngine=state.hlsEngine=null;$('#player-overlay').classList.add('hidden');if(state.route==='live')renderLivePreview();}
 function showSaved(which){state.route=which;const ids=new Set(state.settings[which]||[]);const all=[...(activePlaylist()?.live||[]),...(activePlaylist()?.movies||[]),...(activePlaylist()?.series||[])];const list=all.filter(x=>ids.has(x.id));shell(which==='favorites'?'Favoritos':'Histórico',`<section class="content"><div class="items-grid">${list.map(x=>mediaCard(x,x.kind)).join('')||showCatalogIntro('Ainda não há conteúdos.')}</div></section>`);}
 function showError(message){app.innerHTML=`<main class="splash"><div class="brand-mark large">T</div><h1>Tuga IPTV</h1><p>${esc(message)}</p><button id="retry" class="primary">Tentar novamente</button></main>`;$('#retry').onclick=boot;}
-async function boot(){try{state.settings=await window.tuga.readSettings();state.playlists=state.settings.playlists||[];if(!state.settings.mac||!state.settings.key)Object.assign(state.settings,randomDeviceIdentity());if(!state.settings.setupDone){await saveSettings();showSplash(showPairing);return;}showSplash(showHome);}catch(e){showError(e.message||'Não foi possível iniciar a aplicação.');}}
+// ===== Licença: mesmo fluxo do MainActivity.checkDeviceLicense() do Android =====
+const LICENSE_RECHECK_MS = 60 * 60 * 1000;
+const serviceBase = () => (state.settings.serviceUrl || SERVICE_DEFAULT).replace(/\/+$/, '');
+
+function licenseBanner() {
+  const { trial, expiresAt = 0 } = state.license || {};
+  if (trial) {
+    const days = Math.max(0, Math.ceil((expiresAt - Date.now()) / 86400000));
+    return { kind: 'trial', text: `Trial gratuito: ${days === 1 ? 'falta 1 dia' : `faltam ${days} dias`} · depois, 4,99 €/mês` };
+  }
+  return { kind: 'active', text: expiresAt ? `Licença ativa até ${new Date(expiresAt).toLocaleDateString('pt-PT')}` : 'Licença ativa' };
+}
+
+function licenseBannerHtml(className) {
+  const { kind, text } = licenseBanner();
+  return `<div id="license-status" class="${className} ${kind}">${esc(text)}</div>`;
+}
+
+async function checkLicense() {
+  state.license = await window.tuga.checkLicense({ base: serviceBase(), mac: state.settings.mac, key: state.settings.key });
+  return state.license;
+}
+
+// Atualiza o estado com a app aberta e bloqueia-a se a licença tiver terminado.
+async function recheckLicense() {
+  if (state.route === 'activation' || state.route === 'splash') return;
+  const license = await checkLicense();
+  if (state.route === 'activation' || state.route === 'splash') return;
+  if (license.status !== 'active') { showActivation(); return; }
+  const element = $('#license-status');
+  if (!element) return;
+  const { kind, text } = licenseBanner();
+  element.classList.remove('trial', 'active');
+  element.classList.add(kind);
+  element.textContent = text;
+}
+
+function enterApp() {
+  if (state.settings.setupDone) showHome();
+  else showPairing();
+}
+
+async function startWithLicense() {
+  state.route = 'splash';
+  const splash = new Promise(resolve => showSplash(resolve));
+  const [license] = await Promise.all([checkLicense(), splash]);
+  if (license.status === 'active') enterApp();
+  else showActivation();
+}
+
+function licenseProblem() {
+  const { status, error, expiresAt } = state.license;
+  if (error) return error;
+  if (status === 'inactive' && expiresAt && expiresAt <= Date.now()) return 'O período de teste ou a licença terminou. Ativa a assinatura para continuares.';
+  return 'Este dispositivo não tem uma licença ativa.';
+}
+
+function showActivation() {
+  state.route = 'activation';
+  releasePreview();
+  closePlayer();
+  document.querySelectorAll('.modal-backdrop').forEach(modal => modal.remove());
+  const id = state.license.deviceId;
+  app.innerHTML = `<main class="activation">
+    <div class="pair-brand"><div class="pair-brand-text"><span class="pair-brand-tuga">Tuga</span><span class="pair-brand-iptv">IPTV</span></div></div>
+    <h1>Ativação do dispositivo</h1>
+    <p>Trial gratuito de 10 dias; depois, 4,99 €/mês. Copia o ID ou introduz um código de ativação.</p>
+    <div class="pair-field-row activation-id"><span class="pair-field-icon" aria-hidden="true">▣</span><div class="pair-field-content"><span class="pair-field-label">ID do dispositivo (UUID)</span><span class="pair-field-value">${esc(id)}</span></div><button class="pair-copy-btn" id="activation-copy">⧉ Copiar</button></div>
+    <p class="activation-portal">Para assinar no portal: MAC ${esc(state.settings.mac)} · Chave ${esc(state.settings.key)}</p>
+    <input id="activation-code" placeholder="Código de ativação" autocomplete="off" spellcheck="false">
+    <p id="activation-status" role="status">${esc(licenseProblem())}</p>
+    <div class="activation-actions"><button class="pair-btn outline" id="activation-submit">Ativar com código</button><button class="pair-btn outline" id="activation-retry">Verificar licença</button><button class="pair-btn outline" id="activation-portal">Abrir portal</button></div>
+  </main>`;
+  const status = $('#activation-status');
+  const submit = $('#activation-submit');
+  $('#activation-copy').onclick = async event => {
+    await navigator.clipboard.writeText(id);
+    event.target.textContent = 'Copiado!';
+  };
+  submit.onclick = async () => {
+    const code = $('#activation-code').value.trim();
+    if (!code) { status.textContent = 'Introduz o código de ativação.'; return; }
+    submit.disabled = true;
+    status.textContent = 'A validar o código…';
+    const license = await window.tuga.activateLicense({ base: serviceBase(), code });
+    submit.disabled = false;
+    if (license.status === 'active') { state.license = license; enterApp(); }
+    else status.textContent = license.error || 'Não foi possível ativar o dispositivo.';
+  };
+  $('#activation-code').onkeydown = event => { if (event.key === 'Enter') submit.click(); };
+  $('#activation-retry').onclick = startWithLicense;
+  $('#activation-portal').onclick = () => window.tuga.openExternal(serviceBase());
+  // Regista o MAC no portal, para poder ser usado lá na assinatura.
+  portalRequest('/api/app/access').then(saveSettings).catch(() => {});
+}
+
+async function boot() {
+  try {
+    state.settings = await window.tuga.readSettings();
+    state.playlists = state.settings.playlists || [];
+    if (!state.settings.mac || !state.settings.key) {
+      Object.assign(state.settings, randomDeviceIdentity());
+      await saveSettings();
+    }
+    await startWithLicense();
+  } catch (error) {
+    showError(error.message || 'Não foi possível iniciar a aplicação.');
+  }
+}
 $('#player-close').onclick=closePlayer;$('#player-play-pause').onclick=()=>{const v=$('#player-video');if(v.paused)v.play();else v.pause();};$('#player-fullscreen').onclick=()=>{const v=$('#player-video');if(document.fullscreenElement)document.exitFullscreen();else v.requestFullscreen?.();};$('#player-favorite').onclick=async()=>{if(!state.playback)return;const id=state.playback.id||state.playback.url;const list=new Set(state.settings.favorites||[]);list.has(id)?list.delete(id):list.add(id);state.settings.favorites=[...list];await saveSettings();};$('#player-external').onclick=()=>state.playback&&window.tuga.openExternal(state.playback.url);
 $('#volume-slider').oninput=e=>{const value=Number(e.target.value);$('#player-video').volume=value/100;$('#volume-value').textContent=`${value}%`;};$('#brightness-slider').oninput=e=>{const value=Number(e.target.value);$('#player-video').style.filter=`brightness(${value/100})`;$('#brightness-value').textContent=`${value}%`;};$('#player-seek').oninput=e=>{const v=$('#player-video');if(v.duration)v.currentTime=v.duration*Number(e.target.value)/1000;};$('#player-video').ontimeupdate=()=>{const v=$('#player-video');if(!v.duration)return;$('#player-seek').value=String(Math.round(v.currentTime/v.duration*1000));$('#player-current-time').textContent=formatTime(v.currentTime*1000);$('#player-duration').textContent=formatTime(v.duration*1000);};$('#player-back-15').onclick=()=>{const v=$('#player-video');if(Number.isFinite(v.duration))v.currentTime=Math.max(0,v.currentTime-15);};$('#player-forward-15').onclick=()=>{const v=$('#player-video');if(Number.isFinite(v.duration))v.currentTime=Math.min(v.duration,v.currentTime+15);};
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#player-overlay').classList.contains('hidden'))closePlayer();if(e.key===' '&&document.activeElement.tagName!=='INPUT'){e.preventDefault();$('#player-play-pause').click();}});
+setInterval(() => recheckLicense().catch(() => {}), LICENSE_RECHECK_MS);
 boot();
