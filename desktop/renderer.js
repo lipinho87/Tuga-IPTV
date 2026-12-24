@@ -26,15 +26,23 @@ function parseJson(text) {
   try { return JSON.parse(text); } catch { throw new Error('O servidor devolveu dados inválidos.'); }
 }
 
+async function sendRequest(url, options) {
+  try {
+    return await window.tuga.request(url, options);
+  } catch {
+    throw new Error('Não foi possível contactar o servidor. Confirma o endereço e a ligação à Internet.');
+  }
+}
+
 async function requestJson(url, options = {}) {
-  const response = await window.tuga.request(url, options);
+  const response = await sendRequest(url, options);
   const data = parseJson(response.text);
-  if (!response.ok) throw new Error(data.error || `Erro HTTP ${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(data.error || `Erro HTTP ${response.status}`), { status: response.status });
   return data;
 }
 
 async function requestText(url, options = {}) {
-  const response = await window.tuga.request(url, options);
+  const response = await sendRequest(url, options);
   if (!response.ok) throw new Error(`O servidor respondeu com erro HTTP ${response.status}.`);
   return response.text;
 }
@@ -378,31 +386,60 @@ async function saveSettings() {
   await window.tuga.writeSettings(state.settings);
 }
 
+async function portalLogin(base) {
+  // O portal só regista um dispositivo novo se receber a data de instalação, como no Android.
+  state.settings.trialInstallAt ||= Date.now();
+  const login = await requestJson(`${base}/api/auth/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mac: state.settings.mac, key: state.settings.key, trial_started_at: state.settings.trialInstallAt }),
+  });
+  if (!login.token) throw new Error('O serviço não devolveu uma sessão válida.');
+  state.settings.serviceToken = login.token;
+}
+
+// Pedido autenticado ao portal; volta a iniciar sessão uma vez se esta tiver expirado.
+async function portalRequest(path, method = 'GET', body = null) {
+  const base = (state.settings.serviceUrl || SERVICE_DEFAULT).replace(/\/+$/, '');
+  const send = () => requestJson(`${base}${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${state.settings.serviceToken}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  if (!state.settings.serviceToken) await portalLogin(base);
+  try {
+    return await send();
+  } catch (error) {
+    if (error.status !== 401) throw error;
+    await portalLogin(base);
+    return send();
+  }
+}
+
+async function syncPortalPlaylists() {
+  const result = await portalRequest('/api/app/playlists');
+  const previous = new Map(state.playlists.map(item => [item.id, item]));
+  const local = state.playlists.filter(item => item.source !== 'site');
+  const remote = (result.playlists || []).map(item => {
+    const old = previous.get(item.id);
+    const sameSource = old && ['type', 'url', 'server', 'username', 'password'].every(key => (old[key] || '') === (item[key] || ''));
+    // Mantém o catálogo já carregado quando a origem da lista não mudou.
+    return sameSource ? { ...old, ...item, source: 'site' } : { ...item, source: 'site' };
+  });
+  state.playlists = [...remote, ...local];
+  const activeRemote = remote.find(item => item.active);
+  if (activeRemote) state.settings.activeId = activeRemote.id;
+  else if (!activePlaylist()) state.settings.activeId = state.playlists[0]?.id || '';
+  await saveSettings();
+  return remote.length;
+}
+
 async function syncWebsite(showStatus = false) {
   const status = $('#pair-status');
   if (status) status.textContent = 'A sincronizar…';
   try {
-    const base = (state.settings.serviceUrl || SERVICE_DEFAULT).replace(/\/+$/, '');
-    let token = state.settings.serviceToken || '';
-    if (!token) {
-      const login = await requestJson(`${base}/api/auth/login`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mac: state.settings.mac, key: state.settings.key }),
-      });
-      token = login.token;
-      state.settings.serviceToken = token;
-    }
-    const result = await requestJson(`${base}/api/app/playlists`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const local = state.playlists.filter(item => item.source !== 'site');
-    const remote = (result.playlists || []).map(item => ({ ...item, source: 'site' }));
-    state.playlists = [...remote, ...local];
-    const activeRemote = remote.find(item => item.active);
-    if (activeRemote) state.settings.activeId = activeRemote.id;
-    await saveSettings();
+    const count = await syncPortalPlaylists();
     if (status) status.textContent = 'Listas sincronizadas com o portal.';
-    if (showStatus) setTimeout(() => { if ($('#pair-status')) $('#pair-status').textContent = `${remote.length} listas sincronizadas.`; }, 250);
+    if (showStatus) setTimeout(() => { if ($('#pair-status')) $('#pair-status').textContent = `${count} listas sincronizadas.`; }, 250);
     return true;
   } catch (error) {
     if (status) status.textContent = error.message || 'Falha ao sincronizar.';
@@ -447,17 +484,19 @@ function showPlaylists() {
   </section>`);
 
   $('#add-playlist').onclick = () => showPlaylistDialog(null);
-  $('#sync-playlists').onclick = () => refreshPortalPlaylists(true);
+  $('#sync-playlists').onclick = refreshPortalPlaylists;
   app.querySelectorAll('[data-use], [data-activate]').forEach(btn => {
     const id = btn.dataset.use || btn.dataset.activate;
     const fromSite = btn.hasAttribute('data-activate');
     btn.onclick = async () => {
+      btn.disabled = true;
       if (fromSite) {
         await activatePortalPlaylist(id);
-      } else {
-        state.settings.activeId = id;
-        await saveSettings();
+        btn.disabled = false;
+        return;
       }
+      state.settings.activeId = id;
+      await saveSettings();
       showPlaylists();
     };
   });
@@ -469,39 +508,66 @@ function showPlaylists() {
   });
 }
 
-async function refreshPortalPlaylists(notify) {
-  const syncBtn = $('#sync-playlists');
-  if (syncBtn) { syncBtn.disabled = true; syncBtn.textContent = 'A sincronizar…'; }
+function setPlaylistStatus(message) {
+  const status = $('#playlist-status');
+  if (status) status.textContent = message;
+}
+
+function renderPlaylistsIfOpen() {
+  if (state.route === 'playlists') showPlaylists();
+}
+
+async function loadActiveCatalogWithStatus() {
+  const playlist = activePlaylist();
+  if (!playlist) return;
+  setPlaylistStatus('A carregar canais, filmes e séries…');
   try {
-    const oldActive = state.settings.activeId;
-    await syncWebsite(false);
-    showPlaylists();
-    if (notify) {
-      const status = $('#playlist-status');
-      if (status) status.textContent = 'Listas do portal atualizadas.';
-    }
-    if (oldActive !== state.settings.activeId) {
-      await preloadActivePlaylist(true);
-    }
-  } finally {
-    if (syncBtn) { syncBtn.disabled = false; syncBtn.textContent = '↻  Atualizar'; }
+    await loadPlaylistCatalog();
+    setPlaylistStatus(`Carregados ${playlist.live.length} canais, ${playlist.movies.length} filmes e ${playlist.series.length} séries.`);
+  } catch (error) {
+    setPlaylistStatus(error.message);
   }
 }
 
-async function activatePortalPlaylist(id) {
-  const status = $('#playlist-status');
+async function refreshPortalPlaylists() {
+  const syncBtn = $('#sync-playlists');
+  if (syncBtn) { syncBtn.disabled = true; syncBtn.textContent = 'A sincronizar…'; }
+  const oldActive = state.settings.activeId;
+  let message = 'Listas do portal atualizadas.';
   try {
-    const result = await requestJson(`${apiBase()}&action=activate_playlist&playlist_id=${enc(id)}`, { timeout: 30000 });
-    if (result.success) {
-      state.settings.activeId = id;
-      await saveSettings();
-      if (status) status.textContent = 'Lista ativada.';
-    } else {
-      if (status) status.textContent = result.message || 'Falha ao ativar lista.';
-    }
-  } catch (e) {
-    if (status) status.textContent = e.message;
+    await syncPortalPlaylists();
+  } catch (error) {
+    message = error.message || 'Falha ao sincronizar.';
   }
+  renderPlaylistsIfOpen();
+  setPlaylistStatus(message);
+  if (oldActive !== state.settings.activeId) await loadActiveCatalogWithStatus();
+}
+
+async function activatePortalPlaylist(id) {
+  setPlaylistStatus('A ativar a lista…');
+  try {
+    await portalRequest(`/api/playlists/${enc(id)}/active`, 'PUT');
+    await syncPortalPlaylists();
+  } catch (error) {
+    setPlaylistStatus(error.message);
+    return;
+  }
+  renderPlaylistsIfOpen();
+  await loadActiveCatalogWithStatus();
+}
+
+async function deletePortalPlaylist(id) {
+  setPlaylistStatus('A remover a lista…');
+  try {
+    await portalRequest(`/api/playlists/${enc(id)}`, 'DELETE');
+    await syncPortalPlaylists();
+  } catch (error) {
+    setPlaylistStatus(error.message);
+    return;
+  }
+  renderPlaylistsIfOpen();
+  setPlaylistStatus('Lista removida.');
 }
 
 function showPlaylistDialog(existing) {
@@ -583,14 +649,12 @@ async function savePlaylist(modal, existing) {
     }
 
     if (isEdit && fromSite) {
-      await requestJson(`${apiBase()}&action=update_playlist&playlist_id=${enc(existing.id)}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(item)
-      });
-      if (existing.id === state.settings.activeId) await preloadActivePlaylist(true);
+      delete item.source;
+      await portalRequest(`/api/playlists/${enc(existing.id)}`, 'PUT', item);
+      await syncPortalPlaylists();
     } else if (isEdit) {
       const idx = state.playlists.findIndex(p => p.id === existing.id);
       if (idx >= 0) { item.id = existing.id; state.playlists[idx] = item; }
-      if (existing.id === state.settings.activeId) await preloadActivePlaylist(true);
     } else {
       item.id = crypto.randomUUID().replaceAll('-', '');
       state.playlists.unshift(item);
@@ -600,11 +664,8 @@ async function savePlaylist(modal, existing) {
     await saveSettings();
     modal.remove();
     showPlaylists();
-    if (!isEdit || fromSite) {
-      const status = $('#playlist-status');
-      if (status) status.textContent = isEdit ? 'Lista atualizada.' : 'Lista guardada; a carregar canais, filmes e séries…';
-      if (!fromSite) loadPlaylistCatalog().catch(e => { const s = $('#playlist-status'); if (s) s.textContent = e.message; });
-    }
+    setPlaylistStatus(isEdit ? 'Lista atualizada.' : 'Lista guardada.');
+    if (!isEdit || existing.id === state.settings.activeId) loadActiveCatalogWithStatus();
   } catch (e) {
     errorEl.textContent = e.message || 'Não foi possível guardar a lista';
   }
@@ -616,9 +677,7 @@ function confirmRemovePlaylist(id) {
   const fromSite = playlist.source === 'site';
   if (confirm(`Queres remover ‘${playlist.name}’ deste dispositivo?`)) {
     if (fromSite) {
-      requestJson(`${apiBase()}&action=delete_playlist&playlist_id=${enc(id)}`, { method: 'POST' })
-        .then(() => showPlaylists())
-        .catch(e => { const s = $('#playlist-status'); if (s) s.textContent = e.message; });
+      deletePortalPlaylist(id);
     } else {
       state.playlists = state.playlists.filter(p => p.id !== id);
       if (state.settings.activeId === id) state.settings.activeId = state.playlists[0]?.id || '';
@@ -1035,13 +1094,6 @@ function showMessage(title, message) {
   modal.querySelector('button').onclick = () => modal.remove();
   document.body.append(modal);
   modal.querySelector('button').focus();
-}
-
-async function preloadActivePlaylist(force) {
-  const playlist = activePlaylist();
-  if (!playlist) return;
-  if (force) playlist._loaded = false;
-  await loadPlaylistCatalog();
 }
 
 function parseXmlTvTime(value) {
