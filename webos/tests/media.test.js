@@ -1,6 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { chooseEngine } = require("../media.js");
+const {
+  chooseEngine, hlsFailure, transportFailure, moreUseful, describeFailure
+} = require("../media.js");
 
 const simulator = { nativeHls: false, nativeTs: false, hlsJs: true, mpegtsJs: true };
 const tv = { nativeHls: true, nativeTs: true, hlsJs: true, mpegtsJs: true };
@@ -21,4 +23,29 @@ test("plays films natively and falls back to native without JavaScript players",
   assert.equal(chooseEngine("http://a.example/movie/1", false, simulator), "native");
   assert.equal(chooseEngine("http://a.example/1.m3u8", true,
     { nativeHls: false, nativeTs: false, hlsJs: false, mpegtsJs: false }), "native");
+});
+
+test("reports the HTTP status sent by the server", () => {
+  const hls = hlsFailure({ type: "networkError", details: "manifestLoadError", response: { code: 513 } });
+  assert.deepEqual(hls, { kind: "http", status: 513 });
+  assert.match(describeFailure(hls), /HTTP 513/);
+  assert.match(describeFailure(transportFailure("NetworkError", "HttpStatusCodeInvalid", { code: 403 })), /acesso \(HTTP 403\)/);
+});
+
+test("separates connection, codec, format and timeout failures", () => {
+  assert.equal(hlsFailure({ type: "networkError", details: "manifestLoadError", response: { code: 0 } }).kind, "network");
+  assert.equal(hlsFailure({ type: "networkError", details: "manifestLoadTimeOut" }).kind, "timeout");
+  assert.equal(hlsFailure({ type: "networkError", details: "manifestParsingError" }).kind, "format");
+  assert.equal(hlsFailure({ type: "mediaError", details: "manifestIncompatibleCodecsError" }).kind, "codec");
+  assert.equal(transportFailure("NetworkError", "Exception", { code: -1 }).kind, "network");
+  assert.equal(transportFailure("MediaError", "FormatUnsupported").kind, "format");
+});
+
+test("keeps the most useful reason across the addresses tried", () => {
+  const missing = { kind: "http", status: 404 };
+  const refused = { kind: "http", status: 513 };
+  assert.equal(moreUseful(null, missing), missing);
+  assert.equal(moreUseful(missing, refused), refused);
+  assert.equal(moreUseful(refused, missing), refused);
+  assert.equal(moreUseful(refused, { kind: "unknown" }), refused);
 });

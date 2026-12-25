@@ -18,6 +18,8 @@
   var playerCandidateIndex = 0;
   var playerAttempt = 0;
   var playerTimeout = null;
+  var previewFailure = null;
+  var playerFailure = null;
   var catalogDbPromise = null;
   var pendingPlaylistLoads = Object.create(null);
   var loadingHideTimer = null;
@@ -738,7 +740,7 @@
     if (promise && typeof promise.catch === "function") {
       promise.catch(function (error) {
         // AbortError só indica que a fonte mudou; não é uma falha do canal.
-        if (!error || error.name !== "AbortError") onError();
+        if (!error || error.name !== "AbortError") onError(TugaMedia.elementFailure(element));
       });
     }
   }
@@ -760,6 +762,7 @@
     previewItem = item;
     previewCandidates = mediaCandidates(item);
     previewCandidateIndex = 0;
+    previewFailure = null;
     startPreviewCandidate(item);
   }
 
@@ -779,8 +782,9 @@
         : "A tentar outro endereço (" + (attempt + 1) + "/" + previewCandidates.length + ")…";
       message.hidden = false;
     }
-    function advance() {
+    function advance(failure) {
       if (previewVideo !== currentVideo || previewItem !== item || previewCandidateIndex !== attempt) return;
+      previewFailure = TugaMedia.moreUseful(previewFailure, failure);
       window.clearTimeout(previewTimeout);
       previewCandidateIndex += 1;
       var next = previewCandidateIndex;
@@ -796,9 +800,11 @@
       if (message) message.hidden = true;
     }, { once: true });
     // Com <source>, o erro dispara no <source> e não borbulha: usar captura.
-    currentVideo.addEventListener("error", advance, { once: true, capture: true });
+    currentVideo.addEventListener("error", function () {
+      advance(TugaMedia.elementFailure(currentVideo));
+    }, { once: true, capture: true });
     setMediaSource(currentVideo, item, previewCandidates[attempt], advance);
-    previewTimeout = window.setTimeout(advance, 15000);
+    previewTimeout = window.setTimeout(function () { advance({ kind: "timeout" }); }, 15000);
     startPlayback(currentVideo, advance);
   }
 
@@ -807,7 +813,7 @@
     previewTimeout = null;
     var message = document.getElementById("preview-message");
     if (message) {
-      message.textContent = "O canal não respondeu nos formatos testados. Confirma o endereço e os formatos suportados pelo fornecedor.";
+      message.textContent = TugaMedia.describeFailure(previewFailure);
       message.hidden = false;
     }
   }
@@ -1028,6 +1034,7 @@
     state.currentItem = item;
     playerCandidates = mediaCandidates(item);
     playerCandidateIndex = 0;
+    playerFailure = null;
     playerAttempt += 1;
     userPaused = false;
     document.getElementById("player-title").textContent = item.name;
@@ -1063,10 +1070,11 @@
       ? "A ligar à transmissão…"
       : "A tentar outro endereço (" + (playerCandidateIndex + 1) + "/" + playerCandidates.length + ")…";
     var failed = false;
-    function advance() {
+    function advance(failure) {
       // A mesma falha pode chegar pelo evento "error" e por play(): conta uma vez.
       if (failed || !state.currentItem || playerAttempt !== attempt) return;
       failed = true;
+      playerFailure = TugaMedia.moreUseful(playerFailure, failure);
       window.clearTimeout(playerTimeout);
       playerCandidateIndex += 1;
       playerTimeout = window.setTimeout(function () {
@@ -1074,31 +1082,22 @@
         startPlayerCandidate();
       }, CANDIDATE_DELAY_MS);
     }
-    video.addEventListener("error", advance, { once: true, capture: true });
+    video.addEventListener("error", function () {
+      advance(TugaMedia.elementFailure(video));
+    }, { once: true, capture: true });
     video.addEventListener("playing", function () {
       if (playerAttempt !== attempt) return;
       window.clearTimeout(playerTimeout);
       status.textContent = "A reproduzir";
     }, { once: true });
     setMediaSource(video, state.currentItem, url, advance);
-    playerTimeout = window.setTimeout(advance, 15000);
+    playerTimeout = window.setTimeout(function () { advance({ kind: "timeout" }); }, 15000);
     startPlayback(video, advance);
   }
 
   function showPlaybackError() {
     window.clearTimeout(playerTimeout);
-    var status = document.getElementById("player-status");
-    if (!status) return;
-    var mediaError = video.error;
-    if (!mediaError && video.networkState === 3) {
-      status.textContent = "A TV não conseguiu abrir nenhum dos formatos testados (sem fonte compatível ou resposta HTTP de erro).";
-    } else if (mediaError && mediaError.code === 3) {
-      status.textContent = "O formato ou codec do canal não é compatível com esta TV (erro 3).";
-    } else if (mediaError && mediaError.code === 4) {
-      status.textContent = "A TV não reconhece o formato do canal (erro 4).";
-    } else {
-      status.textContent = "O canal não respondeu nos formatos testados. Confirma o endereço e os formatos suportados pelo fornecedor.";
-    }
+    document.getElementById("player-status").textContent = TugaMedia.describeFailure(playerFailure);
   }
 
   function setNotice(message, error) {

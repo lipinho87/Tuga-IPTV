@@ -11,6 +11,65 @@
     return transport && !support.nativeTs && support.mpegtsJs ? "mpegts" : "native";
   }
 
+  // Motivos de falha: { kind: "http" | "codec" | "format" | "network" | "timeout" | "unknown", status }.
+  function hlsFailure(data) {
+    var status = data.response && Number(data.response.code);
+    if (status >= 400) return { kind: "http", status: status };
+    if (/codec/i.test(data.details)) return { kind: "codec" };
+    if (/timeout/i.test(data.details)) return { kind: "timeout" };
+    if (data.details === "manifestParsingError") return { kind: "format" };
+    if (data.type === "networkError") return { kind: "network" };
+    return { kind: data.type === "mediaError" ? "codec" : "unknown" };
+  }
+
+  function transportFailure(type, detail, info) {
+    var status = info && Number(info.code);
+    if (detail === "HttpStatusCodeInvalid") return { kind: "http", status: status };
+    if (/timeout/i.test(detail)) return { kind: "timeout" };
+    if (/codec/i.test(detail)) return { kind: "codec" };
+    if (/format/i.test(detail)) return { kind: "format" };
+    if (type === "NetworkError") return { kind: "network" };
+    return { kind: type === "MediaError" ? "codec" : "unknown" };
+  }
+
+  function elementFailure(video) {
+    var code = video.error && video.error.code;
+    if (code === 2) return { kind: "network" };
+    if (code === 3) return { kind: "codec" };
+    // O leitor nativo não distingue formato inválido de resposta HTTP de erro.
+    return { kind: "unknown" };
+  }
+
+  // Entre os vários endereços tentados, guarda o motivo mais esclarecedor.
+  // Um 404 costuma ser só um formato que o fornecedor não oferece.
+  function moreUseful(current, next) {
+    function rank(failure) {
+      if (!failure) return -1;
+      if (failure.kind === "http") return failure.status === 404 ? 2 : 5;
+      return { unknown: 0, format: 1, timeout: 3, network: 3, codec: 4 }[failure.kind];
+    }
+    return rank(next) > rank(current) ? next : current;
+  }
+
+  function describeFailure(failure) {
+    var kind = failure && failure.kind;
+    if (kind === "http") {
+      var status = failure.status;
+      if (status === 401 || status === 403) {
+        return "O servidor recusou o acesso (HTTP " + status + "). Confirma os dados e a validade da conta.";
+      }
+      if (status === 404) return "O servidor não encontrou este canal (HTTP 404).";
+      if (status === 429) return "Demasiados pedidos ao servidor (HTTP 429). Aguarda um pouco e tenta de novo.";
+      if (status >= 500) return "O servidor do fornecedor respondeu com erro (HTTP " + status + ").";
+      return "O servidor recusou o pedido (HTTP " + status + ").";
+    }
+    if (kind === "codec") return "Este aparelho não conseguiu descodificar o vídeo ou o áudio do canal.";
+    if (kind === "format") return "O servidor respondeu, mas não enviou um vídeo num formato reconhecido.";
+    if (kind === "timeout") return "O canal não começou a tempo. O servidor pode estar lento ou parado.";
+    if (kind === "network") return "Não foi possível ligar ao servidor do canal, ou este bloqueou o acesso da app.";
+    return "O canal não abriu: formato não suportado ou resposta de erro do servidor.";
+  }
+
   function detectSupport(video) {
     return {
       nativeHls: !!(video.canPlayType("application/vnd.apple.mpegurl")
@@ -38,12 +97,13 @@
     video.tugaEngine = engine;
     engine.on(root.Hls.Events.ERROR, function (_event, data) {
       if (!data.fatal || video.tugaEngine !== engine) return;
-      if (data.type === root.Hls.ErrorTypes.MEDIA_ERROR && !recovered) {
+      if (data.type === root.Hls.ErrorTypes.MEDIA_ERROR && !recovered
+          && !/codec/i.test(data.details)) {
         recovered = true;
         engine.recoverMediaError();
         return;
       }
-      onError();
+      onError(hlsFailure(data));
     });
     engine.loadSource(url);
     engine.attachMedia(video);
@@ -56,8 +116,8 @@
       autoCleanupSourceBuffer: true
     });
     video.tugaEngine = engine;
-    engine.on(root.mpegts.Events.ERROR, function () {
-      if (video.tugaEngine === engine) onError();
+    engine.on(root.mpegts.Events.ERROR, function (type, detail, info) {
+      if (video.tugaEngine === engine) onError(transportFailure(type, detail, info));
     });
     engine.attachMediaElement(video);
     engine.load();
@@ -81,7 +141,16 @@
     return engine;
   }
 
-  var api = { chooseEngine: chooseEngine, open: open, close: close };
+  var api = {
+    chooseEngine: chooseEngine,
+    open: open,
+    close: close,
+    hlsFailure: hlsFailure,
+    transportFailure: transportFailure,
+    elementFailure: elementFailure,
+    moreUseful: moreUseful,
+    describeFailure: describeFailure
+  };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.TugaMedia = api;
 }(this));
