@@ -43,6 +43,9 @@ final class AppLanguage {
         add("Não foi possível reproduzir este vídeo.", "This video could not be played.");
         add("O servidor já não tem este programa gravado.", "The server no longer has this recording.");
         add("O servidor recusou a transmissão.", "The server refused the stream.");
+        add("O servidor está ocupado. A tentar de novo…", "The server is busy. Trying again…");
+        add("A tua lista pode estar a ser usada noutro aparelho ou ter expirado.\nFecha-a lá e tenta de novo daqui a uns minutos.",
+                "Your playlist may be in use on another device or have expired.\nClose it there and try again in a few minutes.");
         add("Para assinar no portal: MAC ", "To subscribe on the portal: MAC "); add("Abrir portal", "Open portal");
         add("Adiciona a tua primeira lista", "Add your first playlist");
         add("Acede ao website de gestão e introduz os dados abaixo para associares a tua lista.",

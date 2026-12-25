@@ -79,6 +79,12 @@ public class PlayerActivity extends Activity {
     private long catchupStop;
     private long catchupOffset;
     private TextView errorLabel;
+    private int refusedAttempts;
+    private androidx.media3.common.PlaybackException pendingRetryError;
+    private final Runnable retryPlayback = () -> {
+        pendingRetryError = null;
+        if (player != null && !handedBack) player.prepare();
+    };
     private PlayerView playerView;
     private View controlsOverlay;
     private TextView playPause;
@@ -110,10 +116,11 @@ public class PlayerActivity extends Activity {
             if (playbackState != androidx.media3.common.Player.STATE_IDLE && errorLabel != null) {
                 errorLabel.setVisibility(View.GONE);
             }
+            if (playbackState == androidx.media3.common.Player.STATE_READY) refusedAttempts = 0;
             updatePlaybackTimeline();
         }
         @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
-            showPlaybackError(error);
+            if (!retryRefused(error)) showPlaybackError(error);
         }
         @Override public void onIsPlayingChanged(boolean isPlaying) {
             if (playPause != null) playPause.setText(isPlaying ? "Ⅱ" : "▶");
@@ -451,17 +458,50 @@ public class PlayerActivity extends Activity {
                 catchupStart + minute * 60L, catchupStop), null);
     }
 
+    /**
+     * Servers that allow one connection refuse the next one for a moment after another closes.
+     * Waits and tries twice more; more often than that could get the account blocked.
+     */
+    private boolean retryRefused(androidx.media3.common.PlaybackException error) {
+        if (!isRefused(httpStatus(error)) || refusedAttempts >= 2) return false;
+        refusedAttempts++;
+        pendingRetryError = error;
+        playbackUiHandler.postDelayed(retryPlayback, refusedAttempts * 4_000L);
+        errorLabel.setText(AppLanguage.text(this, "O servidor está ocupado. A tentar de novo…"));
+        errorLabel.setVisibility(View.VISIBLE);
+        return true;
+    }
+
+    private void cancelRetry() {
+        playbackUiHandler.removeCallbacks(retryPlayback);
+        pendingRetryError = null;
+    }
+
+    private static boolean isRefused(int status) { return status == 401 || status == 403; }
+
+    private static int httpStatus(Throwable error) {
+        Throwable cause = error instanceof androidx.media3.common.PlaybackException
+                ? error.getCause() : error;
+        return cause instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+                ? ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) cause)
+                .responseCode : 0;
+    }
+
+    /** What to tell the viewer, or null if the server's answer does not explain the failure. */
+    static String serverErrorMessage(androidx.media3.common.PlaybackException error) {
+        int status = httpStatus(error);
+        if (status == 0) return null;
+        return isRefused(status)
+                ? "A tua lista pode estar a ser usada noutro aparelho ou ter expirado.\n"
+                + "Fecha-a lá e tenta de novo daqui a uns minutos. (HTTP " + status + ")"
+                : "O servidor recusou a transmissão. (HTTP " + status + ")";
+    }
+
     private void showPlaybackError(androidx.media3.common.PlaybackException error) {
         if (errorLabel == null) return;
-        String message = "Não foi possível reproduzir este vídeo.";
-        if (error.getCause() instanceof
-                androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
-            int code = ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)
-                    error.getCause()).responseCode;
-            message = catchupPrefix != null && code == 404
-                    ? "O servidor já não tem este programa gravado. (HTTP 404)"
-                    : "O servidor recusou a transmissão. (HTTP " + code + ")";
-        }
+        String message = catchupPrefix != null && httpStatus(error) == 404
+                ? "O servidor já não tem este programa gravado. (HTTP 404)" : serverErrorMessage(error);
+        if (message == null) message = "Não foi possível reproduzir este vídeo.";
         errorLabel.setText(AppLanguage.text(this, message));
         errorLabel.setVisibility(View.VISIBLE);
     }
@@ -671,7 +711,11 @@ public class PlayerActivity extends Activity {
             showMessage("Player pronto", "A interface está pronta. A reprodução começa quando adicionarmos uma lista com o endereço do canal.");
             return;
         }
-        if (player.getPlaybackState() == androidx.media3.common.Player.STATE_IDLE) player.prepare();
+        if (player.getPlaybackState() == androidx.media3.common.Player.STATE_IDLE) {
+            cancelRetry();
+            refusedAttempts = 0;
+            player.prepare();
+        }
         if (player.isPlaying()) {
             player.pause();
             playPause.setText("▶");
@@ -713,12 +757,24 @@ public class PlayerActivity extends Activity {
 
     private void playStream(String name, String streamUrl, Map<String, String> headers) {
         if (streamUrl == null || streamUrl.trim().isEmpty()) return;
+        cancelRetry();
+        refusedAttempts = 0;
         DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true);
         if (headers != null && !headers.isEmpty()) httpFactory.setDefaultRequestProperties(headers);
         DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(this)
                 .setDataSourceFactory(catchupPrefix != null
                         ? () -> new SequentialDataSource(httpFactory.createDataSource()) : httpFactory);
+        if (!streamUrl.toLowerCase(java.util.Locale.ROOT).contains(".m3u8")) {
+            mediaSourceFactory.setLoadErrorHandlingPolicy(
+                    new androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() {
+                @Override public long getRetryDelayMsFor(LoadErrorInfo info) {
+                    // retryRefused() waits long enough for the server to free the connection.
+                    return isRefused(httpStatus(info.exception))
+                            ? C.TIME_UNSET : super.getRetryDelayMsFor(info);
+                }
+            });
+        }
         MediaSource mediaSource = mediaSourceFactory.createMediaSource(
                 MediaItem.fromUri(Uri.parse(streamUrl)));
         player.setMediaSource(mediaSource);
@@ -971,6 +1027,8 @@ public class PlayerActivity extends Activity {
     protected void onStop() {
         super.onStop();
         playbackUiHandler.removeCallbacks(playbackUiUpdater);
+        if (pendingRetryError != null) showPlaybackError(pendingRetryError);
+        cancelRetry();
         if (player != null && !handedBack) player.pause();
     }
 

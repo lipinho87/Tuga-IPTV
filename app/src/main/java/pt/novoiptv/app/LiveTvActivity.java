@@ -382,7 +382,9 @@ public class LiveTvActivity extends Activity {
 
                 @Override public void onPlayerError(PlaybackException error) {
                     if (previewStatus != null) {
-                        previewStatus.setText("Não foi possível reproduzir este canal.");
+                        String reason = PlayerActivity.serverErrorMessage(error);
+                        previewStatus.setText(AppLanguage.text(LiveTvActivity.this, reason != null
+                                ? reason : "Não foi possível reproduzir este canal."));
                         previewStatus.setVisibility(View.VISIBLE);
                     }
                 }
