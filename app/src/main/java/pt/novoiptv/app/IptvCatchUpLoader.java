@@ -100,30 +100,15 @@ final class IptvCatchUpLoader {
         });
     }
 
-    /** Address styles used by Xtream servers for recordings; which one works depends on the server. */
-    static final int FORMAT_COUNT = 4;
-    static final int FORMAT_PATH_TS = 0;
-    static final int FORMAT_QUERY = 1;
-    static final int FORMAT_PATH_HLS = 2;
-    /** Same address as the first, identified like the requests that load the programme list. */
-    static final int FORMAT_PATH_TS_APP_AGENT = 3;
-
     /** The provider expects the start in its own time zone and the length in whole minutes. */
-    static String timeshiftUrl(int format, String server, String username, String password,
-                               String streamId, String timeZone, long startSeconds, long stopSeconds) {
+    static String timeshiftUrl(String prefix, String streamId, String timeZone,
+                               long startSeconds, long stopSeconds) {
         long minutes = Math.max(1, (stopSeconds - startSeconds + 59) / 60);
-        java.text.SimpleDateFormat startFormat =
+        java.text.SimpleDateFormat format =
                 new java.text.SimpleDateFormat("yyyy-MM-dd:HH-mm", java.util.Locale.US);
-        startFormat.setTimeZone(java.util.TimeZone.getTimeZone(timeZone));
-        String start = startFormat.format(new java.util.Date(startSeconds * 1000L));
-        if (format == FORMAT_QUERY) {
-            return server + "/streaming/timeshift.php?username=" + Uri.encode(username)
-                    + "&password=" + Uri.encode(password) + "&stream=" + Uri.encode(streamId)
-                    + "&start=" + start + "&duration=" + minutes;
-        }
-        return server + "/timeshift/" + Uri.encode(username) + "/" + Uri.encode(password) + "/"
-                + minutes + "/" + start + "/" + Uri.encode(streamId)
-                + (format == FORMAT_PATH_HLS ? ".m3u8" : ".ts");
+        format.setTimeZone(java.util.TimeZone.getTimeZone(timeZone));
+        return prefix + minutes + "/" + format.format(new java.util.Date(startSeconds * 1000L))
+                + "/" + Uri.encode(streamId) + ".ts";
     }
 
     private static long parseEpoch(JSONObject item, String key) {

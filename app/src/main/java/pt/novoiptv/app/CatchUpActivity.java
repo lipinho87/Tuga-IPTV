@@ -281,11 +281,11 @@ public class CatchUpActivity extends Activity {
 
     private void playProgram(IptvPlaylistLoader.Channel channel,
                              IptvCatchUpLoader.Program program) {
+        String prefix = playlist.server.replaceAll("/+$", "") + "/timeshift/"
+                + Uri.encode(playlist.username) + "/" + Uri.encode(playlist.password) + "/";
         Intent intent = new Intent(this, PlayerActivity.class);
         intent.putExtra(PlayerActivity.EXTRA_CHANNEL_NAME, channel.name);
-        intent.putExtra(PlayerActivity.EXTRA_CATCHUP_SERVER, playlist.server.replaceAll("/+$", ""));
-        intent.putExtra(PlayerActivity.EXTRA_CATCHUP_USERNAME, playlist.username);
-        intent.putExtra(PlayerActivity.EXTRA_CATCHUP_PASSWORD, playlist.password);
+        intent.putExtra(PlayerActivity.EXTRA_CATCHUP_PREFIX, prefix);
         intent.putExtra(PlayerActivity.EXTRA_CATCHUP_STREAM_ID, channel.streamId);
         intent.putExtra(PlayerActivity.EXTRA_CATCHUP_TIME_ZONE, providerTimeZone);
         intent.putExtra(PlayerActivity.EXTRA_CATCHUP_START, program.startSeconds);
