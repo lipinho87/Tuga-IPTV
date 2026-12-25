@@ -186,13 +186,6 @@ public class VideoLibraryActivity extends Activity {
             renderGrid(titleSearch.getText().toString());
         });
         controls.addView(sort, new LinearLayout.LayoutParams(dp(155), dp(31)));
-        TextView layoutMode = label("☷", 18, WHITE, true);
-        layoutMode.setGravity(Gravity.CENTER);
-        layoutMode.setOnClickListener(v -> showMessage("Vista de catálogo",
-                "A grelha de cartazes adapta-se ao espaço disponível no telefone."));
-        LinearLayout.LayoutParams modeParams = new LinearLayout.LayoutParams(dp(32), dp(32));
-        modeParams.leftMargin = dp(6);
-        controls.addView(layoutMode, modeParams);
         selectedCategoryTitle = label("Todo", 13, WHITE, true);
         selectedCategoryTitle.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
         controls.addView(selectedCategoryTitle, new LinearLayout.LayoutParams(0,
@@ -658,11 +651,6 @@ public class VideoLibraryActivity extends Activity {
             }
             @Override public void afterTextChanged(Editable s) { }
         };
-    }
-
-    private void showMessage(String title, String message) {
-        new android.app.AlertDialog.Builder(this).setTitle(title).setMessage(message)
-                .setPositiveButton("OK", (dialog, which) -> dialog.dismiss()).show();
     }
 
     private TextView label(String value, int sizeSp, int color, boolean bold) {

@@ -436,8 +436,6 @@ public class LiveTvActivity extends Activity {
             favoriteButton.setText(added ? "♥  Nos favoritos" : "♡  Favoritos");
         });
         buttons.addView(favoriteButton, weightedButton());
-        buttons.addView(actionButton("▣  Bloquear", () -> showMessage(
-                "Bloquear canal", "O controlo parental será configurado numa próxima etapa.")), weightedButton());
         buttons.addView(actionButton("⛶  Ecrã inteiro", this::openPlayer), weightedButton());
     }
 
@@ -696,11 +694,6 @@ public class LiveTvActivity extends Activity {
             if (selectedChannel != null) loadEpg();
         });
         load.run();
-    }
-
-    private void showMessage(String title, String message) {
-        new android.app.AlertDialog.Builder(this).setTitle(title).setMessage(message)
-                .setPositiveButton("OK", (dialog, which) -> dialog.dismiss()).show();
     }
 
     private TextView label(String value, int sizeSp, int color, boolean bold) {
