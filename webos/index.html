@@ -2,43 +2,46 @@
 <html lang="pt-PT">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data:; img-src 'self' data: http: https:; media-src 'self' blob: http: https:; connect-src 'self' http: https:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: http: https:; media-src 'self' blob: http: https:; connect-src http: https:; object-src 'none'">
+  <meta name="viewport" content="width=1920">
   <title>Tuga IPTV</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <main id="app" class="app-shell" aria-live="polite"></main>
-  <section id="playlist-loading" class="playlist-loading hidden" aria-live="polite" aria-hidden="true">
-    <div class="playlist-loading-content">
-      <img class="playlist-loading-logo" src="logo.svg" alt="Tuga IPTV">
-      <div class="playlist-loading-progress" role="progressbar" aria-label="Carregamento da lista"
-        aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-        <span id="playlist-loading-percent">0%</span>
-      </div>
-      <p id="playlist-loading-message">A preparar a lista…</p>
-      <div class="playlist-loading-bar"><span id="playlist-loading-bar-value"></span></div>
-      <small>O carregamento pode demorar alguns minutos.</small>
+  <div id="app"></div>
+  <section id="player-overlay" class="player-overlay hidden">
+    <video id="player-video" playsinline></video>
+    <div class="player-gradient"></div>
+    <button id="player-close" class="player-close">‹</button>
+    <div class="player-controls-top">
+      <button id="player-guide" class="icon-button live-only" title="Programação">EPG</button>
+      <button id="player-audio" class="icon-button" title="Áudio">♫</button>
+      <button id="player-subtitles" class="icon-button" title="Legendas">CC</button>
+      <button id="player-favorite" class="icon-button" title="Favoritos">♡</button>
+      <button id="player-fullscreen" class="icon-button" title="Ecrã inteiro">⛶</button>
     </div>
-  </section>
-  <section id="player" class="player hidden" aria-label="Leitor de vídeo">
-    <video id="video" playsinline></video>
-    <div class="player-shade"></div>
-    <button id="player-back" class="player-back" aria-label="Voltar">‹</button>
-    <div class="player-actions">
-      <button id="player-favorite" class="icon-button" aria-label="Adicionar aos favoritos">♡</button>
-      <button id="play-pause" class="icon-button" aria-label="Reproduzir ou pausar">Ⅱ</button>
+    <div id="volume-control" class="side-control volume-control">
+      <span>♪</span><input id="volume-slider" type="range" min="0" max="100" value="70"><small id="volume-value">70%</small>
+    </div>
+    <div class="center-controls">
+      <button id="player-previous" class="round-control live-only" title="Canal anterior">|◀</button>
+      <button id="player-back-15" class="round-control vod-only">↶ 15</button>
+      <button id="player-play-pause" class="round-control">Ⅱ</button>
+      <button id="player-forward-15" class="round-control vod-only">15 ↷</button>
+      <button id="player-next" class="round-control live-only" title="Canal seguinte">▶|</button>
+    </div>
+    <div id="brightness-control" class="side-control brightness-control">
+      <span>☼</span><input id="brightness-slider" type="range" min="40" max="140" value="100"><small id="brightness-value">100%</small>
     </div>
     <div class="player-info">
-      <h1 id="player-title"></h1>
-      <p id="player-status">A ligar à transmissão…</p>
+      <h2 id="player-title"></h2>
+      <p id="player-epg"></p>
+      <div class="seek-row"><span id="player-current-time">00:00</span><input id="player-seek" type="range" min="0" max="1000" value="0"><span id="player-duration">--:--</span></div>
+      <div class="player-status"><span id="player-live-badge">● LIVE</span><span id="player-quality">A detetar qualidade…</span><span id="player-error"></span></div>
     </div>
   </section>
-  <script src="vendor/hls.min.js"></script>
   <script src="vendor/mpegts.js"></script>
-  <script src="playlist.js"></script>
-  <script src="media.js"></script>
-  <script src="navigation.js"></script>
+  <script src="vendor/hls.min.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

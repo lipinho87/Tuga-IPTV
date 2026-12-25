@@ -1,6 +1,6 @@
 {
   "id": "pt.tugaiptv.webos",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "vendor": "Tuga IPTV",
   "type": "web",
   "main": "index.html",

@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  chooseEngine, hlsFailure, transportFailure, moreUseful, describeFailure
+  chooseEngine, hlsFailure, transportFailure, moreUseful, describeFailure, liveCandidates, mimeType
 } = require("../media.js");
 
 const simulator = { nativeHls: false, nativeTs: false, hlsJs: true, mpegtsJs: true };
@@ -48,4 +48,16 @@ test("keeps the most useful reason across the addresses tried", () => {
   assert.equal(moreUseful(missing, refused), refused);
   assert.equal(moreUseful(refused, missing), refused);
   assert.equal(moreUseful(refused, { kind: "unknown" }), refused);
+});
+
+test("tries the other live format only in automatic mode", () => {
+  assert.deepEqual(liveCandidates("http://a.example/live/u/p/1.ts?t=1", true),
+    ["http://a.example/live/u/p/1.ts?t=1", "http://a.example/live/u/p/1.m3u8?t=1"]);
+  assert.deepEqual(liveCandidates("http://a.example/live/u/p/1.m3u8", false), ["http://a.example/live/u/p/1.m3u8"]);
+  assert.deepEqual(liveCandidates("http://a.example/play/1", true), ["http://a.example/play/1"]);
+});
+
+test("declares the type of the formats the TV player opens", () => {
+  assert.equal(mimeType("http://a.example/1.TS?x=1.mp4"), "video/mp2t");
+  assert.equal(mimeType("http://a.example/play/1"), "");
 });

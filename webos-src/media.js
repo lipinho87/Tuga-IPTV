@@ -123,6 +123,21 @@
     engine.load();
   }
 
+  function mimeType(url) {
+    var path = String(url || "").split(/[?#]/)[0].toLowerCase();
+    return {
+      m3u8: "application/x-mpegURL", m3u: "application/x-mpegURL", ts: "video/mp2t", mp4: "video/mp4", m4v: "video/mp4", mkv: "video/x-matroska"
+    }[path.slice(path.lastIndexOf(".") + 1)] || "";
+  }
+
+  // Em automático tenta o endereço da lista e, se falhar, o mesmo canal no outro formato.
+  function liveCandidates(url, alternate) {
+    var other = String(url).replace(/\.(ts|m3u8)(?=[?#]|$)/i, function (_match, extension) {
+      return extension.toLowerCase() === "ts" ? ".m3u8" : ".ts";
+    });
+    return alternate && other !== url ? [url, other] : [url];
+  }
+
   function openNative(video, url, type) {
     // O leitor nativo do webOS precisa do tipo MIME declarado num <source>.
     var source = root.document.createElement("source");
@@ -143,6 +158,8 @@
 
   var api = {
     chooseEngine: chooseEngine,
+    mimeType: mimeType,
+    liveCandidates: liveCandidates,
     open: open,
     close: close,
     hlsFailure: hlsFailure,
