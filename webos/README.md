@@ -43,7 +43,7 @@ ares-package .\webos
 Para instalar numa TV, ativa a aplicação Developer Mode da LG, adiciona a TV ao CLI com `ares-setup-device` e usa:
 
 ```powershell
-ares-install --device NOME_DA_TV .\pt.tugaiptv.webos_0.1.0_all.ipk
+ares-install --device NOME_DA_TV .\pt.tugaiptv.webos_0.1.1_all.ipk
 ares-launch --device NOME_DA_TV pt.tugaiptv.webos
 ```
 
