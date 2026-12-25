@@ -33,7 +33,7 @@ const desktopChanges = {
   ],
   'player.js': [
     ["playback.headers, () => {\n    if (state.playback === playback) $('#player-error').textContent = PLAY_ERROR;",
-      "playback.headers, failure => {\n    if (state.playback === playback) $('#player-error').textContent = playbackError(PLAY_ERROR, failure, playback.isLive);"],
+      "playback.headers, failure => {\n    if (state.playback === playback) $('#player-error').textContent = playbackError(PLAY_ERROR, failure, Boolean(playback.isLive));"],
     // O leitor nativo da TV pode parar se o <video> mudar de sítio: aí volta a abrir o canal.
     ['preview.readyState < 2 || !state.previewPlayer)', 'preview.readyState < 2 || !state.previewPlayer || state.previewPlayer.direct)'],
     ["  if (!options.length) {\n    showToast(playback.embedded", "  if (!options.length) options = nativeSubtitleOptions(playerVideo());\n  if (!options.length) {\n    showToast(playback.embedded"],

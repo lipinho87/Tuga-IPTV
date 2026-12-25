@@ -29,7 +29,7 @@ Se uma mudança no Windows tocar num dos pontos adaptados à TV, `npm run build`
 ```powershell
 npm install -g @webos-tools/cli
 ares-package .\webos
-ares-install --device NOME_DA_TV .\pt.tugaiptv.webos_0.2.0_all.ipk
+ares-install --device NOME_DA_TV .\pt.tugaiptv.webos_0.2.1_all.ipk
 ares-launch --device NOME_DA_TV pt.tugaiptv.webos
 ```
 

@@ -297,7 +297,7 @@
   probe.remove();
 })();
 ;
-const TUGA_VERSION = "0.2.0";
+const TUGA_VERSION = "0.2.1";
 const LICENSE_PUBLIC_KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsPfgUyyad8D5fUEMQmAJFr93MEVgQqknjkNX7aEExZDW5zP/KfzuMmtXy7gwrHwlVGTpMUtO3Gr2EyuCGYgh40SuepeqI+wx7w+nQmV4j4F7CxbGHHRBQg05p5dhefkCiHJ3kZxCgKZikmYRPo3vi1bSQW6WROYR31mFH+FjUkvX3HCBCS0qYPfuodp3xyzm6cRNDK+ojWZ2fvTmtXQrkDP2AngMgHmn9auHm/oYrTpcpBjbVObR/sR9kPMdGrMqY28+8RPejQn8/aaOwr0Eb29xE+W9bYMbLxr+rzDaZfOvdBNkhJ2fGl/qm3NOx16qSHQ03c8ECcy7+SNPw06r5wIDAQAB";
 (() => {
   const SETTINGS_KEY = "tugaiptv.webos.v2";
@@ -1776,7 +1776,7 @@ function playMedia(playback) {
   const video = playerVideo();
   video.onloadedmetadata = () => showPlayerQuality(video);
   const release = attachStream(video, playback.url, playback.headers, (failure) => {
-    if (state.playback === playback) $("#player-error").textContent = playbackError(PLAY_ERROR, failure, playback.isLive);
+    if (state.playback === playback) $("#player-error").textContent = playbackError(PLAY_ERROR, failure, Boolean(playback.isLive));
   }, { live: playback.isLive || Boolean(playback.catchup) });
   playback.release = release;
   if (release.direct) watchEmbeddedTracks(playback, video);
