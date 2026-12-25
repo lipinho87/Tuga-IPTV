@@ -690,7 +690,6 @@ function renderLivePreview() {
       <div class="live-actions">
         <button class="live-action-btn" id="live-epg">EPG</button>
         <button class="live-action-btn" id="live-favorite">${favorite ? '♥' : '♡'}&nbsp; Favoritos</button>
-        <button class="live-action-btn" id="live-lock">▣&nbsp; Bloquear</button>
         <button class="live-action-btn" id="live-fullscreen">⛶&nbsp; Ecrã inteiro</button>
       </div>
     </div>`;
@@ -706,7 +705,6 @@ function renderLivePreview() {
     const added = await toggleFavorite(channel);
     $('#live-favorite').innerHTML = added ? '♥&nbsp; Nos favoritos' : '♡&nbsp; Favoritos';
   };
-  $('#live-lock').onclick = () => showMessage('Bloquear canal', 'O controlo parental será configurado numa próxima etapa.');
 
   const video = $('#live-video');
   const status = $('#live-status');

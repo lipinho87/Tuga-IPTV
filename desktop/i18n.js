@@ -188,7 +188,6 @@ const ENGLISH = {
   "Canal anterior": "Previous channel",
   "Canal seguinte": "Next channel",
   "Ecrã inteiro": "Full screen",
-  "Bloquear": "Lock",
   "Canais e programação": "Channels and guide",
   "Catálogo e pesquisa": "Catalogue and search",
   "Temporadas e episódios": "Seasons and episodes",
