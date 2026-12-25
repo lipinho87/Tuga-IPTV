@@ -346,6 +346,7 @@ public class VideoDetailActivity extends Activity {
         Intent intent = new Intent(this, PlayerActivity.class);
         intent.putExtra(PlayerActivity.EXTRA_CHANNEL_NAME, title);
         intent.putExtra(PlayerActivity.EXTRA_STREAM_URL, url);
+        intent.putExtra(PlayerActivity.EXTRA_MEDIA_KIND, "vod");
         if ("Série".equals(kind) && !selectedEpisodeCode.isEmpty()) {
             intent.putExtra(PlayerActivity.EXTRA_EPISODE_CODE, selectedEpisodeCode);
             intent.putExtra(PlayerActivity.EXTRA_EPISODE_TITLE, selectedEpisodeTitle);
@@ -554,7 +555,7 @@ public class VideoDetailActivity extends Activity {
 
     private TextView label(String value, int sizeSp, int color, boolean bold) {
         TextView text = new TextView(this);
-        text.setText(value);
+        text.setText(AppLanguage.text(this, value));
         text.setTextColor(color);
         text.setTextSize(sizeSp * uiScale);
         if (bold) text.setTypeface(Typeface.DEFAULT, Typeface.BOLD);

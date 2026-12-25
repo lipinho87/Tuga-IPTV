@@ -208,7 +208,7 @@ public class SavedMediaActivity extends Activity {
 
     private TextView label(String value, int size, int color, boolean bold) {
         TextView view = new TextView(this);
-        view.setText(value);
+        view.setText(AppLanguage.text(this, value));
         view.setTextColor(color);
         view.setTextSize(size * scale);
         if (bold) view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);

@@ -62,6 +62,8 @@ public class LiveTvActivity extends Activity {
     private LinearLayout rightPanel;
     private ExoPlayer previewPlayer;
     private PlayerView previewPlayerView;
+    private androidx.media3.common.Player.Listener previewListener;
+    private boolean openingPlayer;
     private TextView previewStatus;
     private TextView previewProgramme;
     private TextView favoriteButton;
@@ -370,30 +372,37 @@ public class LiveTvActivity extends Activity {
         if (selectedChannel.streamUrl == null || selectedChannel.streamUrl.trim().isEmpty()) {
             previewStatus.setText("Este canal não tem um endereço de transmissão.");
         } else {
-            Map<String, String> headers = new LinkedHashMap<>(selectedChannel.headers);
-            DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
-                    .setAllowCrossProtocolRedirects(true);
-            if (!headers.isEmpty()) httpFactory.setDefaultRequestProperties(headers);
-            DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(this)
-                    .setDataSourceFactory(httpFactory);
-            previewPlayer = new ExoPlayer.Builder(this)
-                    .setMediaSourceFactory(mediaSourceFactory).build();
+            ExoPlayer returned = LivePlayer.take(selectedChannel);
+            previewPlayer = returned != null ? returned : LivePlayer.create(this);
             inlinePlayerView.setPlayer(previewPlayer);
-            previewPlayer.addListener(new androidx.media3.common.Player.Listener() {
+            previewListener = new androidx.media3.common.Player.Listener() {
                 @Override public void onRenderedFirstFrame() {
                     if (previewStatus != null) previewStatus.setVisibility(View.GONE);
                 }
 
                 @Override public void onPlayerError(PlaybackException error) {
                     if (previewStatus != null) {
-                        previewStatus.setText("Não foi possível reproduzir este canal.");
+                        String reason = PlayerActivity.serverErrorMessage(error);
+                        previewStatus.setText(AppLanguage.text(LiveTvActivity.this, reason != null
+                                ? reason : "Não foi possível reproduzir este canal."));
                         previewStatus.setVisibility(View.VISIBLE);
                     }
                 }
-            });
-            previewPlayer.setMediaItem(MediaItem.fromUri(
-                    LiveStreamFormat.apply(this, selectedChannel.streamUrl)));
-            previewPlayer.prepare();
+            };
+            previewPlayer.addListener(previewListener);
+            if (returned == null) {
+                Map<String, String> headers = new LinkedHashMap<>(selectedChannel.headers);
+                DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+                        .setAllowCrossProtocolRedirects(true);
+                if (!headers.isEmpty()) httpFactory.setDefaultRequestProperties(headers);
+                previewPlayer.setMediaSource(new DefaultMediaSourceFactory(this)
+                        .setDataSourceFactory(httpFactory)
+                        .createMediaSource(MediaItem.fromUri(
+                                LiveStreamFormat.apply(this, selectedChannel.streamUrl))));
+                previewPlayer.prepare();
+            } else if (returned.getPlaybackState() == androidx.media3.common.Player.STATE_READY) {
+                previewStatus.setVisibility(View.GONE);
+            }
             previewPlayer.play();
         }
 
@@ -429,8 +438,6 @@ public class LiveTvActivity extends Activity {
             favoriteButton.setText(added ? "♥  Nos favoritos" : "♡  Favoritos");
         });
         buttons.addView(favoriteButton, weightedButton());
-        buttons.addView(actionButton("▣  Bloquear", () -> showMessage(
-                "Bloquear canal", "O controlo parental será configurado numa próxima etapa.")), weightedButton());
         buttons.addView(actionButton("⛶  Ecrã inteiro", this::openPlayer), weightedButton());
     }
 
@@ -595,7 +602,8 @@ public class LiveTvActivity extends Activity {
     }
 
     private void openPlayer() {
-        if (selectedChannel == null) return;
+        if (selectedChannel == null || openingPlayer) return;
+        openingPlayer = true;
         PlayerActivity.setChannelQueue(channels, channels.indexOf(selectedChannel),
                 activePlaylist, epgProgrammes);
         Intent intent = new Intent(this, PlayerActivity.class);
@@ -608,7 +616,15 @@ public class LiveTvActivity extends Activity {
             }
         } catch (Exception ignored) { }
         intent.putExtra(PlayerActivity.EXTRA_STREAM_HEADERS, headers.toString());
+        intent.putExtra(PlayerActivity.EXTRA_FROM_PREVIEW, true);
+        if (LivePlayer.canHandOver(previewPlayer)) {
+            // The preview keeps showing the video until the full-screen view takes over the player.
+            previewPlayer.removeListener(previewListener);
+            LivePlayer.handOver(previewPlayer, selectedChannel);
+            previewPlayer = null;
+        }
         startActivity(intent);
+        overridePendingTransition(0, 0);
     }
 
     private void releasePreviewPlayer() {
@@ -632,6 +648,13 @@ public class LiveTvActivity extends Activity {
         } else if (!showingGuide && selectedChannel != null && rightPanel != null) {
             renderPreview();
         }
+        LivePlayer.discard();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        openingPlayer = false;
     }
 
     @Override
@@ -675,14 +698,9 @@ public class LiveTvActivity extends Activity {
         load.run();
     }
 
-    private void showMessage(String title, String message) {
-        new android.app.AlertDialog.Builder(this).setTitle(title).setMessage(message)
-                .setPositiveButton("OK", (dialog, which) -> dialog.dismiss()).show();
-    }
-
     private TextView label(String value, int sizeSp, int color, boolean bold) {
         TextView text = new TextView(this);
-        text.setText(value);
+        text.setText(AppLanguage.text(this, value));
         text.setTextColor(color);
         text.setTextSize(sizeSp * uiScale);
         if (bold) text.setTypeface(Typeface.DEFAULT, Typeface.BOLD);

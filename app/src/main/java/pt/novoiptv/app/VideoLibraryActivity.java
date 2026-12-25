@@ -132,15 +132,6 @@ public class VideoLibraryActivity extends Activity {
         LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(dp(250), dp(34));
         searchParams.rightMargin = dp(10);
         header.addView(titleSearch, searchParams);
-        String[] icons = {"▣", "▤", "▧"};
-        for (String icon : icons) {
-            TextView mode = label(icon, 17, WHITE, true);
-            mode.setGravity(Gravity.CENTER);
-            mode.setBackground(rounded(Color.rgb(48, 50, 64), dp(19)));
-            LinearLayout.LayoutParams modeParams = new LinearLayout.LayoutParams(dp(34), dp(34));
-            modeParams.leftMargin = dp(5);
-            header.addView(mode, modeParams);
-        }
         TextView status = label("●", 11, Color.rgb(40, 215, 160), true);
         status.setGravity(Gravity.CENTER);
         header.addView(status, new LinearLayout.LayoutParams(dp(24), dp(34)));
@@ -195,13 +186,6 @@ public class VideoLibraryActivity extends Activity {
             renderGrid(titleSearch.getText().toString());
         });
         controls.addView(sort, new LinearLayout.LayoutParams(dp(155), dp(31)));
-        TextView layoutMode = label("☷", 18, WHITE, true);
-        layoutMode.setGravity(Gravity.CENTER);
-        layoutMode.setOnClickListener(v -> showMessage("Vista de catálogo",
-                "A grelha de cartazes adapta-se ao espaço disponível no telefone."));
-        LinearLayout.LayoutParams modeParams = new LinearLayout.LayoutParams(dp(32), dp(32));
-        modeParams.leftMargin = dp(6);
-        controls.addView(layoutMode, modeParams);
         selectedCategoryTitle = label("Todo", 13, WHITE, true);
         selectedCategoryTitle.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
         controls.addView(selectedCategoryTitle, new LinearLayout.LayoutParams(0,
@@ -669,14 +653,9 @@ public class VideoLibraryActivity extends Activity {
         };
     }
 
-    private void showMessage(String title, String message) {
-        new android.app.AlertDialog.Builder(this).setTitle(title).setMessage(message)
-                .setPositiveButton("OK", (dialog, which) -> dialog.dismiss()).show();
-    }
-
     private TextView label(String value, int sizeSp, int color, boolean bold) {
         TextView text = new TextView(this);
-        text.setText(value);
+        text.setText(AppLanguage.text(this, value));
         text.setTextColor(color);
         text.setTextSize(sizeSp * uiScale);
         if (bold) text.setTypeface(Typeface.DEFAULT, Typeface.BOLD);

@@ -12,11 +12,15 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -35,6 +39,10 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String STATE_HOME_VISIBLE = "main_home_visible";
+    private static final String NOTIFICATION_PREFS = "tugaiptv_notifications";
+    private static final String NOTIFICATION_ITEMS = "items";
+    private static final String PENDING_UPDATE_VERSION = "pending_update_version";
+    private static final int INSTALL_REQUEST_CODE = 8142;
     private static final int BG = Color.rgb(17, 18, 22);
     private static final int PANEL = Color.rgb(57, 58, 64);
     private static final int MUTED = Color.rgb(185, 186, 192);
@@ -54,6 +62,9 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         TugaServiceClient.ensureTrialStart(this);
+        // The licence check sends both, to find the subscription paid on the portal.
+        appMacAddress();
+        deviceKey();
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
                 WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().getDecorView().setSystemUiVisibility(
@@ -69,25 +80,41 @@ public class MainActivity extends Activity {
         }, 3000);
     }
 
+    private LinearLayout brandLockup(int textSize, int iconSize) {
+        LinearLayout brand = new LinearLayout(this);
+        brand.setOrientation(LinearLayout.HORIZONTAL);
+        brand.setGravity(Gravity.CENTER);
+        ImageView mark = new ImageView(this);
+        mark.setImageResource(R.drawable.tuga_iptv_mark);
+        mark.setContentDescription("Logótipo TugaIPTV");
+        mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        brand.addView(mark, new LinearLayout.LayoutParams(dp(iconSize), dp(iconSize)));
+
+        TextView name = new TextView(this);
+        SpannableString coloredName = new SpannableString("TugaIPTV");
+        coloredName.setSpan(new ForegroundColorSpan(Color.rgb(255, 75, 85)), 0, 4,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        coloredName.setSpan(new ForegroundColorSpan(Color.rgb(52, 229, 173)), 4, 8,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        name.setText(coloredName);
+        name.setTextSize(textSize * uiScale);
+        name.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+        name.setLetterSpacing(0.06f);
+        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        nameParams.leftMargin = dp(8);
+        brand.addView(name, nameParams);
+        return brand;
+    }
+
     private void showSplashScreen() {
         LinearLayout splash = new LinearLayout(this);
         splash.setOrientation(LinearLayout.VERTICAL);
         splash.setGravity(Gravity.CENTER);
         splash.setBackgroundColor(BG);
 
-        ImageView brandMark = new ImageView(this);
-        brandMark.setImageResource(R.drawable.tuga_iptv_mark);
-        brandMark.setContentDescription("Logótipo TugaIPTV");
-        brandMark.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        splash.addView(brandMark, new LinearLayout.LayoutParams(dp(132), dp(132)));
-
-        TextView brandName = label("TugaIPTV", 30, Color.WHITE, true);
-        brandName.setLetterSpacing(0.08f);
-        brandName.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        nameParams.topMargin = dp(18);
-        splash.addView(brandName, nameParams);
+        splash.addView(brandLockup(44, 112), new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(124)));
 
         android.widget.ProgressBar progress = new android.widget.ProgressBar(this);
         progress.setIndeterminate(true);
@@ -117,21 +144,15 @@ public class MainActivity extends Activity {
         page.setPadding(dp(44), dp(28), dp(44), dp(26));
         page.setBackgroundColor(BG);
 
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView brandMark = new ImageView(this);
-        brandMark.setImageResource(R.drawable.tuga_iptv_mark);
-        brandMark.setContentDescription("Logótipo TugaIPTV");
-        header.addView(brandMark, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        TextView logo = label("TugaIPTV", 18, Color.WHITE, true);
-        logo.setLetterSpacing(0.08f);
-        LinearLayout.LayoutParams brandNameParams = new LinearLayout.LayoutParams(0, dp(52), 1);
-        brandNameParams.leftMargin = dp(10);
-        header.addView(logo, brandNameParams);
+        FrameLayout header = new FrameLayout(this);
+        header.addView(brandLockup(18, 42), new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, dp(52), Gravity.CENTER));
         TextView online = label("●", 16, ACCENT, true);
         online.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        header.addView(online, new LinearLayout.LayoutParams(dp(42), dp(52)));
-        page.addView(header);
+        FrameLayout.LayoutParams onlineParams = new FrameLayout.LayoutParams(dp(42), dp(52),
+                Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        header.addView(online, onlineParams);
+        page.addView(header, new LinearLayout.LayoutParams(-1, dp(52)));
 
         trialInfo = label("A consultar o período de teste…", 16, Color.WHITE, true);
         trialInfo.setPadding(dp(16), dp(12), dp(16), dp(12));
@@ -339,6 +360,15 @@ public class MainActivity extends Activity {
         idNoteParams.topMargin = dp(5);
         page.addView(idNote, idNoteParams);
 
+        TextView portalNote = label("Para assinar no portal: MAC " + appMacAddress() + " · Chave " + deviceKey(),
+                14, Color.rgb(245, 176, 75), true);
+        portalNote.setGravity(Gravity.CENTER);
+        portalNote.setTextIsSelectable(true);
+        LinearLayout.LayoutParams portalNoteParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        portalNoteParams.topMargin = dp(6);
+        page.addView(portalNote, portalNoteParams);
+
         EditText codeInput = new EditText(this);
         codeInput.setSingleLine(true);
         codeInput.setTextColor(Color.WHITE);
@@ -370,6 +400,15 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams retryParams = new LinearLayout.LayoutParams(dp(190), dp(48));
         retryParams.leftMargin = dp(12);
         actions.addView(retry, retryParams);
+        Button portal = outlineButton("Abrir portal");
+        LinearLayout.LayoutParams portalParams = new LinearLayout.LayoutParams(dp(160), dp(48));
+        portalParams.leftMargin = dp(12);
+        actions.addView(portal, portalParams);
+        portal.setOnClickListener(v -> {
+            String url = TugaServiceClient.baseUrl(this);
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+            catch (Exception error) { status.setText("Abre no telemóvel ou computador: " + url); }
+        });
         LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
         page.addView(actions, actionsParams);
@@ -398,12 +437,18 @@ public class MainActivity extends Activity {
         retry.setOnClickListener(v -> checkDeviceLicense());
         setContentView(page);
         activate.requestFocus();
+        // Registers the MAC on the portal, so that it can be used there to subscribe, and then
+        // lets the server align the portal's trial with this device's.
+        TugaServiceClient.accessStatus(this, (access, error) -> {
+            if (access != null) DeviceLicenseClient.check(this, (result, expiration, trial, offline, checkError) -> { });
+        });
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         if (trialInfo != null) refreshTrialStatus();
+        confirmCompletedUpdate();
         if (pendingInstallApk != null) {
             File apk = pendingInstallApk;
             pendingInstallApk = null;
@@ -501,7 +546,7 @@ public class MainActivity extends Activity {
 
     private Button outlineButton(String text) {
         Button button = new Button(this);
-        button.setText(text);
+        button.setText(AppLanguage.text(this, text));
         button.setTextColor(Color.WHITE);
         button.setTextSize(13);
         button.setAllCaps(false);
@@ -516,6 +561,7 @@ public class MainActivity extends Activity {
     }
 
     private TextView label(String value, int sizeSp, int color, boolean bold) {
+        value = AppLanguage.text(this, value);
         TextView text = new TextView(this);
         text.setText(value);
         text.setTextColor(color);
@@ -542,7 +588,9 @@ public class MainActivity extends Activity {
         if (mac != null) return mac;
 
         byte[] address = new byte[6];
-        new SecureRandom().nextBytes(address);
+        byte[] stable = SecureDeviceIdentity.stableBytes(this, "mac");
+        if (stable != null) System.arraycopy(stable, 0, address, 0, address.length);
+        else new SecureRandom().nextBytes(address);
         // Locally administered unicast address; Android does not expose the hardware MAC.
         address[0] = (byte) ((address[0] & 0xFE) | 0x02);
         mac = String.format(Locale.ROOT, "%02X:%02X:%02X:%02X:%02X:%02X",
@@ -556,7 +604,12 @@ public class MainActivity extends Activity {
         android.content.SharedPreferences prefs = getSharedPreferences("tugaiptv_device", MODE_PRIVATE);
         String key = prefs.getString("key", null);
         if (key != null) return key;
-        key = String.format(Locale.ROOT, "%06d", 100000 + new SecureRandom().nextInt(900000));
+        // Must be as stable as the MAC: the portal rejects a known MAC with a different key.
+        byte[] stable = SecureDeviceIdentity.stableBytes(this, "portal-key");
+        int number = stable != null
+                ? (int) ((java.nio.ByteBuffer.wrap(stable).getLong() >>> 1) % 900000)
+                : new SecureRandom().nextInt(900000);
+        key = String.format(Locale.ROOT, "%06d", 100000 + number);
         prefs.edit().putString("key", key).apply();
         return key;
     }
@@ -607,44 +660,47 @@ public class MainActivity extends Activity {
         page.setPadding(dp(28), dp(16), dp(28), dp(14));
         page.setBackgroundColor(homeBg);
 
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView brandMark = new ImageView(this);
-        brandMark.setImageResource(R.drawable.tuga_iptv_mark);
-        brandMark.setContentDescription("Logótipo TugaIPTV");
-        header.addView(brandMark, new LinearLayout.LayoutParams(dp(40), dp(40)));
-        TextView logo = label("TugaIPTV", 18, Color.WHITE, true);
-        logo.setLetterSpacing(0.08f);
-        LinearLayout.LayoutParams brandNameParams = new LinearLayout.LayoutParams(0, dp(44), 1);
-        brandNameParams.leftMargin = dp(8);
-        header.addView(logo, brandNameParams);
+        FrameLayout header = new FrameLayout(this);
+        header.addView(brandLockup(25, 54), new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, dp(60), Gravity.START | Gravity.CENTER_VERTICAL));
+        LinearLayout actions = new LinearLayout(this);
+        actions.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
+        FrameLayout.LayoutParams actionsParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, dp(44), Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        header.addView(actions, actionsParams);
 
-        String[] toolbarIcons = {"♟", "⌂", "↻", "⚙", "⏻"};
         String[] toolbarNames = {"Notificações", "Dados do portal", "Verificar atualizações", "Definições", "Sair"};
-        for (int i = 0; i < toolbarIcons.length; i++) {
-            TextView action = label(toolbarIcons[i], 22, Color.WHITE, true);
+        String[] toolbarLabels = {"Notificações", "Portal", "Atualizar", "Definições", "Sair"};
+        for (int i = 0; i < toolbarNames.length; i++) {
+            TextView action = label(toolbarLabels[i], 11, Color.WHITE, true);
             action.setGravity(Gravity.CENTER);
+            action.setPadding(dp(10), 0, dp(10), 0);
             action.setBackground(rounded(Color.rgb(47, 49, 62), dp(24)));
             action.setFocusable(true);
             action.setClickable(true);
             String name = toolbarNames[i];
-            action.setContentDescription(name);
+            action.setContentDescription(AppLanguage.text(this, name));
+            action.setOnFocusChangeListener((view, focused) -> action.setBackground(rounded(
+                    focused ? Color.rgb(64, 67, 82) : Color.rgb(47, 49, 62), dp(24))));
             action.setOnClickListener(v -> {
-                if ("Verificar atualizações".equals(name)) checkForUpdates(true);
+                if ("Notificações".equals(name)) showNotifications();
+                else if ("Verificar atualizações".equals(name)) checkForUpdates(true);
                 else if ("Dados do portal".equals(name)) showPairingScreen();
                 else if ("Definições".equals(name)) showSettings();
+                else if ("Sair".equals(name)) confirmExit();
                 else showSectionMessage(name);
             });
-            LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(dp(42), dp(42));
+            LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(38));
             actionParams.leftMargin = dp(7);
-            header.addView(action, actionParams);
+            actions.addView(action, actionParams);
         }
         TextView online = label("●", 12, ACCENT, true);
         online.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams onlineParams = new LinearLayout.LayoutParams(dp(18), dp(42));
         onlineParams.leftMargin = dp(4);
-        header.addView(online, onlineParams);
-        page.addView(header);
+        actions.addView(online, onlineParams);
+        page.addView(header, new LinearLayout.LayoutParams(-1, dp(60)));
 
         TextView licenseStatus = label(licenseStatusMessage(), 13, Color.WHITE, true);
         licenseStatus.setPadding(dp(13), dp(7), dp(13), dp(7));
@@ -803,6 +859,91 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void confirmExit() {
+        new AlertDialog.Builder(this)
+                .setTitle(AppLanguage.text(this, "Sair"))
+                .setMessage(AppLanguage.text(this, "Desejas sair da aplicação?"))
+                .setPositiveButton(AppLanguage.text(this, "Sim"), (dialog, which) -> finish())
+                .setNegativeButton(AppLanguage.text(this, "Não"), (dialog, which) -> dialog.dismiss())
+                .show();
+    }
+
+    private void showNotifications() {
+        JSONArray loadedItems;
+        try {
+            loadedItems = new JSONArray(getSharedPreferences(NOTIFICATION_PREFS, MODE_PRIVATE)
+                    .getString(NOTIFICATION_ITEMS, "[]"));
+        } catch (JSONException ignored) {
+            loadedItems = new JSONArray();
+        }
+        final JSONArray items = loadedItems;
+        if (items.length() == 0) {
+            new AlertDialog.Builder(this)
+                    .setTitle(AppLanguage.text(this, "Notificações"))
+                    .setMessage(AppLanguage.text(this, "Sem notificações."))
+                    .setPositiveButton(AppLanguage.text(this, "OK"), (dialog, which) -> dialog.dismiss())
+                    .show();
+            return;
+        }
+        String[] entries = new String[items.length()];
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null) {
+                entries[i] = "";
+                continue;
+            }
+            entries[i] = item.optString("title") + "\n" + item.optString("message");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(AppLanguage.text(this, "Notificações"))
+                .setItems(entries, (dialog, which) -> {
+                    JSONObject item = items.optJSONObject(which);
+                    if (item != null && item.optBoolean("has_update")) checkForUpdates(true);
+                })
+                .setNeutralButton(AppLanguage.text(this, "Limpar notificações"),
+                        (dialog, which) -> getSharedPreferences(NOTIFICATION_PREFS, MODE_PRIVATE)
+                                .edit().remove(NOTIFICATION_ITEMS).remove("last_notified_version").apply())
+                .setNegativeButton(AppLanguage.text(this, "Fechar"), (dialog, which) -> dialog.dismiss())
+                .show();
+    }
+
+    private void addNotification(String title, String message, boolean hasUpdate) {
+        android.content.SharedPreferences prefs = getSharedPreferences(NOTIFICATION_PREFS, MODE_PRIVATE);
+        if (hasUpdate) {
+            String version = title.substring(title.lastIndexOf(' ') + 1);
+            if (version.equals(prefs.getString("last_notified_version", ""))) return;
+            prefs.edit().putString("last_notified_version", version).apply();
+        }
+        JSONArray current;
+        try { current = new JSONArray(prefs.getString(NOTIFICATION_ITEMS, "[]")); }
+        catch (JSONException ignored) { current = new JSONArray(); }
+        JSONArray updated = new JSONArray();
+        JSONObject entry = new JSONObject();
+        try {
+            entry.put("title", title);
+            entry.put("message", message);
+            entry.put("has_update", hasUpdate);
+            entry.put("created_at", System.currentTimeMillis());
+            updated.put(entry);
+            for (int i = 0; i < current.length() && updated.length() < 30; i++) {
+                JSONObject old = current.optJSONObject(i);
+                if (old != null) updated.put(old);
+            }
+        } catch (JSONException ignored) { return; }
+        prefs.edit().putString(NOTIFICATION_ITEMS, updated.toString()).apply();
+    }
+
+    private void confirmCompletedUpdate() {
+        android.content.SharedPreferences prefs = getSharedPreferences(NOTIFICATION_PREFS, MODE_PRIVATE);
+        String expected = prefs.getString(PENDING_UPDATE_VERSION, "");
+        if (expected.isEmpty() || !expected.equals(BuildConfig.VERSION_NAME)) return;
+        prefs.edit().remove(PENDING_UPDATE_VERSION).apply();
+        addNotification(AppLanguage.text(this, "Instalação completa"),
+                AppLanguage.text(this, "A versão ") + expected
+                        + AppLanguage.text(this, " foi instalada com sucesso."), false);
+        Toast.makeText(this, AppLanguage.text(this, "Instalação completa"), Toast.LENGTH_LONG).show();
+    }
+
     private void showSettings() {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -830,7 +971,8 @@ public class MainActivity extends Activity {
         grid.setPadding(dp(26), dp(8), dp(26), dp(22));
         String[][] items = {
                 {"▤", "Listas de reprodução"}, {"⌂", "Conta e dispositivo"}, {"↻", "Atualizar agora"},
-                {"⇄", "Formato de transmissão"}, {"▶", "TV ao vivo"}, {"ⓘ", "Versão da aplicação"},
+                {"⇄", "Formato de transmissão"}, {"文", "Idioma"}, {"▶", "TV ao vivo"},
+                {"ⓘ", "Versão da aplicação"},
                 {"?", "Ajuda e FAQ"}
         };
         for (int start = 0; start < items.length; start += 3) {
@@ -838,7 +980,8 @@ public class MainActivity extends Activity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             for (int column = 0; column < 3 && start + column < items.length; column++) {
                 String[] item = items[start + column];
-                TextView tile = label(item[0] + "   " + item[1], 15, Color.WHITE, false);
+                TextView tile = label(item[0] + "   " + AppLanguage.text(this, item[1]),
+                        15, Color.WHITE, false);
                 tile.setGravity(Gravity.CENTER_VERTICAL);
                 tile.setPadding(dp(14), 0, dp(8), 0);
                 tile.setSingleLine(true);
@@ -854,6 +997,7 @@ public class MainActivity extends Activity {
                         case "Conta e dispositivo": showPairingScreen(); break;
                         case "Atualizar agora": checkForUpdates(true); break;
                         case "Formato de transmissão": showLiveStreamFormatPage(); break;
+                        case "Idioma": showLanguagePage(); break;
                         case "TV ao vivo": startActivity(new Intent(this, LiveTvActivity.class)); break;
                         case "Versão da aplicação": showSettingsInfoPage("Versão da aplicação",
                                 "TugaIPTV\nVersão " + getAppVersion()); break;
@@ -919,6 +1063,38 @@ public class MainActivity extends Activity {
         showSettingsSubpage(title, content);
     }
 
+    private void showLanguagePage() {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(26), dp(18), dp(26), dp(22));
+        TextView description = label("Escolhe o idioma da aplicação. A alteração aplica-se aos ecrãs da app.",
+                15, Color.rgb(210, 212, 221), false);
+        description.setPadding(dp(4), dp(4), dp(4), dp(14));
+        content.addView(description);
+        String current = AppLanguage.isEnglish(this) ? "en" : "pt";
+        addLanguageOption(content, "pt", "Português", current);
+        addLanguageOption(content, "en", "English", current);
+        showSettingsSubpage("Idioma da aplicação", content);
+    }
+
+    private void addLanguageOption(LinearLayout content, String language, String name, String current) {
+        boolean selected = language.equals(current);
+        TextView option = label((selected ? "✓   " : "     ") + name, 17, Color.WHITE, selected);
+        option.setGravity(Gravity.CENTER_VERTICAL);
+        option.setPadding(dp(16), 0, dp(12), 0);
+        option.setBackground(rounded(selected ? Color.rgb(48, 57, 65) : PANEL, dp(12)));
+        option.setFocusable(true);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(58));
+        params.bottomMargin = dp(9);
+        content.addView(option, params);
+        option.setOnClickListener(v -> {
+            AppLanguage.set(this, language);
+            showSettings();
+            Toast.makeText(this, language.equals("en") ? "Language changed to English."
+                    : "Idioma alterado para Português.", Toast.LENGTH_SHORT).show();
+        });
+    }
+
     private void showSettingsSubpage(String titleText, View content) {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -979,6 +1155,9 @@ public class MainActivity extends Activity {
             if (notes.length() > 1800) notes = notes.substring(0, 1800) + "…";
             String message = "Versão " + update.version + " disponível.\n\n"
                     + update.title + "\n\nAtualizações:\n" + notes;
+            addNotification(AppLanguage.text(this, "Nova versão disponível: ") + update.version,
+                    AppLanguage.text(this, "Versão ") + update.version + " disponível. "
+                            + update.title, true);
             new AlertDialog.Builder(this)
                     .setTitle("Nova versão disponível")
                     .setMessage(message)
@@ -989,6 +1168,8 @@ public class MainActivity extends Activity {
     }
 
     private void downloadUpdate(AppUpdateManager.Update update) {
+        getSharedPreferences(NOTIFICATION_PREFS, MODE_PRIVATE).edit()
+                .putString(PENDING_UPDATE_VERSION, update.version).apply();
         android.app.ProgressDialog progress = new android.app.ProgressDialog(this);
         progress.setMessage("A descarregar a versão " + update.version + "…");
         progress.setCancelable(false);
@@ -996,6 +1177,8 @@ public class MainActivity extends Activity {
         AppUpdateManager.download(this, update.downloadUrl, (apk, error) -> {
             if (progress.isShowing()) progress.dismiss();
             if (error != null || apk == null) {
+                getSharedPreferences(NOTIFICATION_PREFS, MODE_PRIVATE).edit()
+                        .remove(PENDING_UPDATE_VERSION).apply();
                 showUpdateError(error == null ? "Não foi possível descarregar o APK." : error);
                 return;
             }
@@ -1021,9 +1204,23 @@ public class MainActivity extends Activity {
             Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE);
             install.setData(uri);
             install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(install);
+            startActivityForResult(install, INSTALL_REQUEST_CODE);
         } catch (Exception exception) {
             showUpdateError("Não foi possível abrir o instalador do Android.");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != INSTALL_REQUEST_CODE) return;
+        String expected = getSharedPreferences(NOTIFICATION_PREFS, MODE_PRIVATE)
+                .getString(PENDING_UPDATE_VERSION, "");
+        if (!expected.isEmpty() && expected.equals(BuildConfig.VERSION_NAME)) {
+            confirmCompletedUpdate();
+        } else if (resultCode != RESULT_OK) {
+            getSharedPreferences(NOTIFICATION_PREFS, MODE_PRIVATE).edit()
+                    .remove(PENDING_UPDATE_VERSION).apply();
         }
     }
 

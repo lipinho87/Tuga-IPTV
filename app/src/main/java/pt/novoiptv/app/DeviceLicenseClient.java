@@ -41,6 +41,9 @@ final class DeviceLicenseClient {
                 String deviceId = SecureDeviceIdentity.getDeviceId(app);
                 JSONObject body = new JSONObject();
                 body.put("device_id", deviceId);
+                // Lets the server carry the trial over to the ID used after a reinstall.
+                String stableId = SecureDeviceIdentity.stableDeviceId(app);
+                if (!stableId.isEmpty()) body.put("stable_device_id", stableId);
                 android.content.SharedPreferences legacy = app.getSharedPreferences(
                         "tugaiptv_device", Context.MODE_PRIVATE);
                 String legacyMac = legacy.getString("mac", "");

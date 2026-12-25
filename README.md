@@ -33,7 +33,23 @@ npm.cmd start
 ## Aplicação
 
 - Android: abre a pasta do projeto no Android Studio para compilar.
-- Windows: na pasta `desktop`, executa `npm install` e `npm start` para abrir a aplicação; `npm run dist` cria o executável portátil. O primeiro arranque pede a associação do dispositivo ao portal.
+- Windows: na pasta `desktop`, executa `npm install` e `npm start` para abrir a aplicação; `npm run dist` cria em `desktop/dist` o instalador (`TugaIPTV-Setup.exe`) e o executável portátil. O primeiro arranque pede a associação do dispositivo ao portal.
+
+## Publicar uma versão Android
+
+Todas as versões têm de ser assinadas com a mesma chave; com outra, os utilizadores não conseguem atualizar e o trial reinicia. Os APK compilados no Android Studio não devem ser distribuídos.
+
+1. Uma única vez, com o [GitHub CLI](https://cli.github.com) autenticado, executa `powershell -ExecutionPolicy Bypass -File tools\configurar-assinatura.ps1` e guarda uma cópia da pasta indicada fora do computador.
+2. Para cada versão, aumenta `versionCode` e `versionName` em `app/build.gradle.kts`, e junta as alterações a `main`. **Isso publica a versão para os utilizadores:** o GitHub Actions compila, assina, confirma a chave, cria a etiqueta e publica o APK. Se o número não mudar, nada é publicado.
+
+## Publicar uma versão Windows
+
+A aplicação procura atualizações nas versões do GitHub com etiqueta `windows-v…`; as etiquetas `v…` são do Android.
+
+1. Aumenta `version` em `desktop/package.json` e executa `npm run dist`.
+2. Publica com `gh release create windows-v1.0.1 --latest=false --title "TugaIPTV 1.0.1 para Windows" --notes "Novidades" desktop/dist/TugaIPTV-Setup.exe desktop/dist/Tuga-IPTV-Windows-1.0.1.exe`.
+
+O nome `TugaIPTV-Setup.exe` não pode mudar. Usa sempre `--latest=false`: a versão "latest" tem de ser a do APK, porque é a que o Android e o portal procuram.
 
 ## Notas
 

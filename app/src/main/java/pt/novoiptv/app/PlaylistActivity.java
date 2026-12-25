@@ -643,7 +643,7 @@ public class PlaylistActivity extends Activity {
 
     private Button button(String text) {
         Button button = new Button(this);
-        button.setText(text);
+        button.setText(AppLanguage.text(this, text));
         button.setTextColor(Color.WHITE);
         button.setTextSize(13 * scale);
         button.setAllCaps(false);
@@ -655,7 +655,7 @@ public class PlaylistActivity extends Activity {
 
     private TextView label(String value, int sizeSp, int color, boolean bold) {
         TextView text = new TextView(this);
-        text.setText(value);
+        text.setText(AppLanguage.text(this, value));
         text.setTextColor(color);
         text.setTextSize(sizeSp * scale);
         if (bold) text.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
