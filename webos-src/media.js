@@ -46,7 +46,7 @@
     function rank(failure) {
       if (!failure) return -1;
       if (failure.kind === "http") return failure.status === 404 ? 2 : 5;
-      return { unknown: 0, format: 1, timeout: 3, network: 3, codec: 4 }[failure.kind];
+      return { unknown: 0, format: 1, timeout: 3, network: 3, codec: 4, unsupported: 4 }[failure.kind];
     }
     return rank(next) > rank(current) ? next : current;
   }
@@ -62,6 +62,9 @@
       if (status === 429) return "Demasiados pedidos ao servidor (HTTP 429). Aguarda um pouco e tenta de novo.";
       if (status >= 500) return "O servidor do fornecedor respondeu com erro (HTTP " + status + ").";
       return "O servidor recusou o pedido (HTTP " + status + ").";
+    }
+    if (kind === "unsupported") {
+      return "O servidor enviou o vídeo, mas este aparelho não o conseguiu abrir (" + failure.detail + ").";
     }
     if (kind === "codec") return "Este aparelho não conseguiu descodificar o vídeo ou o áudio do canal.";
     if (kind === "format") return "O servidor respondeu, mas não enviou um vídeo num formato reconhecido.";
@@ -123,6 +126,60 @@
     engine.load();
   }
 
+  // Reconhece o ficheiro e os codecs pelos primeiros bytes. Devolve "" se não for um vídeo conhecido.
+  function identifyVideo(bytes) {
+    var text = "";
+    for (var i = 0; i < bytes.length; i += 4096) {
+      text += String.fromCharCode.apply(null, bytes.subarray(i, i + 4096));
+    }
+    var container = text.indexOf("\x1a\x45\xdf\xa3") === 0 ? "MKV"
+      : text.slice(4, 8) === "ftyp" ? "MP4"
+        : text.slice(0, 4) === "RIFF" ? "AVI"
+          : text.charAt(0) === "G" && text.charAt(188) === "G" ? "MPEG-TS" : "";
+    if (!container) return "";
+    var codecs = {
+      MKV: [["V_MPEGH/ISO/HEVC", "HEVC"], ["V_MPEG4/ISO/AVC", "H.264"], ["V_AV1", "AV1"], ["V_VP9", "VP9"], ["A_AAC", "AAC"],
+        ["A_AC3", "AC-3"], ["A_EAC3", "E-AC-3"], ["A_DTS", "DTS"], ["A_TRUEHD", "TrueHD"]],
+      MP4: [["hvc1", "HEVC"], ["hev1", "HEVC"], ["dvh1", "Dolby Vision"], ["avc1", "H.264"], ["av01", "AV1"], ["mp4a", "AAC"],
+        ["ac-3", "AC-3"], ["ec-3", "E-AC-3"], ["dtsc", "DTS"]]
+    }[container] || [];
+    return codecs.reduce(function (names, codec) {
+      return text.indexOf(codec[0]) >= 0 && names.indexOf(codec[1]) < 0 ? names.concat(codec[1]) : names;
+    }, [container]).join(", ");
+  }
+
+  // O leitor nativo não diz porque falhou: pede o início do ficheiro para distinguir servidor e formato.
+  function probe(url) {
+    var SIZE = 256 * 1024;
+    var controller = new root.AbortController();
+    var timer = root.setTimeout(function () { controller.abort(); }, 10000);
+    var bytes = new Uint8Array(SIZE);
+    var length = 0;
+    function read(reader) {
+      return reader.read().then(function (part) {
+        if (part.done) return;
+        var value = part.value.subarray(0, SIZE - length);
+        bytes.set(value, length);
+        length += value.length;
+        if (length < SIZE) return read(reader);
+      });
+    }
+    return root.fetch(url, { headers: { Range: "bytes=0-" + (SIZE - 1) }, signal: controller.signal }).then(function (response) {
+      if (!response.ok) return { kind: "http", status: response.status };
+      return read(response.body.getReader()).catch(function () { /* chega o que já foi recebido */ }).then(function () {
+        if (!length) return { kind: "network" };
+        var detail = identifyVideo(bytes.subarray(0, length));
+        return detail ? { kind: "unsupported", detail: detail } : { kind: "format" };
+      });
+    }, function () {
+      return { kind: controller.signal.aborted ? "timeout" : "network" };
+    }).then(function (failure) {
+      root.clearTimeout(timer);
+      controller.abort(); // o servidor pode ter ignorado o Range e continuar a enviar
+      return failure;
+    });
+  }
+
   function mimeType(url) {
     var path = String(url || "").split(/[?#]/)[0].toLowerCase();
     return {
@@ -166,7 +223,9 @@
     transportFailure: transportFailure,
     elementFailure: elementFailure,
     moreUseful: moreUseful,
-    describeFailure: describeFailure
+    describeFailure: describeFailure,
+    identifyVideo: identifyVideo,
+    probe: probe
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.TugaMedia = api;

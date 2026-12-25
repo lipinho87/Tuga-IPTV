@@ -15,6 +15,7 @@ Object.assign(ENGLISH, {
   "O servidor recusou o pedido (HTTP #).": "The server refused the request (HTTP #).",
   "Este aparelho não conseguiu descodificar o vídeo ou o áudio do canal.": "This device could not decode the channel's video or audio.",
   "Este aparelho não conseguiu descodificar o vídeo ou o áudio do vídeo.": "This device could not decode the video or its audio.",
+  "O servidor enviou o vídeo, mas este aparelho não o conseguiu abrir (*).": "The server sent the video, but this device could not open it (*).",
   "O servidor respondeu, mas não enviou um vídeo num formato reconhecido.": "The server answered, but did not send video in a recognised format.",
   "O canal não começou a tempo. O servidor pode estar lento ou parado.": "The channel did not start in time. The server may be slow or down.",
   "O vídeo não começou a tempo. O servidor pode estar lento ou parado.": "The video did not start in time. The server may be slow or down.",

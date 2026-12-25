@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  chooseEngine, hlsFailure, transportFailure, moreUseful, describeFailure, liveCandidates, mimeType
+  chooseEngine, hlsFailure, transportFailure, moreUseful, describeFailure, liveCandidates, mimeType, identifyVideo
 } = require("../media.js");
 
 const simulator = { nativeHls: false, nativeTs: false, hlsJs: true, mpegtsJs: true };
@@ -60,4 +60,13 @@ test("tries the other live format only in automatic mode", () => {
 test("declares the type of the formats the TV player opens", () => {
   assert.equal(mimeType("http://a.example/1.TS?x=1.mp4"), "video/mp2t");
   assert.equal(mimeType("http://a.example/play/1"), "");
+});
+
+test("names the container and codecs of a video the player refused", () => {
+  const bytes = text => Uint8Array.from(Buffer.from(text, "latin1"));
+  const mkv = identifyVideo(bytes("\x1a\x45\xdf\xa3 matroska V_MPEGH/ISO/HEVC A_EAC3 A_EAC3"));
+  assert.equal(mkv, "MKV, HEVC, E-AC-3");
+  assert.equal(identifyVideo(bytes("\0\0\0\x20ftypisom avc1 mp4a")), "MP4, H.264, AAC");
+  assert.equal(identifyVideo(bytes("<html>erro</html>")), "");
+  assert.match(describeFailure({ kind: "unsupported", detail: mkv }), /\(MKV, HEVC, E-AC-3\)/);
 });

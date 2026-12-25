@@ -34,7 +34,7 @@
     function rank(failure) {
       if (!failure) return -1;
       if (failure.kind === "http") return failure.status === 404 ? 2 : 5;
-      return { unknown: 0, format: 1, timeout: 3, network: 3, codec: 4 }[failure.kind];
+      return { unknown: 0, format: 1, timeout: 3, network: 3, codec: 4, unsupported: 4 }[failure.kind];
     }
     return rank(next) > rank(current) ? next : current;
   }
@@ -49,6 +49,9 @@
       if (status === 429) return "Demasiados pedidos ao servidor (HTTP 429). Aguarda um pouco e tenta de novo.";
       if (status >= 500) return "O servidor do fornecedor respondeu com erro (HTTP " + status + ").";
       return "O servidor recusou o pedido (HTTP " + status + ").";
+    }
+    if (kind === "unsupported") {
+      return "O servidor enviou o vídeo, mas este aparelho não o conseguiu abrir (" + failure.detail + ").";
     }
     if (kind === "codec") return "Este aparelho não conseguiu descodificar o vídeo ou o áudio do canal.";
     if (kind === "format") return "O servidor respondeu, mas não enviou um vídeo num formato reconhecido.";
@@ -102,6 +105,74 @@
     engine.attachMediaElement(video);
     engine.load();
   }
+  function identifyVideo(bytes) {
+    var text = "";
+    for (var i = 0; i < bytes.length; i += 4096) {
+      text += String.fromCharCode.apply(null, bytes.subarray(i, i + 4096));
+    }
+    var container = text.indexOf("Eß£") === 0 ? "MKV" : text.slice(4, 8) === "ftyp" ? "MP4" : text.slice(0, 4) === "RIFF" ? "AVI" : text.charAt(0) === "G" && text.charAt(188) === "G" ? "MPEG-TS" : "";
+    if (!container) return "";
+    var codecs = {
+      MKV: [
+        ["V_MPEGH/ISO/HEVC", "HEVC"],
+        ["V_MPEG4/ISO/AVC", "H.264"],
+        ["V_AV1", "AV1"],
+        ["V_VP9", "VP9"],
+        ["A_AAC", "AAC"],
+        ["A_AC3", "AC-3"],
+        ["A_EAC3", "E-AC-3"],
+        ["A_DTS", "DTS"],
+        ["A_TRUEHD", "TrueHD"]
+      ],
+      MP4: [
+        ["hvc1", "HEVC"],
+        ["hev1", "HEVC"],
+        ["dvh1", "Dolby Vision"],
+        ["avc1", "H.264"],
+        ["av01", "AV1"],
+        ["mp4a", "AAC"],
+        ["ac-3", "AC-3"],
+        ["ec-3", "E-AC-3"],
+        ["dtsc", "DTS"]
+      ]
+    }[container] || [];
+    return codecs.reduce(function(names, codec) {
+      return text.indexOf(codec[0]) >= 0 && names.indexOf(codec[1]) < 0 ? names.concat(codec[1]) : names;
+    }, [container]).join(", ");
+  }
+  function probe(url) {
+    var SIZE = 256 * 1024;
+    var controller = new root.AbortController();
+    var timer = root.setTimeout(function() {
+      controller.abort();
+    }, 1e4);
+    var bytes = new Uint8Array(SIZE);
+    var length = 0;
+    function read(reader) {
+      return reader.read().then(function(part) {
+        if (part.done) return;
+        var value = part.value.subarray(0, SIZE - length);
+        bytes.set(value, length);
+        length += value.length;
+        if (length < SIZE) return read(reader);
+      });
+    }
+    return root.fetch(url, { headers: { Range: "bytes=0-" + (SIZE - 1) }, signal: controller.signal }).then(function(response) {
+      if (!response.ok) return { kind: "http", status: response.status };
+      return read(response.body.getReader()).catch(function() {
+      }).then(function() {
+        if (!length) return { kind: "network" };
+        var detail = identifyVideo(bytes.subarray(0, length));
+        return detail ? { kind: "unsupported", detail } : { kind: "format" };
+      });
+    }, function() {
+      return { kind: controller.signal.aborted ? "timeout" : "network" };
+    }).then(function(failure) {
+      root.clearTimeout(timer);
+      controller.abort();
+      return failure;
+    });
+  }
   function mimeType(url) {
     var path = String(url || "").split(/[?#]/)[0].toLowerCase();
     return {
@@ -144,7 +215,9 @@
     transportFailure,
     elementFailure,
     moreUseful,
-    describeFailure
+    describeFailure,
+    identifyVideo,
+    probe
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.TugaMedia = api;
@@ -297,7 +370,7 @@
   probe.remove();
 })();
 ;
-const TUGA_VERSION = "0.2.1";
+const TUGA_VERSION = "0.2.2";
 const LICENSE_PUBLIC_KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsPfgUyyad8D5fUEMQmAJFr93MEVgQqknjkNX7aEExZDW5zP/KfzuMmtXy7gwrHwlVGTpMUtO3Gr2EyuCGYgh40SuepeqI+wx7w+nQmV4j4F7CxbGHHRBQg05p5dhefkCiHJ3kZxCgKZikmYRPo3vi1bSQW6WROYR31mFH+FjUkvX3HCBCS0qYPfuodp3xyzm6cRNDK+ojWZ2fvTmtXQrkDP2AngMgHmn9auHm/oYrTpcpBjbVObR/sR9kPMdGrMqY28+8RPejQn8/aaOwr0Eb29xE+W9bYMbLxr+rzDaZfOvdBNkhJ2fGl/qm3NOx16qSHQ03c8ECcy7+SNPw06r5wIDAQAB";
 (() => {
   const SETTINGS_KEY = "tugaiptv.webos.v2";
@@ -741,6 +814,7 @@ Object.assign(ENGLISH, {
   "O servidor recusou o pedido (HTTP #).": "The server refused the request (HTTP #).",
   "Este aparelho não conseguiu descodificar o vídeo ou o áudio do canal.": "This device could not decode the channel's video or audio.",
   "Este aparelho não conseguiu descodificar o vídeo ou o áudio do vídeo.": "This device could not decode the video or its audio.",
+  "O servidor enviou o vídeo, mas este aparelho não o conseguiu abrir (*).": "The server sent the video, but this device could not open it (*).",
   "O servidor respondeu, mas não enviou um vídeo num formato reconhecido.": "The server answered, but did not send video in a recognised format.",
   "O canal não começou a tempo. O servidor pode estar lento ou parado.": "The channel did not start in time. The server may be slow or down.",
   "O vídeo não começou a tempo. O servidor pode estar lento ou parado.": "The video did not start in time. The server may be slow or down.",
@@ -3157,8 +3231,9 @@ function playbackError(message, failure, isLive = true) {
   var _a;
   const reason = TugaMedia.describeFailure(failure);
   const status = ((_a = /HTTP (\d+)/.exec(reason)) == null ? void 0 : _a[1]) || "";
+  const detail = (failure == null ? void 0 : failure.detail) || "";
   const key = isLive ? reason : reason.replace(/ canal\b/g, " vídeo");
-  const text = (value) => (isEnglish() && ENGLISH[value.replace(`HTTP ${status}`, "HTTP #")] || value).replace("HTTP #", `HTTP ${status}`);
+  const text = (value) => (isEnglish() && ENGLISH[value.replace(`HTTP ${status}`, "HTTP #").replace(`(${detail})`, "(*)")] || value).replace("HTTP #", `HTTP ${status}`).replace("(*)", `(${detail})`);
   return `${text(message)} ${text(key)}`;
 }
 function nativeSubtitleOptions(video) {
@@ -3186,6 +3261,11 @@ function attachStream(video, url, headers, onError, { live = true } = {}) {
     if (started || ++index >= addresses.length) {
       if (!started) TugaMedia.close(video);
       onError(failure);
+      if (!started && failure.kind === "unknown") {
+        TugaMedia.probe(addresses[addresses.length - 1]).then((reason2) => {
+          if (!closed) onError(TugaMedia.moreUseful(failure, reason2));
+        });
+      }
       return;
     }
     timer = setTimeout(open, 500);
