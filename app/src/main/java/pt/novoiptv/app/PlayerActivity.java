@@ -51,7 +51,9 @@ public class PlayerActivity extends Activity {
     public static final String EXTRA_EPISODE_CODE = "episode_code";
     public static final String EXTRA_EPISODE_TITLE = "episode_title";
     public static final String EXTRA_MEDIA_KIND = "media_kind";
-    static final String EXTRA_CATCHUP_PREFIX = "catchup_prefix";
+    static final String EXTRA_CATCHUP_SERVER = "catchup_server";
+    static final String EXTRA_CATCHUP_USERNAME = "catchup_username";
+    static final String EXTRA_CATCHUP_PASSWORD = "catchup_password";
     static final String EXTRA_CATCHUP_STREAM_ID = "catchup_stream_id";
     static final String EXTRA_CATCHUP_TIME_ZONE = "catchup_time_zone";
     static final String EXTRA_CATCHUP_START = "catchup_start";
@@ -74,10 +76,13 @@ public class PlayerActivity extends Activity {
 
     private ExoPlayer player;
     private boolean handedBack;
-    private String catchupPrefix;
+    private String catchupServer;
     private long catchupStart;
     private long catchupStop;
     private long catchupOffset;
+    /** The address style that last worked, tried first for the next programme. */
+    private static int catchupFormat;
+    private final ArrayList<String> catchupFailures = new ArrayList<>();
     private TextView errorLabel;
     private PlayerView playerView;
     private View controlsOverlay;
@@ -110,9 +115,11 @@ public class PlayerActivity extends Activity {
             if (playbackState != androidx.media3.common.Player.STATE_IDLE && errorLabel != null) {
                 errorLabel.setVisibility(View.GONE);
             }
+            if (playbackState == androidx.media3.common.Player.STATE_READY) catchupFailures.clear();
             updatePlaybackTimeline();
         }
         @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
+            if (tryNextCatchupFormat(error)) return;
             showPlaybackError(error);
         }
         @Override public void onIsPlayingChanged(boolean isPlaying) {
@@ -231,14 +238,14 @@ public class PlayerActivity extends Activity {
         root.addView(errorLabel, errorParams);
 
         String streamUrl = getIntent().getStringExtra(EXTRA_STREAM_URL);
-        catchupPrefix = getIntent().getStringExtra(EXTRA_CATCHUP_PREFIX);
+        catchupServer = getIntent().getStringExtra(EXTRA_CATCHUP_SERVER);
         catchupStart = getIntent().getLongExtra(EXTRA_CATCHUP_START, 0);
         catchupStop = getIntent().getLongExtra(EXTRA_CATCHUP_STOP, 0);
         if (previewPlayer != null) {
             channelName = channelQueue.get(currentChannelIndex).channel.name;
         } else if (!channelQueue.isEmpty()) {
             playChannel(currentChannelIndex);
-        } else if (catchupPrefix != null) {
+        } else if (catchupServer != null) {
             playCatchup(0);
         } else if (streamUrl != null && !streamUrl.trim().isEmpty()) {
             playStream(channelName, streamUrl, readIntentHeaders());
@@ -379,7 +386,7 @@ public class PlayerActivity extends Activity {
             }
             @Override public void onStopTrackingTouch(SeekBar seekBar) {
                 draggingPlaybackSeekBar = false;
-                if (player != null && catchupPrefix != null) {
+                if (player != null && catchupServer != null) {
                     playCatchup(playbackDuration() * seekBar.getProgress() / seekBar.getMax());
                 } else if (player != null && player.isCurrentMediaItemSeekable() && player.getDuration() > 0) {
                     player.seekTo(player.getDuration() * seekBar.getProgress() / seekBar.getMax());
@@ -415,7 +422,7 @@ public class PlayerActivity extends Activity {
         if (playbackSeekBar == null || player == null) return;
         long duration = playbackDuration();
         boolean seekable = duration > 0 && duration != C.TIME_UNSET
-                && (catchupPrefix != null || player.isCurrentMediaItemSeekable());
+                && (catchupServer != null || player.isCurrentMediaItemSeekable());
         playbackSeekBar.setEnabled(seekable);
         if (!draggingPlaybackSeekBar) {
             long position = catchupOffset + Math.max(0, player.getCurrentPosition());
@@ -434,7 +441,7 @@ public class PlayerActivity extends Activity {
     }
 
     private long playbackDuration() {
-        return catchupPrefix != null ? (catchupStop - catchupStart) * 1000L : player.getDuration();
+        return catchupServer != null ? (catchupStop - catchupStart) * 1000L : player.getDuration();
     }
 
     /**
@@ -445,22 +452,55 @@ public class PlayerActivity extends Activity {
         long lastMinute = Math.max(0, (catchupStop - catchupStart - 1) / 60);
         long minute = Math.max(0, Math.min(positionMs / 60_000L, lastMinute));
         catchupOffset = minute * 60_000L;
-        playStream(channelName, IptvCatchUpLoader.timeshiftUrl(catchupPrefix,
+        catchupFailures.clear();
+        openCatchup();
+    }
+
+    private void openCatchup() {
+        Map<String, String> headers = new HashMap<>();
+        if (catchupFormat == IptvCatchUpLoader.FORMAT_PATH_TS_APP_AGENT) {
+            headers.put("User-Agent", "TugaIPTV/1.0 Android");
+        }
+        playStream(channelName, IptvCatchUpLoader.timeshiftUrl(catchupFormat, catchupServer,
+                getIntent().getStringExtra(EXTRA_CATCHUP_USERNAME),
+                getIntent().getStringExtra(EXTRA_CATCHUP_PASSWORD),
                 getIntent().getStringExtra(EXTRA_CATCHUP_STREAM_ID),
                 getIntent().getStringExtra(EXTRA_CATCHUP_TIME_ZONE),
-                catchupStart + minute * 60L, catchupStop), null);
+                catchupStart + catchupOffset / 1000L, catchupStop), headers);
+    }
+
+    /** Servers answer with an HTTP error or a web page when they do not know an address style. */
+    private boolean tryNextCatchupFormat(androidx.media3.common.PlaybackException error) {
+        if (catchupServer == null) return false;
+        int code = httpStatus(error);
+        boolean notVideo = error.errorCode >= 3000 && error.errorCode < 4000;
+        if (code == 0 && !notVideo) return false;
+        catchupFailures.add(code == 0 ? "?" : String.valueOf(code));
+        catchupFormat = (catchupFormat + 1) % IptvCatchUpLoader.FORMAT_COUNT;
+        if (catchupFailures.size() >= IptvCatchUpLoader.FORMAT_COUNT) return false;
+        openCatchup();
+        return true;
+    }
+
+    private static int httpStatus(androidx.media3.common.PlaybackException error) {
+        return error.getCause() instanceof
+                androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+                ? ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)
+                error.getCause()).responseCode : 0;
     }
 
     private void showPlaybackError(androidx.media3.common.PlaybackException error) {
         if (errorLabel == null) return;
         String message = "Não foi possível reproduzir este vídeo.";
-        if (error.getCause() instanceof
-                androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
-            int code = ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)
-                    error.getCause()).responseCode;
-            message = catchupPrefix != null && code == 404
-                    ? "O servidor já não tem este programa gravado. (HTTP 404)"
-                    : "O servidor recusou a transmissão. (HTTP " + code + ")";
+        int code = httpStatus(error);
+        if (catchupServer != null && !catchupFailures.isEmpty()) {
+            boolean missing = true;
+            for (String failure : catchupFailures) missing &= "404".equals(failure);
+            message = missing ? "O servidor já não tem este programa gravado. (HTTP 404)"
+                    : "O servidor recusou a transmissão. (HTTP "
+                    + android.text.TextUtils.join(", ", catchupFailures) + ")";
+        } else if (code > 0) {
+            message = "O servidor recusou a transmissão. (HTTP " + code + ")";
         }
         errorLabel.setText(AppLanguage.text(this, message));
         errorLabel.setVisibility(View.VISIBLE);
@@ -717,8 +757,22 @@ public class PlayerActivity extends Activity {
                 .setAllowCrossProtocolRedirects(true);
         if (headers != null && !headers.isEmpty()) httpFactory.setDefaultRequestProperties(headers);
         DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(this)
-                .setDataSourceFactory(catchupPrefix != null
+                .setDataSourceFactory(catchupServer != null
                         ? () -> new SequentialDataSource(httpFactory.createDataSource()) : httpFactory);
+        if (catchupServer != null) {
+            mediaSourceFactory.setLoadErrorHandlingPolicy(
+                    new androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() {
+                @Override public long getRetryDelayMsFor(LoadErrorInfo info) {
+                    int status = info.exception instanceof
+                            androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+                            ? ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)
+                            info.exception).responseCode : 0;
+                    // Asking again changes nothing; go straight to the next address style.
+                    return status == 400 || status == 401 || status == 404
+                            ? C.TIME_UNSET : super.getRetryDelayMsFor(info);
+                }
+            });
+        }
         MediaSource mediaSource = mediaSourceFactory.createMediaSource(
                 MediaItem.fromUri(Uri.parse(streamUrl)));
         player.setMediaSource(mediaSource);
