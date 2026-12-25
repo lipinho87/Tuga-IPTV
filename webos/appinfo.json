@@ -1,0 +1,11 @@
+{
+  "id": "pt.tugaiptv.webos",
+  "version": "0.1.0",
+  "vendor": "Tuga IPTV",
+  "type": "web",
+  "main": "index.html",
+  "title": "Tuga IPTV",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "requiredACG": []
+}

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data:; img-src 'self' data: http: https:; media-src 'self' blob: http: https:; connect-src 'self' http: https:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>Tuga IPTV</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main id="app" class="app-shell" aria-live="polite"></main>
+  <section id="playlist-loading" class="playlist-loading hidden" aria-live="polite" aria-hidden="true">
+    <div class="playlist-loading-content">
+      <img class="playlist-loading-logo" src="logo.svg" alt="Tuga IPTV">
+      <div class="playlist-loading-progress" role="progressbar" aria-label="Carregamento da lista"
+        aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <span id="playlist-loading-percent">0%</span>
+      </div>
+      <p id="playlist-loading-message">A preparar a lista…</p>
+      <div class="playlist-loading-bar"><span id="playlist-loading-bar-value"></span></div>
+      <small>O carregamento pode demorar alguns minutos.</small>
+    </div>
+  </section>
+  <section id="player" class="player hidden" aria-label="Leitor de vídeo">
+    <video id="video" playsinline></video>
+    <div class="player-shade"></div>
+    <button id="player-back" class="player-back" aria-label="Voltar">‹</button>
+    <div class="player-actions">
+      <button id="player-favorite" class="icon-button" aria-label="Adicionar aos favoritos">♡</button>
+      <button id="play-pause" class="icon-button" aria-label="Reproduzir ou pausar">Ⅱ</button>
+    </div>
+    <div class="player-info">
+      <h1 id="player-title"></h1>
+      <p id="player-status">A ligar à transmissão…</p>
+    </div>
+  </section>
+  <script src="vendor/hls.min.js"></script>
+  <script src="vendor/mpegts.js"></script>
+  <script src="playlist.js"></script>
+  <script src="media.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
