@@ -132,15 +132,6 @@ public class VideoLibraryActivity extends Activity {
         LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(dp(250), dp(34));
         searchParams.rightMargin = dp(10);
         header.addView(titleSearch, searchParams);
-        String[] icons = {"▣", "▤", "▧"};
-        for (String icon : icons) {
-            TextView mode = label(icon, 17, WHITE, true);
-            mode.setGravity(Gravity.CENTER);
-            mode.setBackground(rounded(Color.rgb(48, 50, 64), dp(19)));
-            LinearLayout.LayoutParams modeParams = new LinearLayout.LayoutParams(dp(34), dp(34));
-            modeParams.leftMargin = dp(5);
-            header.addView(mode, modeParams);
-        }
         TextView status = label("●", 11, Color.rgb(40, 215, 160), true);
         status.setGravity(Gravity.CENTER);
         header.addView(status, new LinearLayout.LayoutParams(dp(24), dp(34)));
