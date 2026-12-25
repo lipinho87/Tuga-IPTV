@@ -40,7 +40,7 @@ npm.cmd start
 Todas as versões têm de ser assinadas com a mesma chave; com outra, os utilizadores não conseguem atualizar e o trial reinicia. Os APK compilados no Android Studio não devem ser distribuídos.
 
 1. Uma única vez, com o [GitHub CLI](https://cli.github.com) autenticado, executa `powershell -ExecutionPolicy Bypass -File tools\configurar-assinatura.ps1` e guarda uma cópia da pasta indicada fora do computador.
-2. Para cada versão, aumenta `versionCode` e `versionName` em `app/build.gradle.kts`, e junta as alterações a `main`. **Isso publica a versão para os utilizadores:** o GitHub Actions compila, assina, confirma a chave, cria a etiqueta e publica o APK. Se o número não mudar, nada é publicado.
+2. Para cada versão, aumenta `versionCode` e `versionName` em `app/build.gradle.kts`, escreve as novidades em `NOVIDADES.md` (aparecem no aviso de atualização) e junta as alterações a `main`. **Isso publica a versão para os utilizadores:** o GitHub Actions compila, assina, confirma a chave, cria a etiqueta e publica o APK. Se o número não mudar, nada é publicado.
 
 ## Publicar uma versão Windows
 

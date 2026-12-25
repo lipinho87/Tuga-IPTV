@@ -103,7 +103,7 @@ jobs:
           tag_name: v${{ steps.check.outputs.version }}
           target_commitish: ${{ github.sha }}
           name: Tuga IPTV v${{ steps.check.outputs.version }}
-          body: Atualização da aplicação Tuga IPTV.
+          body_path: dist/novidades.txt
           files: dist/TugaIPTV.apk
           fail_on_unmatched_files: true
           overwrite_files: true
