@@ -29,7 +29,6 @@ import androidx.media3.common.Format;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
-import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
@@ -52,6 +51,8 @@ public class PlayerActivity extends Activity {
     public static final String EXTRA_EPISODE_CODE = "episode_code";
     public static final String EXTRA_EPISODE_TITLE = "episode_title";
     public static final String EXTRA_MEDIA_KIND = "media_kind";
+    /** Set by the live preview, which takes the player back when this screen closes. */
+    static final String EXTRA_FROM_PREVIEW = "from_preview";
 
     private static final class QueueItem {
         final IptvPlaylistLoader.Channel channel;
@@ -67,6 +68,7 @@ public class PlayerActivity extends Activity {
     private static ArrayList<IptvEpgLoader.Programme> pendingProgrammes;
 
     private ExoPlayer player;
+    private boolean handedBack;
     private PlayerView playerView;
     private View controlsOverlay;
     private TextView playPause;
@@ -90,6 +92,21 @@ public class PlayerActivity extends Activity {
         @Override public void run() {
             updatePlaybackTimeline();
             if (player != null) playbackUiHandler.postDelayed(this, 500);
+        }
+    };
+    private final androidx.media3.common.Player.Listener playerListener =
+            new androidx.media3.common.Player.Listener() {
+        @Override public void onPlaybackStateChanged(int playbackState) {
+            updatePlaybackTimeline();
+        }
+        @Override public void onIsPlayingChanged(boolean isPlaying) {
+            if (playPause != null) playPause.setText(isPlaying ? "Ⅱ" : "▶");
+        }
+        @Override public void onTracksChanged(Tracks tracks) {
+            updateQualityFromTracks();
+        }
+        @Override public void onVideoSizeChanged(VideoSize videoSize) {
+            updateQuality(videoSize.width, videoSize.height, -1);
         }
     };
     private AudioManager audioManager;
@@ -175,11 +192,10 @@ public class PlayerActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
         root.addView(playerView, videoParams);
 
-        DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                .setBufferDurationsMsForStreaming(10_000, 30_000, 500, 1_000)
-                .setPrioritizeTimeOverSizeThresholdsForStreaming(true)
-                .build();
-        player = new ExoPlayer.Builder(this).setLoadControl(loadControl).build();
+        ExoPlayer previewPlayer = !channelQueue.isEmpty()
+                && getIntent().getBooleanExtra(EXTRA_FROM_PREVIEW, false)
+                ? LivePlayer.take(channelQueue.get(currentChannelIndex).channel) : null;
+        player = previewPlayer != null ? previewPlayer : LivePlayer.create(this);
         if ("vod".equals(getIntent().getStringExtra(EXTRA_MEDIA_KIND))) {
             String subtitleLanguage = AppLanguage.isEnglish(this) ? "en" : "pt";
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
@@ -187,23 +203,12 @@ public class PlayerActivity extends Activity {
                     .build());
         }
         playerView.setPlayer(player);
-        player.addListener(new androidx.media3.common.Player.Listener() {
-            @Override public void onPlaybackStateChanged(int playbackState) {
-                updatePlaybackTimeline();
-            }
-            @Override public void onIsPlayingChanged(boolean isPlaying) {
-                if (playPause != null) playPause.setText(isPlaying ? "Ⅱ" : "▶");
-            }
-            @Override public void onTracksChanged(Tracks tracks) {
-                updateQualityFromTracks();
-            }
-            @Override public void onVideoSizeChanged(VideoSize videoSize) {
-                updateQuality(videoSize.width, videoSize.height, -1);
-            }
-        });
+        player.addListener(playerListener);
 
         String streamUrl = getIntent().getStringExtra(EXTRA_STREAM_URL);
-        if (!channelQueue.isEmpty()) {
+        if (previewPlayer != null) {
+            channelName = channelQueue.get(currentChannelIndex).channel.name;
+        } else if (!channelQueue.isEmpty()) {
             playChannel(currentChannelIndex);
         } else if (streamUrl != null && !streamUrl.trim().isEmpty()) {
             playStream(channelName, streamUrl, readIntentHeaders());
@@ -221,6 +226,7 @@ public class PlayerActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         root.setOnClickListener(v -> toggleControls());
         setContentView(root);
+        updateQuality(player.getVideoSize().width, player.getVideoSize().height, -1);
         updateQualityFromTracks();
         loadChannelEpg();
     }
@@ -880,17 +886,33 @@ public class PlayerActivity extends Activity {
     }
 
     @Override
+    public void finish() {
+        if (!handedBack && getIntent().getBooleanExtra(EXTRA_FROM_PREVIEW, false)) {
+            if (!channelQueue.isEmpty() && LivePlayer.canHandOver(player)) {
+                handedBack = true;
+                player.removeListener(playerListener);
+                LivePlayer.handOver(player, channelQueue.get(currentChannelIndex).channel);
+            }
+            super.finish();
+            overridePendingTransition(0, 0);
+            return;
+        }
+        super.finish();
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
         playbackUiHandler.removeCallbacks(playbackUiUpdater);
-        if (player != null) player.pause();
+        if (player != null && !handedBack) player.pause();
     }
 
     @Override
     protected void onDestroy() {
         playbackUiHandler.removeCallbacks(playbackUiUpdater);
         if (player != null) {
-            player.release();
+            playerView.setPlayer(null);
+            if (!handedBack) player.release();
             player = null;
         }
         super.onDestroy();
