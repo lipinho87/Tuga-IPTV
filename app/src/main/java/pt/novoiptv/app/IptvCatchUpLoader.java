@@ -100,6 +100,17 @@ final class IptvCatchUpLoader {
         });
     }
 
+    /** The provider expects the start in its own time zone and the length in whole minutes. */
+    static String timeshiftUrl(String prefix, String streamId, String timeZone,
+                               long startSeconds, long stopSeconds) {
+        long minutes = Math.max(1, (stopSeconds - startSeconds + 59) / 60);
+        java.text.SimpleDateFormat format =
+                new java.text.SimpleDateFormat("yyyy-MM-dd:HH-mm", java.util.Locale.US);
+        format.setTimeZone(java.util.TimeZone.getTimeZone(timeZone));
+        return prefix + minutes + "/" + format.format(new java.util.Date(startSeconds * 1000L))
+                + "/" + Uri.encode(streamId) + ".ts";
+    }
+
     private static long parseEpoch(JSONObject item, String key) {
         Object raw = item.opt(key);
         if (raw instanceof Number) return ((Number) raw).longValue();

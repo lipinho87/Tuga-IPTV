@@ -51,6 +51,11 @@ public class PlayerActivity extends Activity {
     public static final String EXTRA_EPISODE_CODE = "episode_code";
     public static final String EXTRA_EPISODE_TITLE = "episode_title";
     public static final String EXTRA_MEDIA_KIND = "media_kind";
+    static final String EXTRA_CATCHUP_PREFIX = "catchup_prefix";
+    static final String EXTRA_CATCHUP_STREAM_ID = "catchup_stream_id";
+    static final String EXTRA_CATCHUP_TIME_ZONE = "catchup_time_zone";
+    static final String EXTRA_CATCHUP_START = "catchup_start";
+    static final String EXTRA_CATCHUP_STOP = "catchup_stop";
     /** Set by the live preview, which takes the player back when this screen closes. */
     static final String EXTRA_FROM_PREVIEW = "from_preview";
 
@@ -69,6 +74,11 @@ public class PlayerActivity extends Activity {
 
     private ExoPlayer player;
     private boolean handedBack;
+    private String catchupPrefix;
+    private long catchupStart;
+    private long catchupStop;
+    private long catchupOffset;
+    private TextView errorLabel;
     private PlayerView playerView;
     private View controlsOverlay;
     private TextView playPause;
@@ -97,7 +107,13 @@ public class PlayerActivity extends Activity {
     private final androidx.media3.common.Player.Listener playerListener =
             new androidx.media3.common.Player.Listener() {
         @Override public void onPlaybackStateChanged(int playbackState) {
+            if (playbackState != androidx.media3.common.Player.STATE_IDLE && errorLabel != null) {
+                errorLabel.setVisibility(View.GONE);
+            }
             updatePlaybackTimeline();
+        }
+        @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
+            showPlaybackError(error);
         }
         @Override public void onIsPlayingChanged(boolean isPlaying) {
             if (playPause != null) playPause.setText(isPlaying ? "Ⅱ" : "▶");
@@ -205,11 +221,25 @@ public class PlayerActivity extends Activity {
         playerView.setPlayer(player);
         player.addListener(playerListener);
 
+        errorLabel = label("", 15, Color.WHITE, true);
+        errorLabel.setGravity(Gravity.CENTER);
+        errorLabel.setVisibility(View.GONE);
+        FrameLayout.LayoutParams errorParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER);
+        errorParams.bottomMargin = dp(90);
+        root.addView(errorLabel, errorParams);
+
         String streamUrl = getIntent().getStringExtra(EXTRA_STREAM_URL);
+        catchupPrefix = getIntent().getStringExtra(EXTRA_CATCHUP_PREFIX);
+        catchupStart = getIntent().getLongExtra(EXTRA_CATCHUP_START, 0);
+        catchupStop = getIntent().getLongExtra(EXTRA_CATCHUP_STOP, 0);
         if (previewPlayer != null) {
             channelName = channelQueue.get(currentChannelIndex).channel.name;
         } else if (!channelQueue.isEmpty()) {
             playChannel(currentChannelIndex);
+        } else if (catchupPrefix != null) {
+            playCatchup(0);
         } else if (streamUrl != null && !streamUrl.trim().isEmpty()) {
             playStream(channelName, streamUrl, readIntentHeaders());
         } else {
@@ -340,8 +370,8 @@ public class PlayerActivity extends Activity {
         playbackSeekBar.setEnabled(false);
         playbackSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                if (fromUser && player != null && player.getDuration() > 0) {
-                    elapsedLabel.setText(formatTime(player.getDuration() * progress / seekBar.getMax()));
+                if (fromUser && player != null && playbackDuration() > 0) {
+                    elapsedLabel.setText(formatTime(playbackDuration() * progress / seekBar.getMax()));
                 }
             }
             @Override public void onStartTrackingTouch(SeekBar seekBar) {
@@ -349,7 +379,9 @@ public class PlayerActivity extends Activity {
             }
             @Override public void onStopTrackingTouch(SeekBar seekBar) {
                 draggingPlaybackSeekBar = false;
-                if (player != null && player.isCurrentMediaItemSeekable() && player.getDuration() > 0) {
+                if (player != null && catchupPrefix != null) {
+                    playCatchup(playbackDuration() * seekBar.getProgress() / seekBar.getMax());
+                } else if (player != null && player.isCurrentMediaItemSeekable() && player.getDuration() > 0) {
                     player.seekTo(player.getDuration() * seekBar.getProgress() / seekBar.getMax());
                 }
                 updatePlaybackTimeline();
@@ -381,12 +413,12 @@ public class PlayerActivity extends Activity {
 
     private void updatePlaybackTimeline() {
         if (playbackSeekBar == null || player == null) return;
-        long duration = player.getDuration();
+        long duration = playbackDuration();
         boolean seekable = duration > 0 && duration != C.TIME_UNSET
-                && player.isCurrentMediaItemSeekable();
+                && (catchupPrefix != null || player.isCurrentMediaItemSeekable());
         playbackSeekBar.setEnabled(seekable);
         if (!draggingPlaybackSeekBar) {
-            long position = Math.max(0, player.getCurrentPosition());
+            long position = catchupOffset + Math.max(0, player.getCurrentPosition());
             elapsedLabel.setText(seekable ? formatTime(position) : "AO VIVO");
             durationLabel.setText(seekable ? formatTime(duration) : "LIVE");
             playbackSeekBar.setProgress(seekable
@@ -399,6 +431,39 @@ public class PlayerActivity extends Activity {
             playbackModeLabel.setTextColor(live ? Color.rgb(238, 72, 72) : Color.rgb(78, 201, 145));
         }
         updateQualityFromTracks();
+    }
+
+    private long playbackDuration() {
+        return catchupPrefix != null ? (catchupStop - catchupStart) * 1000L : player.getDuration();
+    }
+
+    /**
+     * Plays a past programme from the given position. The provider only cuts recordings at whole
+     * minutes, so seeking asks it for a later start instead of jumping inside the stream.
+     */
+    private void playCatchup(long positionMs) {
+        long lastMinute = Math.max(0, (catchupStop - catchupStart - 1) / 60);
+        long minute = Math.max(0, Math.min(positionMs / 60_000L, lastMinute));
+        catchupOffset = minute * 60_000L;
+        playStream(channelName, IptvCatchUpLoader.timeshiftUrl(catchupPrefix,
+                getIntent().getStringExtra(EXTRA_CATCHUP_STREAM_ID),
+                getIntent().getStringExtra(EXTRA_CATCHUP_TIME_ZONE),
+                catchupStart + minute * 60L, catchupStop), null);
+    }
+
+    private void showPlaybackError(androidx.media3.common.PlaybackException error) {
+        if (errorLabel == null) return;
+        String message = "Não foi possível reproduzir este vídeo.";
+        if (error.getCause() instanceof
+                androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+            int code = ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)
+                    error.getCause()).responseCode;
+            message = catchupPrefix != null && code == 404
+                    ? "O servidor já não tem este programa gravado. (HTTP 404)"
+                    : "O servidor recusou a transmissão. (HTTP " + code + ")";
+        }
+        errorLabel.setText(AppLanguage.text(this, message));
+        errorLabel.setVisibility(View.VISIBLE);
     }
 
     private void loadChannelEpg() {
@@ -606,6 +671,7 @@ public class PlayerActivity extends Activity {
             showMessage("Player pronto", "A interface está pronta. A reprodução começa quando adicionarmos uma lista com o endereço do canal.");
             return;
         }
+        if (player.getPlaybackState() == androidx.media3.common.Player.STATE_IDLE) player.prepare();
         if (player.isPlaying()) {
             player.pause();
             playPause.setText("▶");
@@ -651,7 +717,8 @@ public class PlayerActivity extends Activity {
                 .setAllowCrossProtocolRedirects(true);
         if (headers != null && !headers.isEmpty()) httpFactory.setDefaultRequestProperties(headers);
         DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(this)
-                .setDataSourceFactory(httpFactory);
+                .setDataSourceFactory(catchupPrefix != null
+                        ? () -> new SequentialDataSource(httpFactory.createDataSource()) : httpFactory);
         MediaSource mediaSource = mediaSourceFactory.createMediaSource(
                 MediaItem.fromUri(Uri.parse(streamUrl)));
         player.setMediaSource(mediaSource);

@@ -23,7 +23,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.TimeZone;
 
 public class CatchUpActivity extends Activity {
     private static final int BG = Color.rgb(15, 17, 34);
@@ -282,19 +281,15 @@ public class CatchUpActivity extends Activity {
 
     private void playProgram(IptvPlaylistLoader.Channel channel,
                              IptvCatchUpLoader.Program program) {
-        long durationMinutes = Math.max(1,
-                (long) Math.ceil((program.stopSeconds - program.startSeconds) / 60.0));
-        SimpleDateFormat startFormat = new SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.US);
-        TimeZone zone = TimeZone.getTimeZone(providerTimeZone);
-        startFormat.setTimeZone(zone);
-        String start = startFormat.format(new Date(program.startSeconds * 1000L));
-        String server = playlist.server.replaceAll("/+$", "");
-        String streamUrl = server + "/timeshift/" + Uri.encode(playlist.username) + "/"
-                + Uri.encode(playlist.password) + "/" + durationMinutes + "/" + start + "/"
-                + Uri.encode(channel.streamId) + "." + Uri.encode(channel.containerExtension);
+        String prefix = playlist.server.replaceAll("/+$", "") + "/timeshift/"
+                + Uri.encode(playlist.username) + "/" + Uri.encode(playlist.password) + "/";
         Intent intent = new Intent(this, PlayerActivity.class);
         intent.putExtra(PlayerActivity.EXTRA_CHANNEL_NAME, channel.name);
-        intent.putExtra(PlayerActivity.EXTRA_STREAM_URL, streamUrl);
+        intent.putExtra(PlayerActivity.EXTRA_CATCHUP_PREFIX, prefix);
+        intent.putExtra(PlayerActivity.EXTRA_CATCHUP_STREAM_ID, channel.streamId);
+        intent.putExtra(PlayerActivity.EXTRA_CATCHUP_TIME_ZONE, providerTimeZone);
+        intent.putExtra(PlayerActivity.EXTRA_CATCHUP_START, program.startSeconds);
+        intent.putExtra(PlayerActivity.EXTRA_CATCHUP_STOP, program.stopSeconds);
         intent.putExtra(PlayerActivity.EXTRA_EPISODE_TITLE,
                 program.title + "  ·  " + formatProgramTime(program.startSeconds, program.stopSeconds));
         startActivity(intent);
