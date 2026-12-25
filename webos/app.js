@@ -25,6 +25,16 @@
   var loadingHideTimer = null;
   var loadingProgressValue = 0;
   var userPaused = false;
+  var homeFocus = "live";
+  var BRAND_MARK = '<svg class="brand-tv" viewBox="0 0 256 256" aria-hidden="true"><g fill="none" stroke="#29d59a" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"><path d="M72 79 52 45M184 79l20-34"/><rect x="38" y="80" width="180" height="149" rx="31"/></g><circle cx="49" cy="39" r="13" fill="#29d59a"/><circle cx="207" cy="39" r="13" fill="#f44750"/><path fill="#29d59a" d="m101 119 57 29-57 29z"/><path fill="#f44750" d="m158 148-57 29v-29z"/></svg>';
+  var HOME_ICONS = {
+    live: '<rect x="2.5" y="6.5" width="19" height="13" rx="2.5"/><path d="m8 2.5 4 4 4-4M10 10.2v5.6l4.8-2.8z"/>',
+    movies: '<path d="M3 10h18v8.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10l-.6-3.2a1.5 1.5 0 0 1 1.2-1.7l14.8-2.7a1 1 0 0 1 1.2.8l.5 2.8zM7.6 4.4l2.6 4.2M12.9 3.400l2.6 4.2"/>',
+    series: '<rect x="6.5" y="3.5" width="15" height="11.5" rx="2"/><path d="M4 7v9a2 2 0 0 0 2 2h12M2 10v8.500a2 2 0 0 0 2 2h11M12.3 6.900v4.700l4-2.350z"/>',
+    playlists: '<path d="M4 6h16M4 12h10M4 18h10M17.5 14v5l3.5-2.500z"/>',
+    catchup: '<path d="M3.5 12a8.5 8.5 0 1 0 2.8-6.3L3.5 8M3.5 3.5V8H8M12 7.5V12l3 2"/>',
+    favorites: '<path d="M12 20s-7.5-4.6-7.5-10.200A4.3 4.3 0 0 1 12 7.200a4.3 4.3 0 0 1 7.5 2.600C19.5 15.4 12 20 12 20z"/>'
+  };
   var state = {
     playlists: [],
     activeId: "",
@@ -254,34 +264,97 @@
       + '<span class="status-dot" aria-label="Aplicação pronta">●</span></header>';
   }
 
-  function renderHome() {
-    var active = activePlaylist();
-    var now = new Date();
-    stopPreview();
-    app.innerHTML = '<header class="topbar"><div class="brand">'
-      + '<img class="brand-logo" src="logo.svg" alt="Tuga IPTV"></div><div class="spacer"></div>'
-      + '<button class="icon-button" data-action="open" data-page="playlists" aria-label="Listas">☷</button>'
-      + '<button class="icon-button" data-action="open" data-page="favorites" aria-label="Favoritos">♡</button>'
-      + '<button class="icon-button" data-action="open" data-page="playlists" aria-label="Definições">⚙</button>'
-      + '<span class="status-dot" aria-label="Aplicação pronta">●</span></header>'
-      + '<section class="home-content"><div class="home-grid">'
-      + homeCard("live", "📺", "TV ao vivo", "Canais e programação", "live")
-      + homeCard("movie", "🎬", "Filmes", "Explora o catálogo", "movies")
-      + homeCard("series", "🎞️", "Séries", "Continua a ver", "series")
-      + '<button class="quick-button" data-action="open" data-page="playlists">☷ &nbsp; Listas de reprodução</button>'
-      + '<button class="quick-button" data-action="open" data-page="favorites">♡ &nbsp; Favoritos</button>'
-      + '</div><footer class="home-footer"><div>Lista atual: '
-      + escapeHtml(active ? active.name : "Nenhuma")
-      + '<br>' + escapeHtml(state.error || (active ? state.status : "Adiciona uma lista para começar a ver.")) + '</div>'
-      + '<div class="clock">' + now.toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })
-      + '<br><small>' + now.toLocaleDateString("pt-PT") + '</small></div></footer></section>';
-    state.currentPage = "home";
-    focusFirst();
+  function homeIcon(name) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"'
+      + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + HOME_ICONS[name] + '</svg>';
   }
 
-  function homeCard(action, emoji, title, description, page) {
-    return '<button class="home-card" data-action="open" data-page="' + page + '"><span class="emoji">'
-      + emoji + '</span><h2>' + title + '</h2><p>' + description + '</p></button>';
+  function homeCard(page, title, subtitle, kind, unit) {
+    var count = state.entries.filter(function (entry) { return entry.kind === kind; }).length;
+    return '<button class="home-card ' + page + '" data-action="open" data-page="' + page + '" data-home="' + page
+      + '"><span class="home-card-icon">' + homeIcon(page) + '</span><span class="home-card-title">' + title
+      + '</span><span class="home-card-detail">'
+      + (count ? count.toLocaleString("pt-PT") + " " + unit : subtitle) + '</span></button>';
+  }
+
+  function homeShortcut(name, title, attributes) {
+    return '<button class="home-shortcut" data-home="' + name + '" ' + attributes + '>'
+      + homeIcon(name) + '<span>' + title + '</span></button>';
+  }
+
+  function homeTool(name, title, attributes) {
+    return '<button data-home="' + name + '" ' + attributes + '>' + title + '</button>';
+  }
+
+  // Mesma estrutura e medidas do menu principal da aplicação Windows.
+  function renderHome() {
+    var active = activePlaylist();
+    stopPreview();
+    app.innerHTML = '<div class="home-page"><header class="home-header">'
+      + '<div class="brand-lockup" role="img" aria-label="TugaIPTV">' + BRAND_MARK
+      + '<span><b>Tuga</b><i>IPTV</i></span></div><nav class="home-toolbar">'
+      + homeTool("notifications", "Notificações", 'data-action="unavailable"')
+      + homeTool("portal", "Portal", 'data-action="unavailable"')
+      + homeTool("update", "Atualizar", 'data-action="refresh"')
+      + homeTool("settings", "Definições", 'data-action="open" data-page="playlists"')
+      + homeTool("exit", "Sair", 'data-action="exit"')
+      + '<span class="home-online" aria-label="Aplicação pronta">●</span></nav></header>'
+      + '<section class="home-grid">'
+      + homeCard("live", "TV ao vivo", "Canais e programação", "live", "canais")
+      + '<div class="home-column">'
+      + homeCard("movies", "Filmes", "Catálogo e pesquisa", "movie", "filmes")
+      + homeShortcut("playlists", "Listas de reprodução", 'data-action="open" data-page="playlists"')
+      + '</div><div class="home-column">'
+      + homeCard("series", "Séries", "Temporadas e episódios", "series", "séries")
+      + '<div class="home-shortcuts">'
+      + homeShortcut("catchup", "Catch Up", 'data-action="unavailable"')
+      + homeShortcut("favorites", "Favoritos", 'data-action="open" data-page="favorites"')
+      + '</div></div></section><footer class="home-footer"><div><strong>Lista de reprodução atual: '
+      + escapeHtml(active ? active.name : "Nenhuma") + '</strong><span>'
+      + escapeHtml(state.error || (active ? state.status || "Lista guardada neste dispositivo"
+        : "Adiciona uma lista para começar a ver.")) + '</span></div>'
+      + '<div class="home-clock"><strong id="home-time"></strong><span id="home-date"></span></div>'
+      + '</footer></div>';
+    state.currentPage = "home";
+    updateHomeClock();
+    focusHome();
+  }
+
+  function updateHomeClock() {
+    var time = document.getElementById("home-time");
+    if (!time) return;
+    var now = new Date();
+    time.textContent = now.toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" });
+    document.getElementById("home-date").textContent = now.toLocaleDateString("pt-PT");
+  }
+
+  function focusHome() {
+    var target = app.querySelector(".home-dialog button")
+      || app.querySelector('[data-home="' + homeFocus + '"]');
+    if (target) target.focus();
+  }
+
+  function showHomeDialog(message, buttons) {
+    closeHomeDialog();
+    var home = app.querySelector(".home-page");
+    if (!home) return;
+    home.insertAdjacentHTML("beforeend", '<div class="home-dialog" role="dialog" aria-modal="true"><div><p>'
+      + escapeHtml(message) + '</p><div class="home-dialog-actions">' + buttons + '</div></div></div>');
+    focusHome();
+  }
+
+  function closeHomeDialog() {
+    var dialog = app.querySelector(".home-dialog");
+    if (!dialog) return false;
+    dialog.parentNode.removeChild(dialog);
+    focusHome();
+    return true;
+  }
+
+  function askToExit() {
+    showHomeDialog("Desejas sair da aplicação?",
+      '<button class="secondary" data-action="close-dialog">Cancelar</button>'
+      + '<button class="primary" data-action="confirm-exit">Sair</button>');
   }
 
   function renderPlaylists() {
@@ -1281,6 +1354,10 @@
 
   function focusFirst() {
     window.setTimeout(function () {
+      if (state.currentPage === "home") {
+        focusHome();
+        return;
+      }
       var first = app.querySelector("button:not(:disabled), input:not(:disabled), select:not(:disabled)");
       if (first) first.focus();
     }, 0);
@@ -1291,7 +1368,11 @@
       closePlayer();
       return;
     }
-    if (state.currentPage !== "home") renderHome();
+    if (state.currentPage !== "home") {
+      renderHome();
+      return;
+    }
+    if (!closeHomeDialog()) askToExit();
   }
 
   app.addEventListener("click", function (event) {
@@ -1301,6 +1382,13 @@
     if (action === "open") openPage(target.dataset.page);
     else if (action === "back") openPage(target.dataset.target || "home");
     else if (action === "reload") window.location.reload();
+    else if (action === "exit") askToExit();
+    else if (action === "confirm-exit") window.close();
+    else if (action === "close-dialog") closeHomeDialog();
+    else if (action === "unavailable") {
+      showHomeDialog(target.textContent + " ainda não está disponível na aplicação para TV LG.",
+        '<button class="primary" data-action="close-dialog">OK</button>');
+    }
     else if (action === "show-form") showPlaylistForm();
     else if (action === "edit") {
       var item = state.playlists.filter(function (playlist) {
@@ -1334,6 +1422,31 @@
       play(state.seriesEpisodes[Number(target.dataset.index)]);
     } else if (action === "play") play(itemById(target.dataset.id));
   });
+
+  app.addEventListener("focusin", function (event) {
+    if (event.target.dataset.home) homeFocus = event.target.dataset.home;
+  });
+  // O ponteiro do Magic Remote leva o foco consigo no menu principal.
+  app.addEventListener("mouseover", function (event) {
+    var button = state.currentPage === "home" && event.target.closest("button");
+    if (!button) return;
+    if (!app.querySelector(".home-dialog") || button.closest(".home-dialog")) button.focus();
+  });
+  window.setInterval(updateHomeClock, 10000);
+
+  function moveHomeFocus(direction) {
+    var scope = app.querySelector(".home-dialog") || app.querySelector(".home-page");
+    var buttons = Array.prototype.slice.call(scope.querySelectorAll("button"));
+    var current = buttons.indexOf(document.activeElement);
+    if (current < 0) {
+      focusHome();
+      return;
+    }
+    var next = TugaNavigation.nextIndex(buttons.map(function (button) {
+      return button.getBoundingClientRect();
+    }), current, direction);
+    if (next >= 0) buttons[next].focus();
+  }
 
   document.getElementById("player-back").addEventListener("click", closePlayer);
   document.getElementById("player-favorite").addEventListener("click", function () {
@@ -1390,6 +1503,11 @@
     if (event.target.matches("input, select, textarea")) return;
     if (event.key === "ArrowRight" || event.key === "ArrowDown"
         || event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      if (state.currentPage === "home") {
+        event.preventDefault();
+        moveHomeFocus(event.key.slice(5).toLowerCase());
+        return;
+      }
       var focusable = Array.prototype.slice.call(app.querySelectorAll(
         "button:not(:disabled):not(.hidden), input:not(:disabled):not(.hidden), select:not(:disabled):not(.hidden)"
       )).filter(function (element) { return element.offsetParent !== null; });

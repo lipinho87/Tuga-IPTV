@@ -15,6 +15,7 @@ Aplicação webOS independente, com navegação pelo comando da TV e identidade 
 - A lista ativa pode ser editada (nome, URL M3U ou dados Xtream); as alterações só são guardadas depois de a nova configuração carregar com sucesso.
 - Adicionar, atualizar ou editar uma lista mostra um ecrã de carregamento com o logótipo Tuga IPTV, percentagem e progresso por fase.
 - Pedidos de lista sem resposta terminam com erro após 60 segundos.
+- Menu principal igual ao da versão Windows. Notificações, Portal e Catch Up aparecem, mas indicam que ainda não estão disponíveis na TV LG.
 - Navegação por setas, OK/Enter e Voltar do comando LG.
 
 As credenciais introduzidas ficam guardadas localmente no armazenamento da aplicação, sem cifragem específica de hardware. A app não envia essas credenciais para o serviço Tuga IPTV.
@@ -43,7 +44,7 @@ ares-package .\webos
 Para instalar numa TV, ativa a aplicação Developer Mode da LG, adiciona a TV ao CLI com `ares-setup-device` e usa:
 
 ```powershell
-ares-install --device NOME_DA_TV .\pt.tugaiptv.webos_0.1.1_all.ipk
+ares-install --device NOME_DA_TV .\pt.tugaiptv.webos_0.1.2_all.ipk
 ares-launch --device NOME_DA_TV pt.tugaiptv.webos
 ```
 
@@ -60,8 +61,9 @@ Confirma os comandos e os passos de Developer Mode na documentação oficial da 
 ## Testes locais
 
 ```powershell
-node --test .\webos\tests\playlist.test.js .\webos\tests\media.test.js
+node --test .\webos\tests\playlist.test.js .\webos\tests\media.test.js .\webos\tests\navigation.test.js
 node --check .\webos\app.js
 node --check .\webos\media.js
+node --check .\webos\navigation.js
 node --check .\webos\playlist.js
 ```
