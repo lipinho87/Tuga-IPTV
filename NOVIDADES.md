@@ -2,6 +2,11 @@
 
 O texto de cada versão aparece aos utilizadores no aviso de atualização. Escreve-o em linguagem simples, sem formatação.
 
+## 1.1.19
+
+• Vê até quando a tua lista é válida, no ecrã principal e em «Listas de reprodução».
+• A data fica dourada na última semana e vermelha quando a lista expira.
+
 ## 1.1.18
 
 • No ecrã inteiro, os botões somem sozinhos ao fim de 5 segundos. Toca no ecrã para voltarem.

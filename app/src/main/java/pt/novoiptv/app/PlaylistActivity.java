@@ -155,6 +155,7 @@ public class PlaylistActivity extends Activity {
 
     private void renderPlaylists() {
         playlistRows.removeAllViews();
+        java.util.List<Runnable> expiryLabels = new java.util.ArrayList<>();
         JSONArray playlists = readPlaylists();
         String activeId = prefs().getString(ACTIVE, "");
         if (playlists.length() == 0) {
@@ -195,8 +196,21 @@ public class PlaylistActivity extends Activity {
             textParams.leftMargin = dp(10);
             row.addView(text, textParams);
             text.addView(label(name, 16, Color.WHITE, true));
-            text.addView(label(("xtream".equals(type) ? "Xtream Codes" : "URL M3U")
+            LinearLayout details = new LinearLayout(this);
+            details.addView(label(("xtream".equals(type) ? "Xtream Codes" : "URL M3U")
                     + (isActive ? "  •  Ativa" : ""), 12, ACCENT, false));
+            TextView expiry = label("", 12, Color.WHITE, false);
+            expiry.setSingleLine(true);
+            expiry.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            details.addView(expiry);
+            text.addView(details);
+            Runnable showExpiry = () -> {
+                String validity = PlaylistExpiry.describe(this, item);
+                expiry.setText(validity.isEmpty() ? "" : "  •  " + validity);
+                expiry.setTextColor(PlaylistExpiry.color(this, item, Color.rgb(218, 219, 225)));
+            };
+            showExpiry.run();
+            expiryLabels.add(showExpiry);
 
             Button activate = button(isActive ? "Ativa" : "Usar");
             activate.setOnClickListener(v -> {
@@ -226,6 +240,9 @@ public class PlaylistActivity extends Activity {
             remove.setOnClickListener(v -> confirmRemove(id, name, fromSite));
             row.addView(remove, new LinearLayout.LayoutParams(dp(42), dp(42)));
         }
+        PlaylistExpiry.refresh(this, false, () -> {
+            for (Runnable showExpiry : expiryLabels) showExpiry.run();
+        });
     }
 
     private void choosePlaylistType() {

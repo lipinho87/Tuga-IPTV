@@ -466,6 +466,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         updateHome();
+        if (homePage != null && homePage.getParent() != null) refreshExpiry();
         if (trialInfo != null) refreshTrialStatus();
         confirmCompletedUpdate();
         if (pendingInstallApk != null) {
@@ -755,6 +756,11 @@ public class MainActivity extends Activity {
 
         setContentView(homePage);
         updateHome();
+        refreshExpiry();
+    }
+
+    private void refreshExpiry() {
+        PlaylistExpiry.refresh(this, true, () -> { if (!isFinishing()) updateHome(); });
     }
 
     /** Refreshes the texts that change while the home screen stays open. */
@@ -764,9 +770,15 @@ public class MainActivity extends Activity {
         homeLicense.setText(AppLanguage.text(this, licenseStatusMessage()));
         String playlist = activePlaylistName();
         homePlaylist.setText(AppLanguage.text(this, "Lista de reprodução atual: " + playlist));
-        homePlaylistInfo.setText(AppLanguage.text(this, playlist.equals("Nenhuma")
+        JSONObject active = PlaylistExpiry.active(this);
+        String expiry = active == null ? "" : PlaylistExpiry.describe(this, active);
+        homePlaylistInfo.setText(!expiry.isEmpty() ? expiry
+                : AppLanguage.text(this, playlist.equals("Nenhuma")
                 ? "Adiciona a tua lista ou sincroniza com o portal"
                 : "Lista guardada neste dispositivo"));
+        int infoColor = Color.rgb(218, 219, 225);
+        homePlaylistInfo.setTextColor(active == null ? infoColor
+                : PlaylistExpiry.color(this, active, infoColor));
         String[] kinds = {IptvPlaylistLoader.COUNT_LIVE, "Filmes", "Série"};
         String[] units = {"canais", "filmes", "séries"};
         String[] subtitles = {"Canais e programação", "Catálogo e pesquisa", "Temporadas e episódios"};

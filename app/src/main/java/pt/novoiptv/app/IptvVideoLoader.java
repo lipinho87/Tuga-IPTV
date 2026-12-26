@@ -669,29 +669,36 @@ final class IptvVideoLoader {
         for (int i = 0; i < playlists.length(); i++) {
             JSONObject item = playlists.optJSONObject(i);
             if (item == null || !activeId.equals(item.optString("id"))) continue;
-            if ("xtream".equals(item.optString("type"))) return item;
-            String address = item.optString("url", "");
-            Uri uri = Uri.parse(address);
-            String format = uri.getQueryParameter("type");
-            if ("m3u_plus".equalsIgnoreCase(format) || "m3u".equalsIgnoreCase(format)) {
-                String user = uri.getQueryParameter("username");
-                String pass = uri.getQueryParameter("password");
-                String path = uri.getPath();
-                if (user != null && !user.isEmpty() && pass != null && !pass.isEmpty()
-                        && path != null && path.toLowerCase(Locale.ROOT).endsWith("/get.php")) {
-                    String prefix = path.substring(0, path.length() - "/get.php".length());
-                    JSONObject source = new JSONObject();
-                    source.put("id", item.optString("id"));
-                    source.put("name", item.optString("name", "Lista IPTV"));
-                    source.put("server", uri.getScheme() + "://" + uri.getAuthority() + prefix);
-                    source.put("username", user);
-                    source.put("password", pass);
-                    return source;
-                }
-            }
+            JSONObject source = xtreamSource(item);
+            if (source != null) return source;
             throw new Exception("A lista ativa não disponibiliza o catálogo Xtream. Adiciona-a como Xtream Codes ou usa um endereço M3U Plus.");
         }
         throw new Exception("Não há uma lista IPTV ativa.");
+    }
+
+    /** Server and login of a playlist, or null for M3U addresses that are not from Xtream servers. */
+    static JSONObject xtreamSource(JSONObject item) throws org.json.JSONException {
+        if ("xtream".equals(item.optString("type"))) return item;
+        String address = item.optString("url", "");
+        Uri uri = Uri.parse(address);
+        String format = uri.getQueryParameter("type");
+        if ("m3u_plus".equalsIgnoreCase(format) || "m3u".equalsIgnoreCase(format)) {
+            String user = uri.getQueryParameter("username");
+            String pass = uri.getQueryParameter("password");
+            String path = uri.getPath();
+            if (user != null && !user.isEmpty() && pass != null && !pass.isEmpty()
+                    && path != null && path.toLowerCase(Locale.ROOT).endsWith("/get.php")) {
+                String prefix = path.substring(0, path.length() - "/get.php".length());
+                JSONObject source = new JSONObject();
+                source.put("id", item.optString("id"));
+                source.put("name", item.optString("name", "Lista IPTV"));
+                source.put("server", uri.getScheme() + "://" + uri.getAuthority() + prefix);
+                source.put("username", user);
+                source.put("password", pass);
+                return source;
+            }
+        }
+        return null;
     }
 
     private static String sourceKey(JSONObject source, String kind) {
