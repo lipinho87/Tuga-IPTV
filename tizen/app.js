@@ -400,6 +400,7 @@
     let failure = null;
     let wantPlay = false;
     let position = 0;
+    let length = 0;
     let seeking = false;
     let nextSeek = null;
     let seekTimer = 0;
@@ -433,7 +434,7 @@
       shutDown();
       source = failure = null;
       wantPlay = ended = false;
-      position = 0;
+      position = length = 0;
       suspended = "";
     }
     function fail(name) {
@@ -567,11 +568,13 @@
       if (source) shutDown();
       source = { broadcast: false, userAgent: "", languages: [], ...options, url };
       wantPlay = false;
+      length = 0;
       suspended = "";
       start();
     }
     function duration() {
-      return ready && !source.broadcast ? (Number(attemptTo(() => avplay.getDuration())) || 0) / 1e3 : 0;
+      if (ready && !source.broadcast) length = (Number(attemptTo(() => avplay.getDuration())) || 0) / 1e3;
+      return length;
     }
     function play() {
       if (!source || failure) return;
@@ -666,7 +669,7 @@
   else root.TugaAvPlay = api;
 })(this);
 ;
-const TUGA_VERSION = "0.1.1";
+const TUGA_VERSION = "0.1.2";
 const LICENSE_PUBLIC_KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsPfgUyyad8D5fUEMQmAJFr93MEVgQqknjkNX7aEExZDW5zP/KfzuMmtXy7gwrHwlVGTpMUtO3Gr2EyuCGYgh40SuepeqI+wx7w+nQmV4j4F7CxbGHHRBQg05p5dhefkCiHJ3kZxCgKZikmYRPo3vi1bSQW6WROYR31mFH+FjUkvX3HCBCS0qYPfuodp3xyzm6cRNDK+ojWZ2fvTmtXQrkDP2AngMgHmn9auHm/oYrTpcpBjbVObR/sR9kPMdGrMqY28+8RPejQn8/aaOwr0Eb29xE+W9bYMbLxr+rzDaZfOvdBNkhJ2fGl/qm3NOx16qSHQ03c8ECcy7+SNPw06r5wIDAQAB";
 (() => {
   const SETTINGS_KEY = "tugaiptv.tizen.v1";
@@ -3761,6 +3764,7 @@ if (typeof Intl.DisplayNames === "undefined") {
     } catch {
     }
   };
+  const trackLabel = (tracks, position, name) => tracks.filter(({ language }) => language === tracks[position].language).length > 1 ? `${name} ${position + 1}` : "";
   class TugaVideo extends HTMLElement {
     constructor() {
       super();
@@ -3895,8 +3899,9 @@ if (typeof Intl.DisplayNames === "undefined") {
       if (this.veil) this.veil.style.background = value < 1 ? `rgba(0,0,0,${(1 - value).toFixed(2)})` : `rgba(255,255,255,${((value - 1) * 0.4).toFixed(2)})`;
     }
     get audioTracks() {
-      return this.core.audioTracks().map((track) => ({
+      return this.core.audioTracks().map((track, position, tracks) => ({
         language: track.language,
+        label: trackLabel(tracks, position, "Faixa de áudio"),
         get enabled() {
           return track.selected;
         },
@@ -3907,9 +3912,10 @@ if (typeof Intl.DisplayNames === "undefined") {
     }
     get textTracks() {
       const { core } = this;
-      return core.subtitleTracks().map((track) => ({
+      return core.subtitleTracks().map((track, position, tracks) => ({
         kind: "subtitles",
         language: track.language,
+        label: trackLabel(tracks, position, "Legenda"),
         get mode() {
           return track.selected ? "showing" : "disabled";
         },

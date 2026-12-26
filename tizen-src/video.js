@@ -6,6 +6,10 @@
 
   const setScreenSaver = on => { try { webapis.appcommon.setScreenSaver(on ? 1 : 0); } catch { /* fora da TV */ } };
 
+  // A TV só diz a língua de cada faixa: as que têm a mesma língua são numeradas para se distinguirem.
+  const trackLabel = (tracks, position, name) =>
+    (tracks.filter(({ language }) => language === tracks[position].language).length > 1 ? `${name} ${position + 1}` : '');
+
   class TugaVideo extends HTMLElement {
     constructor() {
       super();
@@ -107,8 +111,8 @@
     }
 
     get audioTracks() {
-      return this.core.audioTracks().map(track => ({
-        language: track.language,
+      return this.core.audioTracks().map((track, position, tracks) => ({
+        language: track.language, label: trackLabel(tracks, position, 'Faixa de áudio'),
         get enabled() { return track.selected; },
         set enabled(on) { if (on && active) active.player.selectAudio(track.index); },
       }));
@@ -116,8 +120,8 @@
 
     get textTracks() {
       const { core } = this;
-      return core.subtitleTracks().map(track => ({
-        kind: 'subtitles', language: track.language,
+      return core.subtitleTracks().map((track, position, tracks) => ({
+        kind: 'subtitles', language: track.language, label: trackLabel(tracks, position, 'Legenda'),
         get mode() { return track.selected ? 'showing' : 'disabled'; },
         set mode(mode) {
           if ((mode === 'showing') === track.selected) return;

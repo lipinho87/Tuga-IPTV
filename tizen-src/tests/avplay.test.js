@@ -107,6 +107,7 @@ test('a channel that ends lost its connection; a film can be played again', () =
   film.tv.listener.onstreamcompleted();
   assert.equal(film.player.ended(), true);
   assert.equal(film.player.position(), 600);
+  assert.equal(film.player.duration(), 600); // a barra de tempo fica no fim, como no <video>
   film.player.play();
   film.tv.prepared();
   assert.equal(film.player.position(), 0);

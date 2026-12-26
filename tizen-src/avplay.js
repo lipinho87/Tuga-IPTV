@@ -35,6 +35,7 @@
     let failure = null;
     let wantPlay = false;
     let position = 0; // segundos
+    let length = 0; // última duração conhecida: depois do fim o AVPlay já não a diz
     let seeking = false;
     let nextSeek = null;
     let seekTimer = 0;
@@ -65,7 +66,7 @@
       shutDown();
       source = failure = null;
       wantPlay = ended = false;
-      position = 0;
+      position = length = 0;
       suspended = '';
     }
 
@@ -188,12 +189,14 @@
       if (source) shutDown();
       source = { broadcast: false, userAgent: '', languages: [], ...options, url };
       wantPlay = false;
+      length = 0;
       suspended = '';
       start();
     }
 
     function duration() {
-      return ready && !source.broadcast ? (Number(attemptTo(() => avplay.getDuration())) || 0) / 1000 : 0;
+      if (ready && !source.broadcast) length = (Number(attemptTo(() => avplay.getDuration())) || 0) / 1000;
+      return length;
     }
 
     function play() {
