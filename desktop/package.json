@@ -1,6 +1,6 @@
 {
   "name": "tuga-iptv-windows",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Tuga IPTV desktop application for Windows",
   "main": "main.cjs",
   "author": "Tuga IPTV",

@@ -40,6 +40,7 @@
 .home-footer>div{display:flex;flex-direction:column;min-width:0}
 .home-footer span{font-size:calc(12*var(--dp));color:#dadbe1}
 .home-footer .home-clock{align-items:flex-end}
+.home-footer .expiring{color:var(--gold)}.home-footer .expired{color:#ff6e76}
 .home-clock strong{font-size:calc(18*var(--dp));line-height:1.2}
 .sidebar{width:260px;min-width:230px;background:#141727;border-radius:10px;padding:8px;display:flex;flex-direction:column;min-height:0}.sidebar h3,.list-panel h3{margin:4px 7px 10px;font-size:14px}.scroll-list{overflow:auto;min-height:0;flex:1}.row{display:flex;align-items:center;gap:9px;padding:10px 11px;margin:3px 0;background:#30313a;border-radius:8px;cursor:pointer;min-height:38px}.row:hover{background:#42444f}.row.selected{background:var(--red)}.row .row-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}.count{font-size:11px;color:#d4d5dc}.catalog-layout{display:grid;grid-template-columns:250px minmax(0,1fr);gap:12px;flex:1;min-height:0}.panel{background:#141727;border-radius:10px;padding:10px;display:flex;flex-direction:column;min-height:0}.panel-header{display:flex;align-items:center;gap:12px;margin:0 0 8px}.panel-header h3{margin:4px;font-size:15px}.panel-header .spacer{flex:1}.items-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;overflow:auto;align-content:start}.media-card{border:1px solid #282b3a;background:#202233;border-radius:8px;overflow:hidden;cursor:pointer}.media-card:hover{border-color:#555a70;transform:translateY(-1px)}.poster{aspect-ratio:2/3;background:#252839;display:grid;place-items:center;overflow:hidden;color:#8f93a5;font-size:32px}.poster img{width:100%;height:100%;object-fit:cover}.media-caption{padding:8px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rating{position:absolute;background:#3979da;color:white;font-weight:bold;font-size:11px;padding:3px 6px;border-radius:0 0 6px 0}
 /* ===== TV ao vivo: medidas em dp do LiveTvActivity; 1dp = altura/540, como numa Android TV ===== */
@@ -257,7 +258,9 @@ body:has(.loading-page) .toast{bottom:5vh}
 .playlist-icon{flex:none;width:calc(38*var(--dp));text-align:center;color:var(--gold);font-size:calc(22*var(--dp));font-weight:700}
 .playlist-text{flex:1;min-width:0;margin:0 calc(10*var(--dp))}
 .playlist-text b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:calc(16*var(--dp))}
-.playlist-text small{color:var(--gold);font-size:calc(12*var(--dp));white-space:pre}
+.playlist-text small{display:block;overflow:hidden;text-overflow:ellipsis;color:var(--gold);font-size:calc(12*var(--dp));white-space:pre}
+.playlist-text [data-expiry]{color:#dadbe1}.playlist-text [data-expiry]:not(:empty)::before{content:"  •  "}
+.playlist-text .expiring{color:var(--gold)}.playlist-text .expired{color:#ff6e76}
 .playlist-row .outline-button{flex:none;width:calc(92*var(--dp));height:calc(40*var(--dp));padding:0}
 .playlist-action{flex:none;width:calc(42*var(--dp));height:calc(42*var(--dp));border-radius:50%;background:none;color:#fff;font-size:calc(21*var(--dp));font-weight:700}
 .playlist-action.remove{color:#f06e6e;font-size:calc(25*var(--dp))}.playlist-action:hover{background:#ffffff1c}

@@ -19,12 +19,13 @@ function renderPlaylists() {
       const active = item.id === state.settings.activeId;
       return `<div class="playlist-row${active ? ' active' : ''}" data-id="${esc(item.id)}">
         <span class="playlist-icon">♫</span>
-        <div class="playlist-text"><b translate="no">${esc(item.name || 'Lista IPTV')}</b><small>${playlistType(item)}${active ? '  •  <span>Ativa</span>' : ''}</small></div>
+        <div class="playlist-text"><b translate="no">${esc(item.name || 'Lista IPTV')}</b><small>${playlistType(item)}${active ? '  •  <span>Ativa</span>' : ''}<span data-expiry="${esc(item.id)}"></span></small></div>
         <button class="outline-button" data-use>${active ? 'Ativa' : 'Usar'}</button>
         <button class="playlist-action" data-edit title="Editar">✎</button>
         <button class="playlist-action remove" data-delete title="Remover">×</button>
       </div>`;
     }).join('') || '<p class="playlists-empty">Ainda não tens listas. Toca em ‘Adicionar lista’ para começar.</p>'}</div>`, () => state.playlistsBack());
+  refreshExpiry(state.playlists);
   updateSyncButton();
   $('#sync-playlists').onclick = () => syncPlaylists(true);
   $('#add-playlist').onclick = choosePlaylistType;

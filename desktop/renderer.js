@@ -76,6 +76,79 @@ async function xtreamAction(action, params = {}, playlist = activePlaylist(), pr
   return requestJson(`${apiBase(source)}&${query.toString()}`, { timeout: 90000, progressId });
 }
 
+// ----- Prazo das listas (PlaylistExpiry do Android) -----
+const DAY_MS = 86400000;
+const expiryChecks = new Map(); // evita repetir o pedido sempre que o ecrã é redesenhado
+
+function expirySource(playlist) {
+  try { return xtreamSource(playlist); } catch { return null; }
+}
+
+// Milissegundos, -1 se a conta não tem data de fim, 0 se não se sabe.
+function parseExpiry(user) {
+  if (!user || user.exp_date === undefined) return 0;
+  const value = String(user.exp_date ?? '').trim();
+  if (!value || value === 'null') return String(user.auth) === '1' ? -1 : 0;
+  return /^\d+$/.test(value) ? Number(value) * 1000 : 0;
+}
+
+// A data só vale para os dados de acesso com que foi pedida.
+function playlistExpiry(playlist) {
+  const source = playlist && expirySource(playlist);
+  return source && playlist.expiry?.source === apiBase(source) ? playlist.expiry.at : 0;
+}
+
+function describeExpiry(at, now = Date.now(), english = state.settings.language === 'en') {
+  if (!at) return '';
+  if (at < 0) return english ? 'No end date' : 'Sem data de fim';
+  const pad = value => String(value).padStart(2, '0');
+  const end = new Date(at);
+  const date = `${pad(end.getDate())}/${pad(end.getMonth() + 1)}/${end.getFullYear()}`;
+  const left = at - now;
+  if (left <= 0) return (english ? 'Expired on ' : 'Expirou em ') + date;
+  const until = (english ? 'Valid until ' : 'Válida até ') + date;
+  if (left < DAY_MS) return `${until} ${english ? 'at' : 'às'} ${pad(end.getHours())}:${pad(end.getMinutes())}`;
+  const days = Math.floor(left / DAY_MS);
+  if (english) return `${until} · ${days} ${days === 1 ? 'day' : 'days'} left`;
+  return `${until} · ${days === 1 ? 'falta 1 dia' : `faltam ${days} dias`}`;
+}
+
+function expiryClass(at, now = Date.now()) {
+  if (at <= 0) return '';
+  if (at <= now) return 'expired';
+  return at - now < 7 * DAY_MS ? 'expiring' : '';
+}
+
+// Preenche os elementos com data-expiry="<id da lista>"; sem data conhecida, ficam como estão.
+function showExpiry() {
+  document.querySelectorAll('[data-expiry]').forEach(element => {
+    const at = playlistExpiry(state.playlists.find(item => item.id === element.dataset.expiry));
+    if (!at) return;
+    element.translate = false;
+    element.textContent = describeExpiry(at);
+    element.className = expiryClass(at);
+  });
+}
+
+async function refreshExpiry(playlists) {
+  showExpiry();
+  await Promise.all(playlists.map(async playlist => {
+    const source = expirySource(playlist);
+    const address = source && apiBase(source);
+    if (!address || Date.now() - (expiryChecks.get(address) || 0) < 60000) return;
+    expiryChecks.set(address, Date.now());
+    try {
+      const at = parseExpiry((await requestJson(address, { timeout: 30000 })).user_info);
+      const current = state.playlists.find(item => item.id === playlist.id);
+      if (!at || !current) return;
+      const changed = current.expiry?.source !== address || current.expiry.at !== at;
+      current.expiry = { source: address, at };
+      showExpiry();
+      if (changed) await saveSettings();
+    } catch { expiryChecks.delete(address); } // fica a última data conhecida
+  }));
+}
+
 function m3uAttributes(line) {
   const result = {};
   const pattern = /([\w-]+)="([^"]*)"/g;
@@ -234,11 +307,12 @@ function showHome() {
       </div>
     </section>
     <footer class="home-footer">
-      <div><strong>Lista de reprodução atual: ${esc(playlist?.name || 'Nenhuma')}</strong><span>${playlist ? 'Lista guardada neste dispositivo' : 'Adiciona a tua lista ou sincroniza com o portal'}</span></div>
+      <div><strong>Lista de reprodução atual: ${esc(playlist?.name || 'Nenhuma')}</strong><span data-expiry="${esc(playlist?.id || '')}">${playlist ? 'Lista guardada neste dispositivo' : 'Adiciona a tua lista ou sincroniza com o portal'}</span></div>
       <div class="home-clock"><strong id="home-time"></strong><span id="home-date"></span></div>
     </footer>
   </main>`;
   updateHomeClock();
+  if (playlist) refreshExpiry([playlist]);
   const open = {
     live: showLive,
     movies: () => showCatalog('Filmes'),
