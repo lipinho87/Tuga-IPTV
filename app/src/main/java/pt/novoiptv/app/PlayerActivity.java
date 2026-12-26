@@ -89,6 +89,11 @@ public class PlayerActivity extends Activity {
     private View controlsOverlay;
     private TextView playPause;
     private boolean controlsVisible = true;
+    /** Controls hide after this long without touches or key presses, as on the Windows player. */
+    private static final long CONTROLS_HIDE_MS = 5_000L;
+    private final Runnable hideControlsRunnable = () -> {
+        if (controlsVisible) toggleControls();
+    };
     private boolean fullscreen = true;
     private float uiScale = 1f;
     private String channelName;
@@ -263,6 +268,7 @@ public class PlayerActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         root.setOnClickListener(v -> toggleControls());
         setContentView(root);
+        scheduleControlsHide();
         updateQuality(player.getVideoSize().width, player.getVideoSize().height, -1);
         updateQualityFromTracks();
         loadChannelEpg();
@@ -904,8 +910,30 @@ public class PlayerActivity extends Activity {
     }
 
     private void toggleControls() {
+        playbackUiHandler.removeCallbacks(hideControlsRunnable);
         controlsVisible = !controlsVisible;
         controlsOverlay.setVisibility(controlsVisible ? View.VISIBLE : View.GONE);
+        scheduleControlsHide();
+    }
+
+    /** Starts the countdown again; it only runs while the controls are on screen. */
+    private void scheduleControlsHide() {
+        playbackUiHandler.removeCallbacks(hideControlsRunnable);
+        if (controlsVisible && controlsOverlay != null) {
+            playbackUiHandler.postDelayed(hideControlsRunnable, CONTROLS_HIDE_MS);
+        }
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        if (controlsVisible) scheduleControlsHide();
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override
+    public void onUserInteraction() {
+        super.onUserInteraction();
+        if (controlsVisible) scheduleControlsHide();
     }
 
     private void toggleFullscreen() {
@@ -1027,6 +1055,7 @@ public class PlayerActivity extends Activity {
     protected void onStop() {
         super.onStop();
         playbackUiHandler.removeCallbacks(playbackUiUpdater);
+        playbackUiHandler.removeCallbacks(hideControlsRunnable);
         if (pendingRetryError != null) showPlaybackError(pendingRetryError);
         cancelRetry();
         if (player != null && !handedBack) player.pause();
@@ -1035,6 +1064,7 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onDestroy() {
         playbackUiHandler.removeCallbacks(playbackUiUpdater);
+        playbackUiHandler.removeCallbacks(hideControlsRunnable);
         if (player != null) {
             playerView.setPlayer(null);
             if (!handedBack) player.release();

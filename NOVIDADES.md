@@ -2,6 +2,10 @@
 
 O texto de cada versão aparece aos utilizadores no aviso de atualização. Escreve-o em linguagem simples, sem formatação.
 
+## 1.1.18
+
+• No ecrã inteiro, os botões somem sozinhos ao fim de 5 segundos. Toca no ecrã para voltarem.
+
 ## 1.1.17
 
 • Ecrã principal com novo visual, igual ao da versão Windows.
