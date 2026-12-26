@@ -2,6 +2,11 @@
 
 O texto de cada versão aparece aos utilizadores no aviso de atualização. Escreve-o em linguagem simples, sem formatação.
 
+## 1.1.16
+
+• Corrigido o erro que fechava a app com listas muito grandes.
+• Canais, filmes e séries carregam mais depressa e gastam menos memória.
+
 ## 1.1.15
 
 • O Catch Up abre mais depressa e já funciona com listas que só permitem uma ligação.

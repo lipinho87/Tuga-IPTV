@@ -43,6 +43,8 @@ final class AppLanguage {
         add("Não foi possível reproduzir este vídeo.", "This video could not be played.");
         add("O servidor já não tem este programa gravado.", "The server no longer has this recording.");
         add("O servidor recusou a transmissão.", "The server refused the stream.");
+        add("Esta lista é demasiado grande para a memória deste aparelho.",
+                "This playlist is too large for this device's memory.");
         add("O servidor está ocupado. A tentar de novo…", "The server is busy. Trying again…");
         add("A tua lista pode estar a ser usada noutro aparelho ou ter expirado.\nFecha-a lá e tenta de novo daqui a uns minutos.",
                 "Your playlist may be in use on another device or have expired.\nClose it there and try again in a few minutes.");

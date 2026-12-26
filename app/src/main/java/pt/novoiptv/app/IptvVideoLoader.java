@@ -10,6 +10,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import android.util.JsonReader;
 import android.util.JsonToken;
+import android.util.JsonWriter;
 
 import java.io.BufferedInputStream;
 import java.io.File;
@@ -54,12 +55,12 @@ final class IptvVideoLoader {
         final String category;
         final String poster;
         final String plot;
-        final String streamUrl;
+        private final String streamPrefix;
         final String extension;
         final float rating;
 
         Media(String id, String title, String kind, String categoryId, String category,
-              String poster, String plot, String streamUrl, String extension, float rating) {
+              String poster, String plot, String streamPrefix, String extension, float rating) {
             this.id = id;
             this.title = title;
             this.kind = kind;
@@ -67,9 +68,15 @@ final class IptvVideoLoader {
             this.category = category;
             this.poster = poster;
             this.plot = plot;
-            this.streamUrl = streamUrl;
+            this.streamPrefix = streamPrefix;
             this.extension = extension;
             this.rating = rating;
+        }
+
+        /** Built on demand: catalogues have over 100 000 titles. Empty for series. */
+        String streamUrl() {
+            return streamPrefix.isEmpty() ? ""
+                    : streamPrefix + Uri.encode(id) + "." + Uri.encode(extension);
         }
     }
 
@@ -86,6 +93,16 @@ final class IptvVideoLoader {
         final long savedAt;
         CacheRecord(JSONArray data, long savedAt) {
             this.data = data;
+            this.savedAt = savedAt;
+        }
+        boolean isFresh() { return System.currentTimeMillis() - savedAt < CACHE_TTL_MS; }
+    }
+
+    private static final class CachedItems {
+        final List<Media> items;
+        final long savedAt;
+        CachedItems(List<Media> items, long savedAt) {
+            this.items = items;
             this.savedAt = savedAt;
         }
         boolean isFresh() { return System.currentTimeMillis() - savedAt < CACHE_TTL_MS; }
@@ -161,13 +178,13 @@ final class IptvVideoLoader {
                 }
                 if (result == null || diskCache != null) {
                     String action = "Série".equals(kind) ? "get_series_categories" : "get_vod_categories";
-                    JSONArray array = requestArray(source, action, null);
+                    JSONArray array = requestArray(source, action);
                     result = parseCategories(array);
                     CATEGORY_CACHE.put(key, result);
                     JSONArray cacheData = array;
                     CACHE_EXECUTOR.execute(() -> writeCache(app, "categories|" + key, cacheData));
                 }
-            } catch (Exception exception) {
+            } catch (Exception | OutOfMemoryError exception) {
                 if (result == null) error = readableError(exception);
             }
             List<Category> loaded = result;
@@ -192,11 +209,11 @@ final class IptvVideoLoader {
                 JSONObject source = activeXtreamSource(app);
                 String key = sourceKey(source, kind) + "|" + categoryId;
                 result = MEDIA_CACHE.get(key);
-                CacheRecord diskCache = null;
+                CachedItems diskCache = null;
                 if (result == null) {
-                    diskCache = readCache(app, "items|" + key);
+                    diskCache = readItemsCache(app, "items|" + key, source, kind);
                     if (diskCache != null) {
-                        result = parseMedia(diskCache.data);
+                        result = diskCache.items;
                         MEDIA_CACHE.put(key, result);
                     }
                 }
@@ -211,18 +228,16 @@ final class IptvVideoLoader {
                         result = allItems.items;
                         if (error == null) error = allItems.error;
                     } else {
-                        boolean series = "Série".equals(kind);
-                        String action = series ? "get_series" : "get_vod_streams";
-                        JSONArray array = requestArray(source, action, categoryId);
-                        result = parseRemoteItems(array, source, kind);
+                        result = fetchItems(source, kind, categoryId);
                     }
                     MEDIA_CACHE.put(key, result);
                     if (!"__all__".equals(categoryId)) {
-                        JSONArray cacheData = serializeMedia(result);
-                        CACHE_EXECUTOR.execute(() -> writeCache(app, "items|" + key, cacheData));
+                        List<Media> cacheData = result;
+                        CACHE_EXECUTOR.execute(() -> writeItemsCache(app, "items|" + key, cacheData));
                     }
                 }
-            } catch (Exception exception) {
+            } catch (Exception | OutOfMemoryError exception) {
+                if (exception instanceof OutOfMemoryError) MEDIA_CACHE.clear();
                 if (error == null) error = readableError(exception);
             }
             List<Media> loaded = result;
@@ -239,7 +254,7 @@ final class IptvVideoLoader {
         if (categories.isEmpty()) {
             String categoryAction = "Série".equals(kind)
                     ? "get_series_categories" : "get_vod_categories";
-            categories = parseCategories(requestArray(source, categoryAction, null));
+            categories = parseCategories(requestArray(source, categoryAction));
             CATEGORY_CACHE.put(sourceKey(source, kind), categories);
         }
 
@@ -248,7 +263,7 @@ final class IptvVideoLoader {
 
         reportCatalogProgress(progress, kind, 0, categories.size());
         try {
-            List<Media> allItems = fetchAllItemsStreaming(source, kind);
+            List<Media> allItems = fetchItems(source, kind, null);
             if (!allItems.isEmpty()) {
                 cacheAllItemsByCategory(context, source, kind, categories, allItems);
                 reportCatalogProgress(progress, kind, categories.size(), categories.size());
@@ -273,9 +288,9 @@ final class IptvVideoLoader {
         for (int i = 0; i < total; i++) {
             String bucketId = marker.data.optString(i, "");
             String bucketKey = baseKey + "|" + bucketId;
-            CacheRecord bucket = readCache(context, "items|" + bucketKey);
+            CachedItems bucket = readItemsCache(context, "items|" + bucketKey, source, kind);
             if (bucket == null || !bucket.isFresh()) return null;
-            List<Media> items = parseMedia(bucket.data);
+            List<Media> items = bucket.items;
             MEDIA_CACHE.put(bucketKey, items);
             allItems.addAll(items);
             reportCatalogProgress(progress, kind, i + 1, total);
@@ -297,16 +312,17 @@ final class IptvVideoLoader {
             String bucketKey = baseKey + "|" + entry.getKey();
             List<Media> items = entry.getValue();
             MEDIA_CACHE.put(bucketKey, items);
-            JSONArray data = serializeMedia(items);
-            CACHE_EXECUTOR.execute(() -> writeCache(context, "items|" + bucketKey, data));
+            CACHE_EXECUTOR.execute(() -> writeItemsCache(context, "items|" + bucketKey, items));
             bucketIds.put(entry.getKey());
         }
         CACHE_EXECUTOR.execute(() -> writeCache(context, "complete-items|" + baseKey, bucketIds));
     }
 
-    private static List<Media> fetchAllItemsStreaming(JSONObject source, String kind) throws Exception {
+    private static List<Media> fetchItems(JSONObject source, String kind,
+                                          String categoryId) throws Exception {
         String action = "Série".equals(kind) ? "get_series" : "get_vod_streams";
-        HttpURLConnection connection = (HttpURLConnection) new URL(apiUrl(source, action, null)).openConnection();
+        HttpURLConnection connection = (HttpURLConnection) new URL(
+                apiUrl(source, action, categoryId)).openConnection();
         connection.setRequestMethod("GET");
         connection.setConnectTimeout(20_000);
         connection.setReadTimeout(90_000);
@@ -354,13 +370,14 @@ final class IptvVideoLoader {
 
     private static void readMediaArray(JsonReader reader, List<Media> result, JSONObject source,
                                        String kind, Map<String, String> categoryNames) throws Exception {
+        String streamPrefix = streamPrefix(source, kind);
+        Map<String, String> known = new HashMap<>();
         reader.beginArray();
         while (reader.hasNext()) {
             if (reader.peek() != JsonToken.BEGIN_OBJECT) {
                 reader.skipValue();
                 continue;
             }
-            boolean series = "Série".equals(kind);
             String id = "";
             String title = "";
             String categoryId = "";
@@ -373,43 +390,35 @@ final class IptvVideoLoader {
                 String name = reader.nextName();
                 switch (name) {
                     case "series_id":
-                    case "stream_id": id = readJsonString(reader); break;
-                    case "name": title = readJsonString(reader).trim(); break;
-                    case "category_id": categoryId = readJsonString(reader); break;
-                    case "container_extension": extension = readJsonString(reader); break;
+                    case "stream_id": id = IptvPlaylistLoader.readString(reader); break;
+                    case "name": title = IptvPlaylistLoader.readString(reader).trim(); break;
+                    case "category_id": categoryId = IptvPlaylistLoader.readString(reader); break;
+                    case "container_extension": extension = IptvPlaylistLoader.readString(reader); break;
                     case "cover":
-                    case "stream_icon": poster = readJsonString(reader); break;
-                    case "plot": plot = readJsonString(reader); break;
-                    case "rating": ratingValue = readJsonString(reader); break;
+                    case "stream_icon": poster = IptvPlaylistLoader.readString(reader); break;
+                    case "plot": plot = IptvPlaylistLoader.readString(reader); break;
+                    case "rating": ratingValue = IptvPlaylistLoader.readString(reader); break;
                     default: reader.skipValue();
                 }
             }
             reader.endObject();
             if (id.isEmpty() || title.isEmpty()) continue;
             if (extension.isEmpty()) extension = "mp4";
-            String url = series ? "" : source.optString("server").replaceAll("/+$", "")
-                    + "/movie/" + Uri.encode(source.optString("username")) + "/"
-                    + Uri.encode(source.optString("password")) + "/"
-                    + Uri.encode(id) + "." + Uri.encode(extension);
             float rating = 0f;
             try { rating = Float.parseFloat(ratingValue); }
             catch (NumberFormatException ignored) { }
-            result.add(new Media(id, title, kind, categoryId,
-                    categoryNames.getOrDefault(categoryId, "Outros"), poster, plot, url, extension, rating));
+            if (Float.isNaN(rating) || Float.isInfinite(rating)) rating = 0f;
+            result.add(new Media(id, title, kind, IptvPlaylistLoader.shared(known, categoryId),
+                    categoryNames.getOrDefault(categoryId, "Outros"), poster, plot, streamPrefix,
+                    IptvPlaylistLoader.shared(known, extension), rating));
         }
         reader.endArray();
     }
 
-    private static String readJsonString(JsonReader reader) throws Exception {
-        JsonToken token = reader.peek();
-        if (token == JsonToken.NULL) {
-            reader.nextNull();
-            return "";
-        }
-        if (token == JsonToken.STRING || token == JsonToken.NUMBER) return reader.nextString();
-        if (token == JsonToken.BOOLEAN) return String.valueOf(reader.nextBoolean());
-        reader.skipValue();
-        return "";
+    private static String streamPrefix(JSONObject source, String kind) {
+        return "Série".equals(kind) ? "" : source.optString("server").replaceAll("/+$", "")
+                + "/movie/" + Uri.encode(source.optString("username")) + "/"
+                + Uri.encode(source.optString("password")) + "/";
     }
 
     private static ItemsLoadResult loadCategoriesIndividually(Context context, JSONObject source,
@@ -423,11 +432,11 @@ final class IptvVideoLoader {
         for (Category category : categories) {
             String categoryKey = sourceKey(source, kind) + "|" + category.id;
             List<Media> cached = MEDIA_CACHE.get(categoryKey);
-            CacheRecord diskCache = null;
+            CachedItems diskCache = null;
             if (cached == null) {
-                diskCache = readCache(context, "items|" + categoryKey);
+                diskCache = readItemsCache(context, "items|" + categoryKey, source, kind);
                 if (diskCache != null) {
-                    cached = parseMedia(diskCache.data);
+                    cached = diskCache.items;
                     MEDIA_CACHE.put(categoryKey, cached);
                 }
             }
@@ -438,13 +447,11 @@ final class IptvVideoLoader {
             }
 
             try {
-                String action = "Série".equals(kind) ? "get_series" : "get_vod_streams";
-                JSONArray array = requestArray(source, action, category.id);
-                List<Media> categoryItems = parseRemoteItems(array, source, kind);
+                List<Media> categoryItems = fetchItems(source, kind, category.id);
                 MEDIA_CACHE.put(categoryKey, categoryItems);
                 allItems.addAll(categoryItems);
-                JSONArray cacheData = serializeMedia(categoryItems);
-                CACHE_EXECUTOR.execute(() -> writeCache(context, "items|" + categoryKey, cacheData));
+                CACHE_EXECUTOR.execute(() ->
+                        writeItemsCache(context, "items|" + categoryKey, categoryItems));
             } catch (Exception exception) {
                 if (cached != null) allItems.addAll(cached);
                 if (firstError == null) firstError = readableError(exception);
@@ -452,35 +459,6 @@ final class IptvVideoLoader {
             reportCatalogProgress(progress, kind, ++completed, total);
         }
         return new ItemsLoadResult(allItems, firstError);
-    }
-
-    private static List<Media> parseRemoteItems(JSONArray array, JSONObject source, String kind) {
-        boolean series = "Série".equals(kind);
-        Map<String, String> categories = new ConcurrentHashMap<>();
-        for (Category category : CATEGORY_CACHE.getOrDefault(sourceKey(source, kind),
-                Collections.emptyList())) categories.put(category.id, category.name);
-        String server = source.optString("server").replaceAll("/+$", "");
-        String user = Uri.encode(source.optString("username"));
-        String pass = Uri.encode(source.optString("password"));
-        List<Media> result = new ArrayList<>();
-        for (int i = 0; i < array.length(); i++) {
-            JSONObject item = array.optJSONObject(i);
-            if (item == null) continue;
-            String id = item.optString(series ? "series_id" : "stream_id", "");
-            String title = item.optString("name", "").trim();
-            if (id.isEmpty() || title.isEmpty()) continue;
-            String groupId = item.optString("category_id", "");
-            String extension = item.optString("container_extension", "mp4");
-            if (extension.isEmpty()) extension = "mp4";
-            String url = series ? "" : server + "/movie/" + user + "/" + pass + "/"
-                    + Uri.encode(id) + "." + Uri.encode(extension);
-            float rating = (float) item.optDouble("rating", 0d);
-            result.add(new Media(id, title, kind, groupId,
-                    categories.getOrDefault(groupId, "Outros"),
-                    item.optString(series ? "cover" : "stream_icon", ""),
-                    item.optString("plot", ""), url, extension, rating));
-        }
-        return result;
     }
 
     private static List<Category> parseCategories(JSONArray array) {
@@ -495,39 +473,90 @@ final class IptvVideoLoader {
         return result;
     }
 
-    private static List<Media> parseMedia(JSONArray array) {
-        List<Media> result = new ArrayList<>();
-        for (int i = 0; i < array.length(); i++) {
-            JSONObject item = array.optJSONObject(i);
-            if (item == null) continue;
-            result.add(new Media(item.optString("id"), item.optString("title"),
-                    item.optString("kind"), item.optString("categoryId"),
-                    item.optString("category"), item.optString("poster"),
-                    item.optString("plot"), item.optString("streamUrl"),
-                    item.optString("extension"), (float) item.optDouble("rating", 0d)));
+    private static CachedItems readItemsCache(Context context, String key, JSONObject source,
+                                              String kind) {
+        File file = cacheFile(context, key);
+        if (!file.isFile()) return null;
+        try (JsonReader reader = new JsonReader(new InputStreamReader(new BufferedInputStream(
+                new FileInputStream(file)), StandardCharsets.UTF_8))) {
+            List<Media> items = null;
+            long savedAt = 0L;
+            reader.beginObject();
+            while (reader.hasNext()) {
+                String name = reader.nextName();
+                if ("savedAt".equals(name)) savedAt = reader.nextLong();
+                else if ("data".equals(name)) items = readCachedMedia(reader, source, kind);
+                else reader.skipValue();
+            }
+            return items == null ? null : new CachedItems(items, savedAt);
+        } catch (Exception ignored) {
+            return null;
         }
+    }
+
+    private static List<Media> readCachedMedia(JsonReader reader, JSONObject source,
+                                               String kind) throws Exception {
+        List<Media> result = new ArrayList<>();
+        Map<String, String> known = new HashMap<>();
+        String streamPrefix = streamPrefix(source, kind);
+        reader.beginArray();
+        while (reader.hasNext()) {
+            String id = "";
+            String title = "";
+            String categoryId = "";
+            String category = "";
+            String poster = "";
+            String plot = "";
+            String extension = "";
+            float rating = 0f;
+            reader.beginObject();
+            while (reader.hasNext()) {
+                switch (reader.nextName()) {
+                    case "id": id = reader.nextString(); break;
+                    case "title": title = reader.nextString(); break;
+                    case "categoryId":
+                        categoryId = IptvPlaylistLoader.shared(known, reader.nextString()); break;
+                    case "category":
+                        category = IptvPlaylistLoader.shared(known, reader.nextString()); break;
+                    case "poster": poster = reader.nextString(); break;
+                    case "plot": plot = reader.nextString(); break;
+                    case "extension":
+                        extension = IptvPlaylistLoader.shared(known, reader.nextString()); break;
+                    case "rating": rating = (float) reader.nextDouble(); break;
+                    default: reader.skipValue();
+                }
+            }
+            reader.endObject();
+            result.add(new Media(id, title, kind, categoryId, category, poster, plot,
+                    streamPrefix, extension, rating));
+        }
+        reader.endArray();
         return result;
     }
 
-    private static JSONArray serializeMedia(List<Media> media) {
-        JSONArray array = new JSONArray();
-        for (Media item : media) {
-            JSONObject json = new JSONObject();
-            try {
-                json.put("id", item.id);
-                json.put("title", item.title);
-                json.put("kind", item.kind);
-                json.put("categoryId", item.categoryId);
-                json.put("category", item.category);
-                json.put("poster", item.poster);
-                json.put("plot", item.plot);
-                json.put("streamUrl", item.streamUrl);
-                json.put("extension", item.extension);
-                json.put("rating", item.rating);
-                array.put(json);
-            } catch (Exception ignored) { }
-        }
-        return array;
+    private static void writeItemsCache(Context context, String key, List<Media> items) {
+        replaceCacheFile(context, key, output -> {
+            JsonWriter writer = new JsonWriter(new java.io.BufferedWriter(
+                    new java.io.OutputStreamWriter(output, StandardCharsets.UTF_8)));
+            writer.beginObject();
+            writer.name("savedAt").value(System.currentTimeMillis());
+            writer.name("data").beginArray();
+            for (Media item : items) {
+                writer.beginObject();
+                writer.name("id").value(item.id);
+                writer.name("title").value(item.title);
+                writer.name("categoryId").value(item.categoryId);
+                writer.name("category").value(item.category);
+                writer.name("poster").value(item.poster);
+                writer.name("plot").value(item.plot);
+                writer.name("extension").value(item.extension);
+                writer.name("rating").value(item.rating);
+                writer.endObject();
+            }
+            writer.endArray();
+            writer.endObject();
+            writer.flush();
+        });
     }
 
     private static CacheRecord readCache(Context context, String key) {
@@ -548,19 +577,27 @@ final class IptvVideoLoader {
     }
 
     private static void writeCache(Context context, String key, JSONArray data) {
-        File file = cacheFile(context, key);
-        File temporary = new File(file.getParentFile(), file.getName() + ".tmp");
-        try {
+        replaceCacheFile(context, key, output -> {
             JSONObject envelope = new JSONObject();
             envelope.put("savedAt", System.currentTimeMillis());
             envelope.put("data", data);
+            output.write(envelope.toString().getBytes(StandardCharsets.UTF_8));
+        });
+    }
+
+    private interface CacheContent { void write(FileOutputStream output) throws Exception; }
+
+    private static void replaceCacheFile(Context context, String key, CacheContent content) {
+        File file = cacheFile(context, key);
+        File temporary = new File(file.getParentFile(), file.getName() + ".tmp");
+        try {
             try (FileOutputStream output = new FileOutputStream(temporary)) {
-                output.write(envelope.toString().getBytes(StandardCharsets.UTF_8));
+                content.write(output);
                 output.getFD().sync();
             }
             if (file.exists() && !file.delete()) return;
             if (!temporary.renameTo(file)) temporary.delete();
-        } catch (Exception ignored) {
+        } catch (Exception | OutOfMemoryError ignored) {
             temporary.delete();
         }
     }
@@ -658,11 +695,8 @@ final class IptvVideoLoader {
         return source.optString("id") + "|" + kind;
     }
 
-    private static JSONArray requestArray(JSONObject source, String action, String categoryId) throws Exception {
-        String address = apiUrl(source, action, categoryId);
-        int maxResponse = categoryId == null && ("get_vod_streams".equals(action)
-                || "get_series".equals(action)) ? 15_000_000 : 50_000_000;
-        String response = download(address, maxResponse).trim();
+    private static JSONArray requestArray(JSONObject source, String action) throws Exception {
+        String response = download(apiUrl(source, action, null)).trim();
         if (response.startsWith("[")) return new JSONArray(response);
         JSONObject root = new JSONObject(response);
         JSONArray array = root.optJSONArray("data");
@@ -682,10 +716,6 @@ final class IptvVideoLoader {
     }
 
     private static String download(String address) throws Exception {
-        return download(address, 50_000_000);
-    }
-
-    private static String download(String address, int maxCharacters) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
         connection.setRequestMethod("GET");
         connection.setConnectTimeout(20_000);
@@ -704,8 +734,8 @@ final class IptvVideoLoader {
                 String line;
                 while ((line = reader.readLine()) != null) {
                     text.append(line);
-                    if (text.length() > maxCharacters) {
-                        throw new Exception("O catálogo completo é demasiado grande para carregar de uma vez. Escolhe uma categoria para ver os títulos.");
+                    if (text.length() > 50_000_000) {
+                        throw new Exception("A resposta do servidor é demasiado grande.");
                     }
                 }
             }
@@ -713,7 +743,8 @@ final class IptvVideoLoader {
         } finally { connection.disconnect(); }
     }
 
-    private static String readableError(Exception error) {
+    private static String readableError(Throwable error) {
+        if (error instanceof OutOfMemoryError) return IptvPlaylistLoader.OUT_OF_MEMORY;
         if (error instanceof java.net.UnknownHostException) return "Não foi possível encontrar o servidor da lista.";
         if (error instanceof java.net.SocketTimeoutException) return "O servidor demorou demasiado a responder.";
         if (error instanceof java.net.ConnectException) return "Não foi possível ligar ao servidor da lista.";

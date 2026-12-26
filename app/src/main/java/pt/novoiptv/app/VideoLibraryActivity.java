@@ -615,7 +615,7 @@ public class VideoLibraryActivity extends Activity {
         intent.putExtra(VideoDetailActivity.EXTRA_RATING, media.rating);
         intent.putExtra(VideoDetailActivity.EXTRA_GENRE, media.category);
         intent.putExtra(VideoDetailActivity.EXTRA_ID, media.id);
-        intent.putExtra(VideoDetailActivity.EXTRA_STREAM_URL, media.streamUrl);
+        intent.putExtra(VideoDetailActivity.EXTRA_STREAM_URL, media.streamUrl());
         intent.putExtra(VideoDetailActivity.EXTRA_POSTER, media.poster);
         intent.putExtra(VideoDetailActivity.EXTRA_DESCRIPTION, media.plot);
         startActivity(intent);
