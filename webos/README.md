@@ -17,7 +17,7 @@ Se uma mudança no Windows tocar num dos pontos adaptados à TV, `npm run build`
 
 | Ficheiro de `webos-src/` | Função |
 | --- | --- |
-| `build.mjs` | Junta os ecrãs do Windows, adapta textos e estilos e converte o código para o webOS 5 (Chromium 68) |
+| `build.mjs` | Junta os ecrãs do Windows, adapta textos e estilos e converte o código para o webOS 5 (Chromium 68). Gera também a app Samsung (`tizen-src/README.md`) |
 | `bridge.js` | Definições, catálogos, rede e serviços da TV (no Windows: `main.cjs` e `preload.cjs`) |
 | `license.js` | Verificação da licença (no Windows: `license.cjs`) |
 | `media.js`, `stream.js` | Leitor da TV, com `hls.js`/`mpegts.js` quando não há suporte nativo (simulador), e motivos de falha |

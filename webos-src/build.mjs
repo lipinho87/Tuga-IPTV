@@ -1,14 +1,16 @@
-// Gera a pasta webos/ (a app da TV) a partir dos ecrãs da versão Windows e dos ficheiros desta pasta.
+// Gera as apps das TVs a partir dos ecrãs da versão Windows e dos ficheiros desta pasta:
+// webos/ (LG) e tizen/ (Samsung, com as diferenças que estão em tizen-src/).
 // Uso: npm run build
 import { transform } from 'esbuild';
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as samsung from '../tizen-src/build.config.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktop = join(here, '..', 'desktop');
-const output = join(here, '..', 'webos');
-const TARGET = 'chrome68'; // webOS TV 5.0 (2020)
+const tizenSource = join(here, '..', 'tizen-src');
+const TARGET = 'chrome68'; // webOS TV 5.0 (2020); o Tizen 5.5 (2020) tem o Chromium 69
 const read = async (...path) => (await readFile(join(...path), 'utf8')).replace(/\r\n/g, '\n');
 
 // Troca um texto que tem de existir uma única vez: se o Windows mudar, a geração falha em vez de perder a adaptação.
@@ -34,8 +36,6 @@ const desktopChanges = {
   'player.js': [
     ["playback.headers, () => {\n    if (state.playback === playback) $('#player-error').textContent = playErrorMessage(video);",
       "playback.headers, failure => {\n    if (state.playback === playback) $('#player-error').textContent = playbackError(PLAY_ERROR, failure, Boolean(playback.isLive));"],
-    // O leitor nativo da TV pode parar se o <video> mudar de sítio: aí volta a abrir o canal.
-    ['preview.readyState < 2 || !state.previewPlayer)', 'preview.readyState < 2 || !state.previewPlayer || state.previewPlayer.direct)'],
     ["  if (!options.length) {\n    showToast(playback.embedded", "  if (!options.length) options = nativeSubtitleOptions(playerVideo());\n  if (!options.length) {\n    showToast(playback.embedded"],
     ['e este computador não o conseguiu abrir', 'e esta TV não o conseguiu abrir'],
     ['não é suportado no Windows', 'não é suportado nesta TV'],
@@ -48,27 +48,70 @@ const desktopChanges = {
   ],
 };
 
-async function desktopScript(name) {
+const lgChanges = {
+  'player.js': [
+    // O leitor nativo da TV pode parar se o <video> mudar de sítio: aí volta a abrir o canal.
+    ['preview.readyState < 2 || !state.previewPlayer)', 'preview.readyState < 2 || !state.previewPlayer || state.previewPlayer.direct)'],
+  ],
+};
+
+function replaceFunction(source, file, name, replacement) {
+  const start = source.indexOf(`function ${name}(`);
+  const end = source.indexOf('\n}\n', start) + 3;
+  if (start < 0 || end < 3) throw new Error(`${file}: não encontrei ${name}()`);
+  return source.slice(0, start) + replacement + source.slice(end);
+}
+
+async function desktopScript(name, tv) {
   let source = replaceOnce(await read(desktop, name), name, desktopChanges[name] || []);
-  if (name === 'player.js') {
-    const start = source.indexOf('function attachStream(');
-    const end = source.indexOf('\n}\n', start) + 3;
-    if (start < 0 || end < 3) throw new Error('player.js: não encontrei attachStream()');
-    source = source.slice(0, start) + source.slice(end); // substituído por stream.js
-  }
+  source = replaceOnce(source, name, tv.screens[name] || []);
+  if (name === 'player.js') source = replaceFunction(source, name, 'attachStream', ''); // substituído por stream.js
+  for (const [method, code] of Object.entries(tv.functions[name] || {})) source = replaceFunction(source, name, method, code);
   if (name === 'i18n.js') source = replaceOnce(source, name, [['const ENGLISH_PREFIXES', `${await read(here, 'texts.js')}\nconst ENGLISH_PREFIXES`]]);
   return source;
 }
 
-async function script() {
+// Nome da pasta gerada e o que cada marca tem de próprio.
+const lg = {
+  name: 'webos',
+  version: async () => JSON.parse(await read(here, '..', 'webos', 'appinfo.json')).version,
+  screens: lgChanges, functions: {}, media: [], stream: [], remote: [], page: [],
+  scripts: ['vendor/mpegts.js', 'vendor/hls.min.js'],
+  csp: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: http: https:; media-src 'self' blob: http: https:; connect-src http: https:; object-src 'none'",
+  bridge: async () => read(here, 'bridge.js'),
+  before: async () => [], after: async () => [], css: async css => css,
+};
+const tizen = {
+  name: 'tizen',
+  version: async () => /<widget[^>]*\sversion="([\d.]+)"/.exec(await read(here, '..', 'tizen', 'config.xml'))[1],
+  screens: samsung.screenChanges, functions: samsung.functions,
+  media: samsung.mediaChanges, stream: samsung.streamChanges, remote: samsung.remoteChanges, page: samsung.pageChanges,
+  scripts: ['$WEBAPIS/webapis/webapis.js'], // fornecido pela própria TV
+  csp: "default-src 'self'; script-src 'self' file:; style-src 'self' 'unsafe-inline'; img-src 'self' data: http: https:; connect-src http: https:; object-src 'self'",
+  async bridge() {
+    const source = replaceOnce(await read(here, 'bridge.js'), 'bridge.js', samsung.bridgeChanges);
+    const [start, end] = [source.indexOf('  // ----- Serviços da TV -----'), source.indexOf('  const license = ')];
+    if (start < 0 || end < start) throw new Error('bridge.js: não encontrei os serviços da TV');
+    return source.slice(0, start) + await read(tizenSource, 'services.js') + source.slice(end);
+  },
+  before: async () => [await read(tizenSource, 'avplay.js')],
+  // platform.js e video.js usam funções dos ecrãs, mas o player.js já precisa do <tuga-video> ao carregar.
+  after: async () => Promise.all(['platform.js', 'video.js'].map(name => read(tizenSource, name))),
+  async css(css) {
+    return `${css.replace(/([\s(])video(?=[{):])/g, '$1tuga-video').replace(/;filter:brightness\(1\)/, '')}\n${await read(tizenSource, 'tizen.css')}`;
+  },
+};
+
+async function script(tv) {
   const [, publicKey] = /PUBLIC_KEY = '([^']+)'/.exec(await read(desktop, 'license.cjs'));
-  const { version } = JSON.parse(await read(output, 'appinfo.json'));
-  const bridge = replaceOnce(await read(here, 'bridge.js'), 'bridge.js', [['__VERSION__', version], ['__LICENSE_PUBLIC_KEY__', publicKey]]);
+  const bridge = replaceOnce(await tv.bridge(), 'bridge.js', [['__VERSION__', await tv.version()], ['__LICENSE_PUBLIC_KEY__', publicKey]]);
   const files = ['media.js', 'navigation.js', 'license.js', 'compat.js'];
-  const libraries = await Promise.all(files.map(name => read(here, name)));
-  const screens = await Promise.all(['i18n.js', 'renderer.js', 'player.js', 'library.js', 'playlists.js', 'updates.js'].map(desktopScript));
+  const libraries = await Promise.all(files.map(async name => replaceOnce(await read(here, name), name, name === 'media.js' ? tv.media : [])));
+  const screens = await Promise.all(['i18n.js', 'renderer.js', 'player.js', 'library.js', 'playlists.js', 'updates.js'].map(name => desktopScript(name, tv)));
   // As bibliotecas usam "this" como objeto global; os ecrãs precisam de window.tuga ao carregar.
-  const source = [...libraries, bridge, ...screens, await read(here, 'stream.js'), await read(here, 'remote.js')].join('\n;\n');
+  const stream = replaceOnce(await read(here, 'stream.js'), 'stream.js', tv.stream);
+  const remote = replaceOnce(await read(here, 'remote.js'), 'remote.js', tv.remote);
+  const source = [...libraries, ...await tv.before(), bridge, ...screens, stream, ...await tv.after(), remote].join('\n;\n');
   const { code } = await transform(source, { target: TARGET, charset: 'utf8', legalComments: 'none' });
   return code;
 }
@@ -104,7 +147,7 @@ function flexGapFallback(css) {
   }).filter(Boolean).join('\n');
 }
 
-async function styles() {
+async function styles(tv) {
   let css = cardColours(await read(desktop, 'styles.css'));
   css = css.replace(/:focus-visible/g, ':focus')
     .replace(/width:min\(([^,()]+),([^()]+)\)/g, 'width:$2;max-width:$1')
@@ -113,23 +156,26 @@ async function styles() {
     .replace(/(\d*\.?\d+)px\b/g, (_match, value) => `${Number(value) <= 1 ? value : Number(value) * 1.5}px`)
     .replace('--dp:1px', '--dp:1.5px');
   if (/\b(min|max|clamp)\([^)]*,/.test(css.replace(/minmax\(/g, ''))) throw new Error('styles.css: min()/max() por converter');
-  css += `\n${await read(here, 'tv.css')}${flexGapFallback(css)}\n`;
+  css = await tv.css(`${css}\n${await read(here, 'tv.css')}${flexGapFallback(css)}\n`);
   return (await transform(css, { loader: 'css', target: TARGET, charset: 'utf8' })).code;
 }
 
-async function page() {
+async function page(tv) {
   const html = await read(desktop, 'index.html');
   return replaceOnce(html, 'index.html', [
-    [/<meta http-equiv="Content-Security-Policy"[^>]*>/.exec(html)[0],
-      '<meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; img-src \'self\' data: http: https:; media-src \'self\' blob: http: https:; connect-src http: https:; object-src \'none\'">'],
+    [/<meta http-equiv="Content-Security-Policy"[^>]*>/.exec(html)[0], `<meta http-equiv="Content-Security-Policy" content="${tv.csp}">`],
     ['width=device-width, initial-scale=1', 'width=1920'],
     [/  <script src="node_modules[\s\S]*<script src="updates\.js"><\/script>\n/.exec(html)[0],
-      '  <script src="vendor/mpegts.js"></script>\n  <script src="vendor/hls.min.js"></script>\n  <script src="app.js"></script>\n'],
+      [...tv.scripts, 'app.js'].map(file => `  <script src="${file}"></script>\n`).join('')],
+    ...tv.page,
   ]);
 }
 
-const [code, css, html] = await Promise.all([script(), styles(), page()]);
-await Promise.all([
-  writeFile(join(output, 'app.js'), code), writeFile(join(output, 'styles.css'), css), writeFile(join(output, 'index.html'), html),
-]);
-console.log(`webos/ gerado: app.js ${(code.length / 1024).toFixed(0)} KB, styles.css ${(css.length / 1024).toFixed(0)} KB`);
+for (const tv of [lg, tizen]) {
+  const output = join(here, '..', tv.name);
+  const [code, css, html] = await Promise.all([script(tv), styles(tv), page(tv)]);
+  await Promise.all([
+    writeFile(join(output, 'app.js'), code), writeFile(join(output, 'styles.css'), css), writeFile(join(output, 'index.html'), html),
+  ]);
+  console.log(`${tv.name}/ gerado: app.js ${(code.length / 1024).toFixed(0)} KB, styles.css ${(css.length / 1024).toFixed(0)} KB`);
+}

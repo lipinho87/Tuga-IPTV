@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' file:; style-src 'self' 'unsafe-inline'; img-src 'self' data: http: https:; connect-src http: https:; object-src 'self'">
+  <meta name="viewport" content="width=1920">
+  <title>Tuga IPTV</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app"></div>
+  <section id="player-overlay" class="player-overlay hidden">
+    <tuga-video id="player-video"></tuga-video>
+    <div class="player-gradient"></div>
+    <button id="player-close" class="player-close">‹</button>
+    <div class="player-controls-top">
+      <button id="player-guide" class="icon-button live-only" title="Programação">EPG</button>
+      <button id="player-audio" class="icon-button" title="Áudio">♫</button>
+      <button id="player-subtitles" class="icon-button" title="Legendas">CC</button>
+      <button id="player-favorite" class="icon-button" title="Favoritos">♡</button>
+      <button id="player-fullscreen" class="icon-button" title="Ecrã inteiro">⛶</button>
+    </div>
+    <div id="volume-control" class="side-control volume-control">
+      <span>♪</span><input id="volume-slider" type="range" min="0" max="100" value="70"><small id="volume-value">70%</small>
+    </div>
+    <div class="center-controls">
+      <button id="player-previous" class="round-control live-only" title="Canal anterior">|◀</button>
+      <button id="player-back-15" class="round-control vod-only">↶ 15</button>
+      <button id="player-play-pause" class="round-control">Ⅱ</button>
+      <button id="player-forward-15" class="round-control vod-only">15 ↷</button>
+      <button id="player-next" class="round-control live-only" title="Canal seguinte">▶|</button>
+    </div>
+    <div id="brightness-control" class="side-control brightness-control">
+      <span>☼</span><input id="brightness-slider" type="range" min="40" max="140" value="100"><small id="brightness-value">100%</small>
+    </div>
+    <div class="player-info">
+      <h2 id="player-title"></h2>
+      <p id="player-epg"></p>
+      <div class="seek-row"><span id="player-current-time">00:00</span><input id="player-seek" type="range" min="0" max="1000" value="0"><span id="player-duration">--:--</span></div>
+      <div class="player-status"><span id="player-live-badge">● LIVE</span><span id="player-quality">A detetar qualidade…</span><span id="player-error"></span></div>
+    </div>
+  </section>
+  <script src="$WEBAPIS/webapis/webapis.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

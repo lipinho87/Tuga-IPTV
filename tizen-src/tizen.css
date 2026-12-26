@@ -1,0 +1,10 @@
+/* ===== TV Samsung: junta-se ao styles.css do Windows e ao tv.css ===== */
+tuga-video{display:block;overflow:hidden}
+tuga-video object,.tv-veil{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none}
+.tv-captions{position:absolute;left:8%;right:8%;bottom:6%;text-align:center;pointer-events:none}
+.tv-captions span{display:inline-block;padding:4px 18px;background:rgba(0,0,0,.6);color:#fff;font-size:50px;line-height:1.3;white-space:pre-line}
+.live-preview-frame .tv-captions span{font-size:24px}
+.player-overlay:not(.idle) .tv-captions{bottom:19%}
+/* O vídeo está num plano por baixo da página: em ecrã inteiro nada a pode tapar. */
+html.tv-video,html.tv-video body,html.tv-video .player-overlay{background:transparent}
+html.tv-video #app{opacity:0}
