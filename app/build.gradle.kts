@@ -14,8 +14,8 @@ android {
         applicationId = "pt.novoiptv.app"
         minSdk = 23
         targetSdk = 37
-        versionCode = 30
-        versionName = "1.1.19"
+        versionCode = 31
+        versionName = "1.1.20"
         buildConfigField("String", "TUGA_API_BASE_URL", "\"${tugaApiBaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     }
 

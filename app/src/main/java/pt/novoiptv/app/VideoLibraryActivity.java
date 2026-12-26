@@ -1,6 +1,5 @@
 package pt.novoiptv.app;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -42,7 +41,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public class VideoLibraryActivity extends Activity {
+public class VideoLibraryActivity extends BaseActivity {
     public static final String EXTRA_KIND = "video_kind";
     private static final int BG = Color.rgb(15, 17, 34);
     private static final int ROW = Color.rgb(48, 49, 56);

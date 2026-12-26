@@ -1,6 +1,5 @@
 package pt.novoiptv.app;
 
-import android.app.Activity;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -44,7 +43,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-public class PlayerActivity extends Activity {
+public class PlayerActivity extends BaseActivity {
     public static final String EXTRA_CHANNEL_NAME = "channel_name";
     public static final String EXTRA_STREAM_URL = "stream_url";
     public static final String EXTRA_STREAM_HEADERS = "stream_headers";

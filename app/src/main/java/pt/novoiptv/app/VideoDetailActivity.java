@@ -1,6 +1,5 @@
 package pt.novoiptv.app;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -31,7 +30,7 @@ import java.util.concurrent.Executors;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
-public class VideoDetailActivity extends Activity {
+public class VideoDetailActivity extends BaseActivity {
     public static final String EXTRA_KIND = "video_kind";
     public static final String EXTRA_TITLE = "video_title";
     public static final String EXTRA_RATING = "video_rating";

@@ -1,6 +1,5 @@
 package pt.novoiptv.app;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -22,7 +21,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-public class SavedMediaActivity extends Activity {
+public class SavedMediaActivity extends BaseActivity {
     static final String EXTRA_TAB = "saved_media_tab";
     static final String TAB_FAVORITES = "favorites";
     static final String TAB_HISTORY = "history";

@@ -1,6 +1,5 @@
 package pt.novoiptv.app;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -32,7 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-public class LiveTvActivity extends Activity {
+public class LiveTvActivity extends BaseActivity {
     private static final int BG = Color.rgb(15, 17, 34);
     private static final int ROW = Color.rgb(48, 49, 56);
     private static final int SELECTED = Color.rgb(190, 31, 38);

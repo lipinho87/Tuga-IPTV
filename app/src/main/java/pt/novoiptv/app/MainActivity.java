@@ -1,6 +1,5 @@
 package pt.novoiptv.app;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -37,7 +36,7 @@ import java.io.File;
 import java.util.Date;
 import java.util.Locale;
 
-public class MainActivity extends Activity {
+public class MainActivity extends BaseActivity {
     private static final String STATE_HOME_VISIBLE = "main_home_visible";
     private static final String NOTIFICATION_PREFS = "tugaiptv_notifications";
     private static final String NOTIFICATION_ITEMS = "items";
@@ -153,7 +152,7 @@ public class MainActivity extends Activity {
     private void showPairingScreen() {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(44), dp(28), dp(44), dp(26));
+        page.setPadding(dp(44), dp(14), dp(44), dp(14));
         page.setBackgroundColor(BG);
 
         FrameLayout header = new FrameLayout(this);
@@ -197,8 +196,8 @@ public class MainActivity extends Activity {
         instructions.setLineSpacing(dp(2), 1f);
         LinearLayout.LayoutParams instructionParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        instructionParams.topMargin = dp(8);
-        instructionParams.bottomMargin = dp(24);
+        instructionParams.topMargin = dp(6);
+        instructionParams.bottomMargin = dp(12);
         left.addView(instructions, instructionParams);
 
         LinearLayout deviceRow = credentialRow("▣", "Endereço MAC", appMacAddress());
@@ -225,7 +224,7 @@ public class MainActivity extends Activity {
         buttons.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams buttonsParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
-        buttonsParams.topMargin = dp(22);
+        buttonsParams.topMargin = dp(12);
         left.addView(buttons, buttonsParams);
         Button continueButton = outlineButton("Continuar");
         Button refreshButton = outlineButton("Recarregar");
@@ -569,6 +568,7 @@ public class MainActivity extends Activity {
         button.setText(AppLanguage.text(this, text));
         button.setTextColor(Color.WHITE);
         button.setTextSize(13);
+        button.setPadding(dp(12), 0, dp(12), 0);
         button.setAllCaps(false);
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         button.setBackground(rounded(BG, dp(25), Color.rgb(220, 221, 225), dp(2)));

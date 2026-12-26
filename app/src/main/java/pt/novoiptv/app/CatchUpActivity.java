@@ -1,6 +1,5 @@
 package pt.novoiptv.app;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -24,7 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-public class CatchUpActivity extends Activity {
+public class CatchUpActivity extends BaseActivity {
     private static final int BG = Color.rgb(15, 17, 34);
     private static final int PANEL = Color.rgb(28, 30, 42);
     private static final int ROW = Color.rgb(48, 49, 56);

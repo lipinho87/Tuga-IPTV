@@ -2,6 +2,11 @@
 
 O texto de cada versão aparece aos utilizadores no aviso de atualização. Escreve-o em linguagem simples, sem formatação.
 
+## 1.1.20
+
+• Os textos e botões já não ficam cortados em telemóveis com a letra ou o ecrã aumentados.
+• O ecrã do Portal foi arrumado para caber sempre tudo.
+
 ## 1.1.19
 
 • Vê até quando a tua lista é válida, no ecrã principal e em «Listas de reprodução».

@@ -1,6 +1,5 @@
 package pt.novoiptv.app;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.graphics.Color;
@@ -29,7 +28,7 @@ import org.json.JSONObject;
 
 import java.util.UUID;
 
-public class PlaylistActivity extends Activity {
+public class PlaylistActivity extends BaseActivity {
     private static final int BG = Color.rgb(15, 17, 34);
     private static final int PANEL = Color.rgb(41, 43, 57);
     private static final int ACCENT = Color.rgb(244, 171, 63);
@@ -663,6 +662,7 @@ public class PlaylistActivity extends Activity {
         button.setText(AppLanguage.text(this, text));
         button.setTextColor(Color.WHITE);
         button.setTextSize(13 * scale);
+        button.setPadding(dp(8), 0, dp(8), 0);
         button.setAllCaps(false);
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         button.setBackground(rounded(Color.rgb(44, 58, 84), dp(22), Color.rgb(128, 133, 153), dp(1)));
