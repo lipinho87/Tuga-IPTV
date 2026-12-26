@@ -148,6 +148,7 @@
     close(video) {
       if (TugaMedia.probing) TugaMedia.probing.abort();
       video.close();
+      TugaMedia.closedAt = Date.now();
     },
     elementFailure: video => video.failure,
   });

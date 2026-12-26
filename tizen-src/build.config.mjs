@@ -75,6 +75,13 @@ export const bridgeChanges = [
 ];
 
 export const streamChanges = [
+  // Parar e abrir o AVPlay bloqueia a página: ao passar canais depressa, só abre aquele em que se fica.
+  ['  open();\n  return release;', `  release.direct = true;
+  const zapping = live && Date.now() - (TugaMedia.closedAt || 0) < 1000;
+  if (zapping) timer = setTimeout(open, ZAP_DELAY_MS);
+  else open();
+  return release;`],
+  ['const LIVE_START_MS = 20000;', 'const ZAP_DELAY_MS = 350;\nconst LIVE_START_MS = 20000;'],
   ['type: TugaMedia.mimeType(addresses[index]), live,', 'live, headers,'],
   ['window.close()', 'exitApp()'],
   // Uma gravação pode demorar a sair do servidor, como um filme.

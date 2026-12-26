@@ -669,7 +669,7 @@
   else root.TugaAvPlay = api;
 })(this);
 ;
-const TUGA_VERSION = "0.1.3";
+const TUGA_VERSION = "0.1.4";
 const LICENSE_PUBLIC_KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsPfgUyyad8D5fUEMQmAJFr93MEVgQqknjkNX7aEExZDW5zP/KfzuMmtXy7gwrHwlVGTpMUtO3Gr2EyuCGYgh40SuepeqI+wx7w+nQmV4j4F7CxbGHHRBQg05p5dhefkCiHJ3kZxCgKZikmYRPo3vi1bSQW6WROYR31mFH+FjUkvX3HCBCS0qYPfuodp3xyzm6cRNDK+ojWZ2fvTmtXQrkDP2AngMgHmn9auHm/oYrTpcpBjbVObR/sR9kPMdGrMqY28+8RPejQn8/aaOwr0Eb29xE+W9bYMbLxr+rzDaZfOvdBNkhJ2fGl/qm3NOx16qSHQ03c8ECcy7+SNPw06r5wIDAQAB";
 (() => {
   const SETTINGS_KEY = "tugaiptv.tizen.v1";
@@ -3609,6 +3609,7 @@ function showNotifications() {
   modal.querySelector(".modal-actions").prepend(clear);
 }
 ;
+const ZAP_DELAY_MS = 350;
 const LIVE_START_MS = 2e4;
 const VOD_START_MS = 6e4;
 function playbackError(message, failure, isLive = true) {
@@ -3687,7 +3688,10 @@ function attachStream(video, url, headers, onError, { live = true } = {}) {
   };
   video.addEventListener("error", onVideoError, true);
   video.addEventListener("loadeddata", onStart);
-  open();
+  release.direct = true;
+  const zapping = live && Date.now() - (TugaMedia.closedAt || 0) < 1e3;
+  if (zapping) timer = setTimeout(open, ZAP_DELAY_MS);
+  else open();
   return release;
 }
 function showExit() {
@@ -3950,6 +3954,7 @@ if (typeof Intl.DisplayNames === "undefined") {
     close(video) {
       if (TugaMedia.probing) TugaMedia.probing.abort();
       video.close();
+      TugaMedia.closedAt = Date.now();
     },
     elementFailure: (video) => video.failure
   });
