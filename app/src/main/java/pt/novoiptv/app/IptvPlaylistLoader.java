@@ -208,10 +208,26 @@ final class IptvPlaylistLoader {
         CachedResult(Result result, long savedAt) { this.result = result; this.savedAt = savedAt; }
     }
 
-    private static void remember(JSONObject source, Result result, long savedAt) {
+    private static void remember(Context context, JSONObject source, Result result, long savedAt) {
         lastResult = result;
         lastResultKey = sourceIdentity(source);
         lastResultSavedAt = savedAt;
+        saveCount(context, source, COUNT_LIVE, result.channels.size());
+    }
+
+    static final String COUNT_LIVE = "live";
+
+    /** Remembers how many titles a playlist has, to show them on the home screen. */
+    static void saveCount(Context context, JSONObject source, String kind, int count) {
+        context.getSharedPreferences("tugaiptv_counts", Context.MODE_PRIVATE).edit()
+                .putInt(source.optString("id") + "|" + kind, count).apply();
+    }
+
+    static int activeCount(Context context, String kind) {
+        String activeId = context.getSharedPreferences("tugaiptv_playlists", Context.MODE_PRIVATE)
+                .getString("active_id", "");
+        return context.getSharedPreferences("tugaiptv_counts", Context.MODE_PRIVATE)
+                .getInt(activeId + "|" + kind, 0);
     }
 
     private static CachedResult readCache(Context context, JSONObject source) {
@@ -240,7 +256,7 @@ final class IptvPlaylistLoader {
                     valueOr(root, "username", source.optString("username", "")),
                     valueOr(root, "password", source.optString("password", "")));
             long savedAt = (long) parseNumber(root.get("savedAt"));
-            remember(source, result, savedAt);
+            remember(context, source, result, savedAt);
             return new CachedResult(result, savedAt);
         } catch (Exception ignored) {
             file.delete();
@@ -343,7 +359,7 @@ final class IptvPlaylistLoader {
         }
         if (target.exists() && !target.delete()) throw new Exception("Não foi possível atualizar o cache da lista.");
         if (!temporary.renameTo(target)) throw new Exception("Não foi possível guardar o cache da lista.");
-        remember(source, result, System.currentTimeMillis());
+        remember(context, source, result, System.currentTimeMillis());
     }
 
     private static File cacheFile(Context context, JSONObject source) {

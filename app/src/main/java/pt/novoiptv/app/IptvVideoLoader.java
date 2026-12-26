@@ -236,6 +236,9 @@ final class IptvVideoLoader {
                         CACHE_EXECUTOR.execute(() -> writeItemsCache(app, "items|" + key, cacheData));
                     }
                 }
+                if ("__all__".equals(categoryId) && error == null && result != null) {
+                    IptvPlaylistLoader.saveCount(app, source, kind, result.size());
+                }
             } catch (Exception | OutOfMemoryError exception) {
                 if (exception instanceof OutOfMemoryError) MEDIA_CACHE.clear();
                 if (error == null) error = readableError(exception);

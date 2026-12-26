@@ -67,6 +67,13 @@ final class AppLanguage {
                 "Choose the app language. The change applies to the app screens.");
         add("Lista de reprodução atual: ", "Current playlist: ");
         add("Nenhuma lista selecionada", "No playlist selected");
+        add("canais", "channels"); add("filmes", "movies"); add("séries", "series");
+        add("Canais e programação", "Channels and guide");
+        add("Catálogo e pesquisa", "Catalogue and search");
+        add("Temporadas e episódios", "Seasons and episodes");
+        add("Adiciona a tua lista ou sincroniza com o portal", "Add your playlist or sync with the portal");
+        add("Lista guardada neste dispositivo", "Playlist saved on this device");
+        add("Licença ativa até ", "Licence active until "); add("Licença ativa", "Licence active");
         add("Filmes", "Movies"); add("Série", "Series"); add("Séries", "Series");
         add("Favoritos", "Favorites"); add("Catch Up", "Catch-up");
         add("Pesquisar", "Search"); add("Todos", "All"); add("Todas", "All");
@@ -113,11 +120,10 @@ final class AppLanguage {
         if (!isEnglish(context) || value == null) return value;
         String exact = ENGLISH.get(value);
         if (exact != null) return exact;
-        for (Map.Entry<String, String> item : ENGLISH.entrySet()) {
-            if (value.startsWith(item.getKey())) {
-                return item.getValue() + value.substring(item.getKey().length());
-            }
+        String prefix = "";
+        for (String key : ENGLISH.keySet()) {
+            if (key.length() > prefix.length() && value.startsWith(key)) prefix = key;
         }
-        return value;
+        return prefix.isEmpty() ? value : ENGLISH.get(prefix) + value.substring(prefix.length());
     }
 }

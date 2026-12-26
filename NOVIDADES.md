@@ -2,6 +2,11 @@
 
 O texto de cada versão aparece aos utilizadores no aviso de atualização. Escreve-o em linguagem simples, sem formatação.
 
+## 1.1.17
+
+• Ecrã principal com novo visual, igual ao da versão Windows e das TVs LG.
+• O ecrã principal mostra quantos canais, filmes e séries tem a tua lista.
+
 ## 1.1.16
 
 • Corrigido o erro que fechava a app com listas muito grandes.

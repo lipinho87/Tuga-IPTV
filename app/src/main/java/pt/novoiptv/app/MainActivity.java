@@ -47,6 +47,10 @@ public class MainActivity extends Activity {
     private static final int PANEL = Color.rgb(57, 58, 64);
     private static final int MUTED = Color.rgb(185, 186, 192);
     private static final int ACCENT = Color.rgb(40, 215, 160);
+    private static final int HOME_BG = Color.rgb(15, 17, 34);
+    private static final int HOME_CARD = Color.rgb(20, 21, 44);
+    private static final int HOME_BORDER = Color.argb(20, 255, 255, 255);
+    private static final int HOME_FOCUS = Color.rgb(244, 171, 63);
     private TextView codeValue;
     private TextView trialInfo;
     private boolean licenseTrial;
@@ -55,6 +59,14 @@ public class MainActivity extends Activity {
     private boolean checkingUpdates;
     private float uiScale = 1f;
     private boolean homeVisible;
+    private LinearLayout homePage;
+    private TextView homeLicense;
+    private TextView homePlaylist;
+    private TextView homePlaylistInfo;
+    private TextView homeTime;
+    private TextView homeDate;
+    private final TextView[] homeDetails = new TextView[3];
+    private final Runnable homeUpdater = this::updateHome;
     private final Handler splashHandler = new Handler(Looper.getMainLooper());
     private final Runnable showPairingAfterSplash = this::checkDeviceLicense;
 
@@ -445,8 +457,15 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        splashHandler.removeCallbacks(homeUpdater);
+        super.onPause();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
+        updateHome();
         if (trialInfo != null) refreshTrialStatus();
         confirmCompletedUpdate();
         if (pendingInstallApk != null) {
@@ -649,206 +668,249 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /** Same design as showHome() in desktop/renderer.js, which the Windows and LG apps share. */
     private void showHomeScreen() {
         homeVisible = true;
-        int homeBg = Color.rgb(15, 17, 34);
-        int tileBg = Color.rgb(22, 23, 47);
-        int quickBg = Color.rgb(49, 64, 94);
+        homePage = new LinearLayout(this);
+        homePage.setOrientation(LinearLayout.VERTICAL);
+        homePage.setPadding(dp(28), dp(16), dp(28), dp(14));
+        homePage.setClipChildren(false);
+        homePage.setClipToPadding(false);
+        homePage.setBackground(new GlowDrawable(HOME_BG, HOME_BG, 0)
+                .glow(0f, 0f, 0.54f, 0.48f, Color.rgb(29, 33, 69))
+                .glow(1f, 1f, 0.42f, 0.42f, Color.rgb(20, 40, 58)));
 
-        LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(28), dp(16), dp(28), dp(14));
-        page.setBackgroundColor(homeBg);
-
-        FrameLayout header = new FrameLayout(this);
-        header.addView(brandLockup(25, 54), new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, dp(60), Gravity.START | Gravity.CENTER_VERTICAL));
-        LinearLayout actions = new LinearLayout(this);
-        actions.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
-        FrameLayout.LayoutParams actionsParams = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, dp(44), Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        header.addView(actions, actionsParams);
-
-        String[] toolbarNames = {"Notificações", "Dados do portal", "Verificar atualizações", "Definições", "Sair"};
-        String[] toolbarLabels = {"Notificações", "Portal", "Atualizar", "Definições", "Sair"};
-        for (int i = 0; i < toolbarNames.length; i++) {
-            TextView action = label(toolbarLabels[i], 11, Color.WHITE, true);
-            action.setGravity(Gravity.CENTER);
-            action.setPadding(dp(10), 0, dp(10), 0);
-            action.setBackground(rounded(Color.rgb(47, 49, 62), dp(24)));
-            action.setFocusable(true);
-            action.setClickable(true);
-            String name = toolbarNames[i];
-            action.setContentDescription(AppLanguage.text(this, name));
-            action.setOnFocusChangeListener((view, focused) -> action.setBackground(rounded(
-                    focused ? Color.rgb(64, 67, 82) : Color.rgb(47, 49, 62), dp(24))));
-            action.setOnClickListener(v -> {
-                if ("Notificações".equals(name)) showNotifications();
-                else if ("Verificar atualizações".equals(name)) checkForUpdates(true);
-                else if ("Dados do portal".equals(name)) showPairingScreen();
-                else if ("Definições".equals(name)) showSettings();
-                else if ("Sair".equals(name)) confirmExit();
-                else showSectionMessage(name);
-            });
-            LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(38));
-            actionParams.leftMargin = dp(7);
-            actions.addView(action, actionParams);
-        }
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(brandLockup(25, 44), new LinearLayout.LayoutParams(-2, dp(60)));
+        header.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        addToolbarButton(header, "Notificações", this::showNotifications);
+        addToolbarButton(header, "Portal", this::showPairingScreen);
+        addToolbarButton(header, "Atualizar", () -> checkForUpdates(true));
+        addToolbarButton(header, "Definições", this::showSettings);
+        addToolbarButton(header, "Sair", this::confirmExit);
         TextView online = label("●", 12, ACCENT, true);
         online.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams onlineParams = new LinearLayout.LayoutParams(dp(18), dp(42));
-        onlineParams.leftMargin = dp(4);
-        actions.addView(online, onlineParams);
-        page.addView(header, new LinearLayout.LayoutParams(-1, dp(60)));
+        LinearLayout.LayoutParams onlineParams = new LinearLayout.LayoutParams(dp(18), -2);
+        onlineParams.leftMargin = dp(7);
+        header.addView(online, onlineParams);
+        homePage.addView(header, new LinearLayout.LayoutParams(-1, dp(60)));
 
-        TextView licenseStatus = label(licenseStatusMessage(), 13, Color.WHITE, true);
-        licenseStatus.setPadding(dp(13), dp(7), dp(13), dp(7));
-        licenseStatus.setBackground(rounded(Color.rgb(75, 54, 27), dp(10)));
-        LinearLayout.LayoutParams licenseStatusParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        licenseStatusParams.topMargin = dp(6);
-        page.addView(licenseStatus, licenseStatusParams);
+        homeLicense = label("", 13, Color.WHITE, true);
+        homeLicense.setPadding(dp(13), dp(7), dp(13), dp(7));
+        homeLicense.setBackground(licenseBackground());
+        LinearLayout.LayoutParams licenseParams = new LinearLayout.LayoutParams(-1, -2);
+        licenseParams.topMargin = dp(6);
+        homePage.addView(homeLicense, licenseParams);
 
-        LinearLayout cards = new LinearLayout(this);
-        cards.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams cardsParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
-        cardsParams.topMargin = dp(10);
-        cardsParams.bottomMargin = dp(10);
-        page.addView(cards, cardsParams);
+        LinearLayout grid = new LinearLayout(this);
+        grid.setClipChildren(false);
+        LinearLayout.LayoutParams gridParams = new LinearLayout.LayoutParams(-1, 0, 1);
+        gridParams.topMargin = dp(12);
+        gridParams.bottomMargin = dp(12);
+        homePage.addView(grid, gridParams);
 
-        LinearLayout liveColumn = new LinearLayout(this);
-        liveColumn.setOrientation(LinearLayout.VERTICAL);
-        liveColumn.setGravity(Gravity.CENTER);
-        cards.addView(liveColumn, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.MATCH_PARENT, 1));
-        liveColumn.addView(categoryCard("📺", "TV ao vivo", tileBg),
-                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.MATCH_PARENT));
+        homeColumn(grid).addView(homeCard(0, "TV ao vivo", R.drawable.ic_home_live,
+                        Color.rgb(255, 75, 85), () -> startActivity(new Intent(this, LiveTvActivity.class))),
+                new LinearLayout.LayoutParams(-1, 0, 1));
 
-        LinearLayout moviesColumn = new LinearLayout(this);
-        moviesColumn.setOrientation(LinearLayout.VERTICAL);
-        moviesColumn.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams moviesParams = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.MATCH_PARENT, 1);
-        moviesParams.leftMargin = dp(10);
-        cards.addView(moviesColumn, moviesParams);
-        LinearLayout.LayoutParams contentCardParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
-        contentCardParams.bottomMargin = dp(10);
-        moviesColumn.addView(categoryCard("🎬", "Filmes", tileBg), contentCardParams);
-        View playlistShortcut = shortcutButton("☷", "Listas de reprodução", quickBg);
-        playlistShortcut.setOnClickListener(v -> openPlaylists());
-        moviesColumn.addView(playlistShortcut,
-                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(50)));
+        LinearLayout movies = homeColumn(grid);
+        movies.addView(homeCard(1, "Filmes", R.drawable.ic_home_movies,
+                Color.rgb(139, 108, 255), () -> openLibrary("Filmes")),
+                new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout moviesShortcuts = homeShortcuts(movies);
+        addShortcut(moviesShortcuts, "Listas de reprodução", R.drawable.ic_home_playlists,
+                this::openPlaylists);
 
-        LinearLayout seriesColumn = new LinearLayout(this);
-        seriesColumn.setOrientation(LinearLayout.VERTICAL);
-        seriesColumn.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams seriesParams = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.MATCH_PARENT, 1);
-        seriesParams.leftMargin = dp(10);
-        cards.addView(seriesColumn, seriesParams);
-        LinearLayout.LayoutParams seriesCardParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
-        seriesCardParams.bottomMargin = dp(10);
-        seriesColumn.addView(categoryCard("🎞️", "Série", tileBg), seriesCardParams);
-        LinearLayout quickRow = new LinearLayout(this);
-        quickRow.setGravity(Gravity.CENTER_VERTICAL);
-        seriesColumn.addView(quickRow, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(50)));
-        LinearLayout.LayoutParams quickParams = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.MATCH_PARENT, 1);
-        quickParams.rightMargin = dp(6);
-        View catchUpShortcut = shortcutButton("◴", "Catch Up", quickBg);
-        catchUpShortcut.setOnClickListener(v ->
-                startActivity(new Intent(this, CatchUpActivity.class)));
-        quickRow.addView(catchUpShortcut, quickParams);
-        LinearLayout.LayoutParams favoriteParams = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.MATCH_PARENT, 1);
-        favoriteParams.leftMargin = dp(6);
-        View favoritesShortcut = shortcutButton("▣", "Favoritos", quickBg);
-        favoritesShortcut.setOnClickListener(v -> openSavedMedia(SavedMediaActivity.TAB_FAVORITES));
-        quickRow.addView(favoritesShortcut, favoriteParams);
+        LinearLayout series = homeColumn(grid);
+        series.addView(homeCard(2, "Séries", R.drawable.ic_home_series, ACCENT,
+                () -> openLibrary("Série")), new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout seriesShortcuts = homeShortcuts(series);
+        addShortcut(seriesShortcuts, "Catch Up", R.drawable.ic_home_catchup,
+                () -> startActivity(new Intent(this, CatchUpActivity.class)));
+        addShortcut(seriesShortcuts, "Favoritos", R.drawable.ic_home_favorites,
+                () -> openSavedMedia(SavedMediaActivity.TAB_FAVORITES));
 
         LinearLayout footer = new LinearLayout(this);
         footer.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout footerInfo = new LinearLayout(this);
-        footerInfo.setOrientation(LinearLayout.VERTICAL);
-        String currentPlaylist = activePlaylistName();
-        footerInfo.addView(label("Lista de reprodução atual: " + currentPlaylist, 13,
-                Color.WHITE, true));
-        footerInfo.addView(label(currentPlaylist.equals("Nenhuma")
-                        ? "Adiciona a tua lista ou toca Atualizar para importar do portal"
-                        : "Lista guardada neste dispositivo", 12,
-                Color.rgb(218, 219, 225), true));
-        footer.addView(footerInfo, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout playlist = new LinearLayout(this);
+        playlist.setOrientation(LinearLayout.VERTICAL);
+        homePlaylist = label("", 13, Color.WHITE, true);
+        homePlaylist.setSingleLine(true);
+        homePlaylist.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        playlist.addView(homePlaylist);
+        homePlaylistInfo = label("", 12, Color.rgb(218, 219, 225), false);
+        playlist.addView(homePlaylistInfo);
+        footer.addView(playlist, new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout clock = new LinearLayout(this);
         clock.setOrientation(LinearLayout.VERTICAL);
-        clock.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        String currentTime = android.text.format.DateFormat.getTimeFormat(this).format(new Date());
-        String currentDate = android.text.format.DateFormat.getDateFormat(this).format(new Date());
-        clock.addView(label(currentTime, 18, Color.WHITE, true));
-        TextView date = label(currentDate, 13, Color.WHITE, false);
-        date.setGravity(Gravity.RIGHT);
-        clock.addView(date);
+        clock.setGravity(Gravity.RIGHT);
+        homeTime = label("", 18, Color.WHITE, true);
+        homeTime.setIncludeFontPadding(false);
+        clock.addView(homeTime, new LinearLayout.LayoutParams(-2, -2));
+        homeDate = label("", 12, Color.rgb(218, 219, 225), false);
+        clock.addView(homeDate, new LinearLayout.LayoutParams(-2, -2));
         footer.addView(clock);
-        page.addView(footer, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+        homePage.addView(footer, new LinearLayout.LayoutParams(-1, dp(42)));
 
-        setContentView(page);
+        setContentView(homePage);
+        updateHome();
     }
 
-    private View categoryCard(String icon, String title, int background) {
+    /** Refreshes the texts that change while the home screen stays open. */
+    private void updateHome() {
+        splashHandler.removeCallbacks(homeUpdater);
+        if (homePage == null || homePage.getParent() == null) return;
+        homeLicense.setText(AppLanguage.text(this, licenseStatusMessage()));
+        String playlist = activePlaylistName();
+        homePlaylist.setText(AppLanguage.text(this, "Lista de reprodução atual: " + playlist));
+        homePlaylistInfo.setText(AppLanguage.text(this, playlist.equals("Nenhuma")
+                ? "Adiciona a tua lista ou sincroniza com o portal"
+                : "Lista guardada neste dispositivo"));
+        String[] kinds = {IptvPlaylistLoader.COUNT_LIVE, "Filmes", "Série"};
+        String[] units = {"canais", "filmes", "séries"};
+        String[] subtitles = {"Canais e programação", "Catálogo e pesquisa", "Temporadas e episódios"};
+        for (int i = 0; i < kinds.length; i++) {
+            int count = IptvPlaylistLoader.activeCount(this, kinds[i]);
+            homeDetails[i].setText(count > 0
+                    ? String.format(Locale.ROOT, "%,d", count).replace(',', '\u00A0') + " "
+                    + AppLanguage.text(this, units[i]) : AppLanguage.text(this, subtitles[i]));
+        }
+        Date now = new Date();
+        homeTime.setText(android.text.format.DateFormat.getTimeFormat(this).format(now));
+        homeDate.setText(new java.text.SimpleDateFormat("dd/MM/yyyy", Locale.ROOT).format(now));
+        splashHandler.postDelayed(homeUpdater, 10_000);
+    }
+
+    private void addToolbarButton(LinearLayout header, String title, Runnable action) {
+        TextView button = label(title, 11, Color.WHITE, true);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(12), 0, dp(12), 0);
+        button.setSingleLine(true);
+        onHomeAction(button, action, focused -> button.setBackground(new GlowDrawable(
+                focused ? Color.rgb(64, 67, 82) : Color.argb(204, 47, 49, 62),
+                focused ? Color.rgb(64, 67, 82) : Color.argb(204, 47, 49, 62), dp(19))
+                .border(focused ? HOME_FOCUS : HOME_BORDER, focused ? dp(2) : hairline())));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, dp(38));
+        params.leftMargin = dp(7);
+        header.addView(button, params);
+    }
+
+    private LinearLayout homeColumn(LinearLayout grid) {
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setClipChildren(false);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
+        if (grid.getChildCount() > 0) params.leftMargin = dp(12);
+        grid.addView(column, params);
+        return column;
+    }
+
+    private LinearLayout homeShortcuts(LinearLayout column) {
+        LinearLayout row = new LinearLayout(this);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(50));
+        params.topMargin = dp(12);
+        column.addView(row, params);
+        return row;
+    }
+
+    private View homeCard(int index, String title, int icon, int tone, Runnable action) {
+        boolean large = index == 0;
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER);
-        card.setBackground(rounded(background, dp(12)));
-        card.setFocusable(true);
-        card.setClickable(true);
-        TextView image = label(icon, 42, Color.WHITE, true);
-        image.setGravity(Gravity.CENTER);
-        card.addView(image);
-        TextView caption = label(title, 17, Color.WHITE, true);
-        caption.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams captionParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        captionParams.topMargin = dp(7);
-        card.addView(caption, captionParams);
-        card.setOnClickListener(v -> {
-            if ("TV ao vivo".equals(title)) {
-                startActivity(new Intent(MainActivity.this, LiveTvActivity.class));
-            } else if ("Filmes".equals(title) || "Série".equals(title)) {
-                Intent intent = new Intent(MainActivity.this, VideoLibraryActivity.class);
-                intent.putExtra(VideoLibraryActivity.EXTRA_KIND, title);
-                startActivity(intent);
-            } else {
-                showSectionMessage(title);
-            }
+        card.setClipChildren(false);
+        card.setElevation(dp(6));
+        GlowDrawable background = new GlowDrawable(Color.rgb(31, 33, 66), HOME_CARD, dp(16))
+                .glow(0.5f, 0f, 0.6375f, 0.525f, (tone & 0x00FFFFFF) | (87 << 24));
+        card.setBackground(background);
+        onHomeAction(card, action, focused -> {
+            background.border(focused ? tone : GlowDrawable.mix(tone, 0.28f, Color.rgb(40, 43, 60)),
+                    focused ? dp(2) : hairline());
+            card.setTranslationY(focused ? -dp(3) : 0);
         });
+
+        ImageView image = new ImageView(this);
+        int size = dp(large ? 108 : 84);
+        int padding = Math.round(size * 0.23f);
+        image.setImageResource(icon);
+        image.setPadding(padding, padding, padding, padding);
+        GradientDrawable tile = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{tone, GlowDrawable.mix(tone, 0.55f, HOME_CARD)});
+        tile.setCornerRadius(dp(large ? 30 : 24));
+        image.setBackground(tile);
+        image.setElevation(dp(6));
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            image.setOutlineSpotShadowColor(tone);
+            image.setOutlineAmbientShadowColor(tone);
+        }
+        card.addView(image, new LinearLayout.LayoutParams(size, size));
+        TextView caption = label(title, large ? 24 : 20, Color.WHITE, true);
+        LinearLayout.LayoutParams captionParams = new LinearLayout.LayoutParams(-2, -2);
+        captionParams.topMargin = dp(12);
+        card.addView(caption, captionParams);
+        homeDetails[index] = label("", 12, Color.rgb(197, 200, 214), false);
+        card.addView(homeDetails[index], new LinearLayout.LayoutParams(-2, -2));
         return card;
     }
 
-    private View shortcutButton(String icon, String title, int background) {
+    private void addShortcut(LinearLayout row, String title, int icon, Runnable action) {
         LinearLayout button = new LinearLayout(this);
-        button.setGravity(Gravity.CENTER);
-        button.setBackground(rounded(background, dp(10)));
-        button.setFocusable(true);
-        button.setClickable(true);
-        TextView symbol = label(icon, 22, Color.WHITE, true);
-        button.addView(symbol);
+        button.setGravity(Gravity.CENTER_VERTICAL);
+        button.setPadding(dp(14), 0, dp(14), 0);
+        onHomeAction(button, action, focused -> button.setBackground(new GlowDrawable(
+                focused ? Color.rgb(68, 89, 130) : Color.rgb(58, 75, 110),
+                focused ? Color.rgb(52, 68, 101) : Color.rgb(44, 58, 86), dp(12))
+                .border(focused ? HOME_FOCUS : HOME_BORDER, focused ? dp(2) : hairline())));
+        ImageView image = new ImageView(this);
+        image.setImageResource(icon);
+        button.addView(image, new LinearLayout.LayoutParams(dp(20), dp(20)));
         TextView caption = label(title, 13, Color.WHITE, true);
         caption.setSingleLine(true);
         caption.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams captionParams = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1);
-        captionParams.leftMargin = dp(7);
+        LinearLayout.LayoutParams captionParams = new LinearLayout.LayoutParams(0, -2, 1);
+        captionParams.leftMargin = dp(9);
         button.addView(caption, captionParams);
-        button.setPadding(dp(10), 0, dp(8), 0);
-        button.setOnClickListener(v -> showSectionMessage(title));
-        return button;
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
+        if (row.getChildCount() > 0) params.leftMargin = dp(12);
+        row.addView(button, params);
+    }
+
+    private interface FocusStyle { void apply(boolean focused); }
+
+    /** Highlights the view both under a finger and when a TV remote moves to it. */
+    private void onHomeAction(View view, Runnable action, FocusStyle style) {
+        view.setFocusable(true);
+        view.setClickable(true);
+        view.setOnClickListener(v -> action.run());
+        view.setOnFocusChangeListener((v, focused) -> style.apply(focused));
+        view.setOnTouchListener((v, event) -> {
+            int type = event.getActionMasked();
+            if (type == android.view.MotionEvent.ACTION_DOWN) style.apply(true);
+            else if (type == android.view.MotionEvent.ACTION_UP
+                    || type == android.view.MotionEvent.ACTION_CANCEL) style.apply(v.isFocused());
+            return false;
+        });
+        style.apply(false);
+    }
+
+    private android.graphics.drawable.Drawable licenseBackground() {
+        android.graphics.drawable.LayerDrawable layers = new android.graphics.drawable.LayerDrawable(
+                new android.graphics.drawable.Drawable[]{
+                        rounded(licenseTrial ? Color.rgb(244, 171, 63) : ACCENT, 10),
+                        rounded(licenseTrial ? Color.rgb(75, 54, 27) : Color.rgb(23, 58, 48), 10)});
+        layers.setLayerInset(0, 0, 0, dp(40), 0);
+        layers.setLayerInset(1, dp(3), 0, 0, 0);
+        return layers;
+    }
+
+    private float hairline() {
+        return Math.max(1f, getResources().getDisplayMetrics().density * 0.75f);
+    }
+
+    private void openLibrary(String kind) {
+        startActivity(new Intent(this, VideoLibraryActivity.class)
+                .putExtra(VideoLibraryActivity.EXTRA_KIND, kind));
     }
 
     private void showSectionMessage(String section) {
@@ -1247,12 +1309,12 @@ public class MainActivity extends Activity {
                 .getString("active_id", "");
         if (activeId.isEmpty()) return;
         if (TugaServiceClient.baseUrl(this).isEmpty()) {
-            IptvPlaylistLoader.preloadActive(this, (result, error) -> { });
+            IptvPlaylistLoader.preloadActive(this, (result, error) -> updateHome());
             return;
         }
         TugaServiceClient.sync(this, (success, message) -> {
             if (success) {
-                IptvPlaylistLoader.preloadActive(this, (result, error) -> { });
+                IptvPlaylistLoader.preloadActive(this, (result, error) -> updateHome());
             } else if (message != null && message.toLowerCase(Locale.ROOT).contains("teste terminou")) {
                 new AlertDialog.Builder(this)
                         .setTitle("Período de teste terminado")
@@ -1273,13 +1335,17 @@ public class MainActivity extends Activity {
         if (licenseTrial) {
             long remaining = licenseExpiresAt - System.currentTimeMillis();
             long days = Math.max(0, (remaining + 86_400_000L - 1) / 86_400_000L);
+            if (AppLanguage.isEnglish(this)) {
+                return "Free trial: " + days + (days == 1 ? " day" : " days")
+                        + " left · then €4.99/month";
+            }
             return days == 1
                     ? "Trial gratuito: falta 1 dia · depois, 4,99 €/mês"
                     : "Trial gratuito: faltam " + days + " dias · depois, 4,99 €/mês";
         }
         return licenseExpiresAt > 0
-                ? "Licença ativa · 4,99 €/mês após o período de teste"
-                : "Licença ativa";
+                ? "Licença ativa até " + new java.text.SimpleDateFormat("dd/MM/yyyy", Locale.ROOT)
+                .format(new Date(licenseExpiresAt)) : "Licença ativa";
     }
 
     private String activePlaylistName() {
