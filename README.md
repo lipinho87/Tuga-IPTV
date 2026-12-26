@@ -46,10 +46,11 @@ Todas as versões têm de ser assinadas com a mesma chave; com outra, os utiliza
 
 A aplicação procura atualizações nas versões do GitHub com etiqueta `windows-v…`; as etiquetas `v…` são do Android.
 
-1. Aumenta `version` em `desktop/package.json` e executa `npm run dist`.
-2. Publica com `gh release create windows-v1.0.1 --latest=false --title "TugaIPTV 1.0.1 para Windows" --notes "Novidades" desktop/dist/TugaIPTV-Setup.exe desktop/dist/Tuga-IPTV-Windows-1.0.1.exe`.
+Aumenta `version` em `desktop/package.json` (e em `desktop/package-lock.json`), escreve as novidades em `NOVIDADES-WINDOWS.md` e junta as alterações a `main`. **Isso publica a versão para os utilizadores:** o GitHub Actions cria o instalador, testa a atualização a partir da versão 1.0.0 e publica. Se o número não mudar, nada é publicado.
 
-O nome `TugaIPTV-Setup.exe` não pode mudar. Usa sempre `--latest=false`: a versão "latest" tem de ser a do APK, porque é a que o Android e o portal procuram.
+Nos ramos `claude/…` o instalador é criado e testado, mas não publicado; fica 30 dias na página da execução, em Actions.
+
+O nome `TugaIPTV-Setup.exe` não pode mudar. Uma versão publicada à mão tem de usar `--latest=false`: a versão "latest" tem de ser a do APK, porque é a que o Android e o portal procuram.
 
 ## Notas
 

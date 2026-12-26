@@ -1,0 +1,105 @@
+name: Build Windows
+
+# Builds and tests the installer. On main it also publishes the version in desktop/package.json
+# when it is newer than the last windows-v… release.
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths:
+      - 'desktop/**'
+      - 'NOVIDADES-WINDOWS.md'
+      - 'tools/*windows*'
+      - '.github/workflows/build-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check for a new version
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/check-windows-release.sh
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build the installer
+        working-directory: desktop
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE) { exit 1 }
+          npm run dist -- --publish never
+
+      - name: Update the published version and open the new one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          gh release download windows-v1.0.0 --pattern TugaIPTV-Setup.exe --dir old
+          if ($LASTEXITCODE) { exit 1 }
+          tools/test-windows-installer.ps1 -OldSetup old/TugaIPTV-Setup.exe -NewSetup desktop/dist/TugaIPTV-Setup.exe -Version $env:VERSION -Screenshot ecra.png
+
+      - name: Keep the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: TugaIPTV-Windows
+          path: |
+            desktop/dist/TugaIPTV-Setup.exe
+            desktop/dist/Tuga-IPTV-Windows-*.exe
+            dist/novidades.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Keep the picture of the app
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ecra
+          path: ecra.png
+          if-no-files-found: ignore
+          retention-days: 30
+
+  publish:
+    needs: windows
+    if: needs.windows.outputs.publish == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency: windows-release
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.windows.outputs.version }}
+    steps:
+      - name: Get the installer
+        uses: actions/download-artifact@v4
+        with:
+          name: TugaIPTV-Windows
+          path: files
+
+      # "latest" has to stay with the APK: Android and the portal look for it there.
+      - name: Create Release
+        run: |
+          gh release create "windows-v$VERSION" --latest=false --target "$GITHUB_SHA" \
+            --title "TugaIPTV $VERSION para Windows" --notes-file files/dist/novidades.txt \
+            files/desktop/dist/TugaIPTV-Setup.exe "files/desktop/dist/Tuga-IPTV-Windows-$VERSION.exe"
+
+      - name: Check that the APK is still the latest release
+        run: |
+          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          [[ "$latest" =~ ^v[0-9] ]] || { echo "::error::A versão latest passou a ser $latest."; exit 1; }
