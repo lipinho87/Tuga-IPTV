@@ -4,6 +4,7 @@
 local.properties
 *.apk
 *.aab
+*.wgt
 
 # Local service data and secrets
 service/data/

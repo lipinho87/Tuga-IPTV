@@ -28,14 +28,18 @@ O nome, a versão e as permissões estão em `tizen/config.xml`.
 
 ## Empacotar e instalar
 
-Precisa do Tizen SDK com a extensão de TV e de um perfil de certificado (`PERFIL`). O emulador aceita um certificado Tizen criado no Certificate Manager; uma TV real exige um certificado Samsung, com o DUID da TV. Os certificados e as palavras-passe nunca devem ir para o Git.
+Precisa do Tizen SDK com a extensão de TV e de um perfil de certificado (`PERFIL`). Usa um certificado Samsung (Samsung Certificate Extension, com conta Samsung) que inclua o DUID do dispositivo. No emulador Tizen 10 os certificados Tizen genéricos do SDK foram recusados (`Invalid certificate chain`). Os certificados e as palavras-passe nunca devem ir para o Git.
 
 ```powershell
 tizen package -t wgt -s PERFIL -- .\tizen
+Move-Item -Force ".\tizen\Tuga IPTV.wgt" .\tizen\TugaIPTV.wgt
 sdb devices
-tizen install -n "Tuga IPTV.wgt" -t NOME_DO_DISPOSITIVO -- .\tizen
+tizen install -n TugaIPTV.wgt -t NOME_DO_DISPOSITIVO -- .\tizen
 tizen run -p TugaIPTV87.TugaIPTV -t NOME_DO_DISPOSITIVO
 ```
+
+A mudança de nome é obrigatória: a TV recusa ficheiros com espaços e o comando só diz `Failed to install Tizen application`.
+Apaga o `.wgt` anterior antes de voltar a empacotar, para não ficar dentro do novo.
 
 ## Diferenças em relação às outras versões
 
