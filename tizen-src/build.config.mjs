@@ -14,6 +14,17 @@ export const screenChanges = {
     // O AVPlay não diz o que já recebeu: ou a gravação permite saltos, ou é pedida ao servidor desde outro minuto.
     [`${seekStart}\n  const end = video.buffered.length ? video.buffered.end(video.buffered.length - 1) : 0;\n`, `${seekStart}\n`],
     ['  if (skipInCatchup() || (local > end && local - end < 60)) return; // já recebido, ou quase', '  if (skipInCatchup()) return;'],
+    ["Este computador não consegue abrir vídeos HEVC (H.265).", "Esta TV não consegue abrir vídeos HEVC (H.265)."],
+    ["Este computador não consegue abrir vídeos AV1.", "Esta TV não consegue abrir vídeos AV1."],
+    ["Este computador não conseguiu descodificar a imagem", "Esta TV não conseguiu descodificar a imagem"],
+  ],
+  'i18n.js': [
+    ["Este computador não consegue abrir vídeos HEVC (H.265).", "Esta TV não consegue abrir vídeos HEVC (H.265)."],
+    ["Este computador não consegue abrir vídeos AV1.", "Esta TV não consegue abrir vídeos AV1."],
+    ["Este computador não conseguiu descodificar a imagem", "Esta TV não conseguiu descodificar a imagem"],
+    ["This computer cannot open HEVC (H.265) videos.", "This TV cannot open HEVC (H.265) videos."],
+    ["This computer cannot open AV1 videos.", "This TV cannot open AV1 videos."],
+    ["This computer could not decode this video's picture.", "This TV could not decode this video's picture."],
   ],
   'updates.js': [['Instala o novo ficheiro .ipk', 'Instala o novo ficheiro .wgt']],
 };
