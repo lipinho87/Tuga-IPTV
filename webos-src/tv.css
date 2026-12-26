@@ -1,0 +1,25 @@
+/* ===== TV LG: junta-se ao styles.css do Windows ===== */
+html,body{overflow:hidden}
+body{height:100vh;font-size:24px}
+::-webkit-scrollbar{display:none}
+button:focus,input:focus,select:focus,.saved-row:focus{outline:4px solid var(--gold);outline-offset:3px}
+.live-row:focus,.library-card:focus,.saved-row:focus,.catchup-program:focus,.player-options button:focus,.playlist-types [data-type]:focus,.playlist-form input:focus{outline-offset:-4px}
+#detail-synopsis:focus,.live-guide-scroll:focus,.settings-content:focus,.modal-text:focus{outline:3px solid var(--gold);outline-offset:4px}
+.home-toolbar button:focus{background:#404352}
+.home-shortcut:focus{filter:brightness(1.18)}
+.side-control input:focus,.seek-row input:focus{outline:4px solid var(--gold);outline-offset:6px;border-radius:8px}
+.live-actions{padding:0 calc(4*var(--dp)) calc(4*var(--dp))}
+.live-actions,.live-preview-details{overflow:visible}
+/* Não há onde colar o texto copiado, e a app já ocupa sempre o ecrã inteiro. */
+.pair-copy-btn,#player-fullscreen{display:none}
+.live-preview-status{width:90%}
+.player-overlay.idle{cursor:auto}
+.pair-qr-placeholder{flex-direction:column;padding:16px;font-size:20px}
+.pair-qr-placeholder b{max-width:100%;margin-top:10px;color:#fff;overflow-wrap:anywhere}
+/* Chromium anterior ao 84 (webOS 5 e 6), sem "gap" em flexbox: margens próprias somadas às que o build.mjs gera. */
+html.no-flex-gap .pairing-content>*+*{margin-left:0}
+html.no-flex-gap .pair-mac-note{margin-top:30px}
+html.no-flex-gap .pair-buttons{margin-top:51px}
+html.no-flex-gap .activation>h1{margin-top:39px}
+html.no-flex-gap .activation>.activation-id{margin-top:36px}
+html.no-flex-gap .activation>input{margin-top:30px}

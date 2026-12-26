@@ -1,0 +1,13 @@
+{
+  "name": "tuga-iptv-webos",
+  "private": true,
+  "description": "Gera a aplicação LG webOS a partir dos ecrãs da versão Windows",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test tests/*.test.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
