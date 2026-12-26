@@ -10,6 +10,8 @@
   const trackLabel = (tracks, position, name) =>
     (tracks.filter(({ language }) => language === tracks[position].language).length > 1 ? `${name} ${position + 1}` : '');
 
+  const gate = TugaAvPlay.createGate(webapis.avplay, action => requestAnimationFrame(() => setTimeout(action, 0)));
+
   class TugaVideo extends HTMLElement {
     constructor() {
       super();
@@ -32,6 +34,7 @@
       this.append(this.veil, this.captions);
       this.brightness = this.level;
       this.player = TugaAvPlay.createAvPlayer(webapis.avplay, {
+        gate,
         emit: name => { this.dispatchEvent(new Event(name)); this.place(); },
         onSubtitle: (text, duration) => this.showCaption(text, duration),
         place: () => { this.lastPlace = ''; this.place(); },
@@ -150,11 +153,15 @@
       video.close();
       TugaMedia.closedAt = Date.now();
     },
+    holdClose: gate.hold,
+    // A TV já preparou o vídeo, mesmo que a página ainda não tenha recebido a resposta.
+    prepared: () => /READY|PLAYING|PAUSED/.test(webapis.avplay.getState()),
     elementFailure: video => video.failure,
   });
 
   window.addEventListener('resize', () => { if (active) active.place(); });
   document.addEventListener('visibilitychange', () => {
+    if (document.hidden) gate.flush();
     if (!active) return;
     if (document.hidden) active.player.suspend();
     else active.player.resume();

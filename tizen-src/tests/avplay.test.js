@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createAvPlayer, parseInfo, subtitleText, failureFrom } = require('../avplay.js');
+const { createAvPlayer, createGate, parseInfo, subtitleText, failureFrom } = require('../avplay.js');
 
 // AVPlay de teste: respeita os estados da documentação da Samsung e recusa ordens fora de tempo.
 function setup({ duration = 600000, tracks = [] } = {}) {
@@ -68,6 +68,25 @@ test('sends no other order to the TV during a seek and goes only to the last pos
   tv.seekDone();
   assert.deepEqual(calls, ['seek 15000', 'seek 45000', 'pause']);
   assert.equal(player.position(), 45);
+});
+
+test('closes the old video after the screen is drawn, or just before the next one opens', () => {
+  const calls = [];
+  const painted = [];
+  let current = 'PLAYING';
+  const gate = createGate({ getState: () => current, stop: () => calls.push('stop'), close: () => calls.push('close') }, action => painted.push(action));
+  gate.release();
+  assert.deepEqual(calls, []);
+  painted.shift()();
+  assert.deepEqual(calls, ['close']);
+  gate.release();
+  gate.hold(); // a passar canais: espera por quem vai abrir
+  painted.shift()();
+  assert.deepEqual(calls, ['close']);
+  current = 'IDLE';
+  gate.flush();
+  gate.flush();
+  assert.deepEqual(calls, ['close', 'stop', 'close']);
 });
 
 test('ignores the answers of a stream that was already closed', () => {

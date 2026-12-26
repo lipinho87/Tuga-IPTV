@@ -78,14 +78,25 @@ export const streamChanges = [
   // Parar e abrir o AVPlay bloqueia a página: ao passar canais depressa, só abre aquele em que se fica.
   ['  open();\n  return release;', `  release.direct = true;
   const zapping = live && Date.now() - (TugaMedia.closedAt || 0) < 1000;
-  if (zapping) timer = setTimeout(open, ZAP_DELAY_MS);
-  else open();
+  if (zapping) {
+    TugaMedia.holdClose();
+    timer = setTimeout(open, ZAP_DELAY_MS);
+  } else open();
   return release;`],
   ['const LIVE_START_MS = 20000;', 'const ZAP_DELAY_MS = 350;\nconst LIVE_START_MS = 20000;'],
   ['type: TugaMedia.mimeType(addresses[index]), live,', 'live, headers,'],
   ['window.close()', 'exitApp()'],
   // Uma gravação pode demorar a sair do servidor, como um filme.
-  ['live ? LIVE_START_MS : VOD_START_MS', 'live && !state.playback?.catchup ? LIVE_START_MS : VOD_START_MS'],
+  // O prazo só conta o tempo em que a página respondeu, e um vídeo já preparado tem outro tanto para começar.
+  ["    timer = setTimeout(() => { if (!started) failOnce({ kind: 'timeout' }); }, live ? LIVE_START_MS : VOD_START_MS);",
+    `    const limit = live && !state.playback?.catchup ? LIVE_START_MS : VOD_START_MS;
+    let waited = 0;
+    const wait = () => {
+      waited += 1000;
+      if (waited >= limit * (TugaMedia.prepared() ? 2 : 1)) failOnce({ kind: 'timeout' });
+      else timer = setTimeout(wait, 1000);
+    };
+    timer = setTimeout(wait, 1000);`],
   // Se a TV já recusou o formato, o servidor respondeu: uma pergunta sem resposta não pode trocar esse motivo.
   ["if (!started && failure.kind === 'unknown') {", "if (!started && (failure.kind === 'unknown' || failure.kind === 'codec')) {"],
   ['if (!closed) onError(TugaMedia.moreUseful(failure, reason)); });',

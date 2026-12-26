@@ -391,7 +391,38 @@
     if (/CONNECTION|NO_SUCH_FILE/.test(name)) return { kind: "network" };
     return { kind: "unknown" };
   }
-  function createAvPlayer(avplay, { emit, onSubtitle, place }) {
+  function createGate(avplay, afterPaint) {
+    let pending = false;
+    let turn = 0;
+    function flush() {
+      turn += 1;
+      if (!pending) return;
+      pending = false;
+      try {
+        if (avplay.getState() === "IDLE") avplay.stop();
+      } catch {
+      }
+      try {
+        avplay.close();
+      } catch {
+      }
+    }
+    return {
+      flush,
+      release() {
+        pending = true;
+        const own = ++turn;
+        afterPaint(() => {
+          if (own === turn) flush();
+        });
+      },
+      hold() {
+        turn += 1;
+      }
+      // outro canal vai abrir já a seguir e trata do fecho
+    };
+  }
+  function createAvPlayer(avplay, { emit, onSubtitle, place, gate = createGate(avplay, (action) => action()) }) {
     let attempt = 0;
     let source = null;
     let ready = false;
@@ -421,8 +452,7 @@
     function shutDown() {
       attempt += 1;
       clearTimeout(seekTimer);
-      attemptTo(() => avplay.stop());
-      attemptTo(() => avplay.close());
+      gate.release();
       ready = started = seeking = tracksReady = false;
       nextSeek = subtitle = audio = null;
       httpStatus = 0;
@@ -502,6 +532,7 @@
       position = from;
       nextSeek = from > 0 ? from : null;
       try {
+        gate.flush();
         avplay.open(source.url);
         avplay.setListener({
           onbufferingstart() {
@@ -612,6 +643,7 @@
       }
       const resumeAt = position;
       shutDown();
+      gate.flush();
       position = resumeAt;
       suspended = "closed";
     }
@@ -664,12 +696,12 @@
       showSubtitle
     };
   }
-  const api = { createAvPlayer, parseInfo, subtitleText, failureFrom };
+  const api = { createAvPlayer, createGate, parseInfo, subtitleText, failureFrom };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.TugaAvPlay = api;
 })(this);
 ;
-const TUGA_VERSION = "0.1.4";
+const TUGA_VERSION = "0.1.5";
 const LICENSE_PUBLIC_KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsPfgUyyad8D5fUEMQmAJFr93MEVgQqknjkNX7aEExZDW5zP/KfzuMmtXy7gwrHwlVGTpMUtO3Gr2EyuCGYgh40SuepeqI+wx7w+nQmV4j4F7CxbGHHRBQg05p5dhefkCiHJ3kZxCgKZikmYRPo3vi1bSQW6WROYR31mFH+FjUkvX3HCBCS0qYPfuodp3xyzm6cRNDK+ojWZ2fvTmtXQrkDP2AngMgHmn9auHm/oYrTpcpBjbVObR/sR9kPMdGrMqY28+8RPejQn8/aaOwr0Eb29xE+W9bYMbLxr+rzDaZfOvdBNkhJ2fGl/qm3NOx16qSHQ03c8ECcy7+SNPw06r5wIDAQAB";
 (() => {
   const SETTINGS_KEY = "tugaiptv.tizen.v1";
@@ -3663,9 +3695,14 @@ function attachStream(video, url, headers, onError, { live = true } = {}) {
       if (attempt === index) fail(reason);
     };
     release.failOnce = failOnce;
-    timer = setTimeout(() => {
-      if (!started) failOnce({ kind: "timeout" });
-    }, live && !((_a = state.playback) == null ? void 0 : _a.catchup) ? LIVE_START_MS : VOD_START_MS);
+    const limit = live && !((_a = state.playback) == null ? void 0 : _a.catchup) ? LIVE_START_MS : VOD_START_MS;
+    let waited = 0;
+    const wait = () => {
+      waited += 1e3;
+      if (waited >= limit * (TugaMedia.prepared() ? 2 : 1)) failOnce({ kind: "timeout" });
+      else timer = setTimeout(wait, 1e3);
+    };
+    timer = setTimeout(wait, 1e3);
     const engine = TugaMedia.open(video, addresses[index], { live, headers, onError: failOnce });
     release.hls = engine === "hls" ? video.tugaEngine : void 0;
     release.direct = engine === "native";
@@ -3690,8 +3727,10 @@ function attachStream(video, url, headers, onError, { live = true } = {}) {
   video.addEventListener("loadeddata", onStart);
   release.direct = true;
   const zapping = live && Date.now() - (TugaMedia.closedAt || 0) < 1e3;
-  if (zapping) timer = setTimeout(open, ZAP_DELAY_MS);
-  else open();
+  if (zapping) {
+    TugaMedia.holdClose();
+    timer = setTimeout(open, ZAP_DELAY_MS);
+  } else open();
   return release;
 }
 function showExit() {
@@ -3777,6 +3816,7 @@ if (typeof Intl.DisplayNames === "undefined") {
     }
   };
   const trackLabel = (tracks, position, name) => tracks.filter(({ language }) => language === tracks[position].language).length > 1 ? `${name} ${position + 1}` : "";
+  const gate = TugaAvPlay.createGate(webapis.avplay, (action) => requestAnimationFrame(() => setTimeout(action, 0)));
   class TugaVideo extends HTMLElement {
     constructor() {
       super();
@@ -3797,6 +3837,7 @@ if (typeof Intl.DisplayNames === "undefined") {
       this.append(this.veil, this.captions);
       this.brightness = this.level;
       this.player = TugaAvPlay.createAvPlayer(webapis.avplay, {
+        gate,
         emit: (name) => {
           this.dispatchEvent(new Event(name));
           this.place();
@@ -3956,12 +3997,16 @@ if (typeof Intl.DisplayNames === "undefined") {
       video.close();
       TugaMedia.closedAt = Date.now();
     },
+    holdClose: gate.hold,
+    // A TV já preparou o vídeo, mesmo que a página ainda não tenha recebido a resposta.
+    prepared: () => /READY|PLAYING|PAUSED/.test(webapis.avplay.getState()),
     elementFailure: (video) => video.failure
   });
   window.addEventListener("resize", () => {
     if (active) active.place();
   });
   document.addEventListener("visibilitychange", () => {
+    if (document.hidden) gate.flush();
     if (!active) return;
     if (document.hidden) active.player.suspend();
     else active.player.resume();

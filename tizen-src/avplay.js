@@ -25,8 +25,34 @@
     return { kind: 'unknown' };
   }
 
+  // Fechar um vídeo a dar pode bloquear a página durante segundos. A app deixa logo de o usar, mas a TV só o fecha
+  // depois de o ecrã novo aparecer (afterPaint) ou, o mais tardar, antes de abrir o seguinte (flush).
+  function createGate(avplay, afterPaint) {
+    let pending = false;
+    let turn = 0;
+    function flush() {
+      turn += 1;
+      if (!pending) return;
+      pending = false;
+      try {
+        // A documentação permite close() em qualquer estado, e a dar é mais rápido do que com stop() antes.
+        if (avplay.getState() === 'IDLE') avplay.stop();
+      } catch { /* fecha na mesma */ }
+      try { avplay.close(); } catch { /* já estava fechado */ }
+    }
+    return {
+      flush,
+      release() {
+        pending = true;
+        const own = ++turn;
+        afterPaint(() => { if (own === turn) flush(); });
+      },
+      hold() { turn += 1; }, // outro canal vai abrir já a seguir e trata do fecho
+    };
+  }
+
   // emit(nome): eventos com os nomes do <video>; onSubtitle(texto, duração em ms); place(): posição no ecrã.
-  function createAvPlayer(avplay, { emit, onSubtitle, place }) {
+  function createAvPlayer(avplay, { emit, onSubtitle, place, gate = createGate(avplay, action => action()) }) {
     let attempt = 0; // as respostas de uma transmissão já fechada são ignoradas
     let source = null; // { url, broadcast, userAgent, languages, onError }
     let ready = false;
@@ -52,8 +78,7 @@
     function shutDown() {
       attempt += 1;
       clearTimeout(seekTimer);
-      attemptTo(() => avplay.stop());
-      attemptTo(() => avplay.close());
+      gate.release();
       ready = started = seeking = tracksReady = false;
       nextSeek = subtitle = audio = null;
       httpStatus = 0;
@@ -140,6 +165,7 @@
       position = from;
       nextSeek = from > 0 ? from : null;
       try {
+        gate.flush();
         avplay.open(source.url);
         avplay.setListener({
           onbufferingstart() {}, onbufferingprogress() {}, onbufferingcomplete() {}, ondrmevent() {},
@@ -229,6 +255,7 @@
       if (!source.broadcast && ready && !seeking && attemptTo(() => { avplay.suspend(); return true; })) { suspended = 'paused'; return; }
       const resumeAt = position;
       shutDown();
+      gate.flush(); // a app vai ficar parada
       position = resumeAt;
       suspended = 'closed';
     }
@@ -263,7 +290,7 @@
     };
   }
 
-  const api = { createAvPlayer, parseInfo, subtitleText, failureFrom };
+  const api = { createAvPlayer, createGate, parseInfo, subtitleText, failureFrom };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TugaAvPlay = api;
 })(this);
