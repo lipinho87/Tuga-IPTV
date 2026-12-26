@@ -35,7 +35,7 @@
       if (!pending) return;
       pending = false;
       try {
-        // A documentação permite close() em qualquer estado, e a dar é mais rápido do que com stop() antes.
+        // A documentação permite close() em qualquer estado; o stop() antes só é preciso a meio da preparação.
         if (avplay.getState() === 'IDLE') avplay.stop();
       } catch { /* fecha na mesma */ }
       try { avplay.close(); } catch { /* já estava fechado */ }
