@@ -4,7 +4,7 @@ O texto de cada versão aparece aos utilizadores no aviso de atualização. Escr
 
 ## 1.1.17
 
-• Ecrã principal com novo visual, igual ao da versão Windows e das TVs LG.
+• Ecrã principal com novo visual, igual ao da versão Windows.
 • O ecrã principal mostra quantos canais, filmes e séries tem a tua lista.
 
 ## 1.1.16
