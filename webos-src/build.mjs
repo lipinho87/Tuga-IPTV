@@ -32,11 +32,12 @@ const desktopChanges = {
       "channel.headers, failure => {\n    status.textContent = playbackError('Não foi possível reproduzir este canal.', failure);"],
   ],
   'player.js': [
-    ["playback.headers, () => {\n    if (state.playback === playback) $('#player-error').textContent = PLAY_ERROR;",
+    ["playback.headers, () => {\n    if (state.playback === playback) $('#player-error').textContent = playErrorMessage(video);",
       "playback.headers, failure => {\n    if (state.playback === playback) $('#player-error').textContent = playbackError(PLAY_ERROR, failure, Boolean(playback.isLive));"],
     // O leitor nativo da TV pode parar se o <video> mudar de sítio: aí volta a abrir o canal.
     ['preview.readyState < 2 || !state.previewPlayer)', 'preview.readyState < 2 || !state.previewPlayer || state.previewPlayer.direct)'],
     ["  if (!options.length) {\n    showToast(playback.embedded", "  if (!options.length) options = nativeSubtitleOptions(playerVideo());\n  if (!options.length) {\n    showToast(playback.embedded"],
+    ['e este computador não o conseguiu abrir', 'e esta TV não o conseguiu abrir'],
     ['não é suportado no Windows', 'não é suportado nesta TV'],
     [': não suportado no Windows', ': não suportado nesta TV'],
     [': não suportada no Windows', ': não suportada nesta TV'],

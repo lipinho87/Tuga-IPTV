@@ -2,6 +2,12 @@
 
 O texto de cada versão aparece aos utilizadores no aviso de atualização. Escreve-o em linguagem simples, sem formatação.
 
+## 1.1.21
+
+• Quando um filme ou canal não abre, a app explica porquê.
+• A app avisa quando o aparelho não suporta o som de um vídeo.
+• Os vídeos 8K aparecem como 8K em vez de 4K.
+
 ## 1.1.20
 
 • Os textos e botões já não ficam cortados em telemóveis com a letra ou o ecrã aumentados.

@@ -175,6 +175,10 @@ const ENGLISH = {
   "Desativadas": "Off",
   "Faixa atualizada": "Track updated",
   "Sem som: não foi possível descodificar o áudio deste vídeo.": "No sound: this video's audio could not be decoded.",
+  "A ligação ao servidor falhou a meio do vídeo. Tenta de novo.": "The connection to the server failed during the video. Try again.",
+  "Este computador não conseguiu descodificar a imagem deste vídeo.": "This computer could not decode this video's picture.",
+  "Este computador não consegue abrir vídeos HEVC (H.265). Procura outra versão deste vídeo.": "This computer cannot open HEVC (H.265) videos. Look for another version of this video.",
+  "Este computador não consegue abrir vídeos AV1. Procura outra versão deste vídeo.": "This computer cannot open AV1 videos. Look for another version of this video.",
   "Este vídeo não disponibiliza legendas.": "This video has no subtitles.",
   "Este vídeo não disponibiliza outras faixas de áudio.": "This video has no other audio tracks.",
   "O vídeo ainda está a carregar as faixas. Tenta novamente dentro de momentos.": "The video is still loading its tracks. Try again in a moment.",
@@ -218,6 +222,8 @@ const ENGLISH_PREFIXES = Object.keys(ENGLISH).filter(key => /\s$/.test(key)).sor
 function englishText(value) {
   const loaded = /^(Carregamento parcial\. )?Carregados (\d+) canais, (\d+) filmes e (\d+) séries\.(.*)$/.exec(value);
   if (loaded) return `${loaded[1] ? 'Partially loaded. ' : ''}Loaded ${loaded[2]} channels, ${loaded[3]} movies and ${loaded[4]} series.${loaded[5]}`;
+  const huge = /^Este vídeo é 8K \((.+)\) e (este computador|esta TV) não o conseguiu abrir\./.exec(value);
+  if (huge) return `This video is 8K (${huge[1]}) and this ${huge[2] === 'esta TV' ? 'TV' : 'computer'} could not open it. Look for the 4K or Full HD version.`;
   const [, before, text, after] = /^([^\p{L}\p{N}]*)([\s\S]*?)((?:\s+⌕|\s)*)$/u.exec(value);
   if (ENGLISH[value] !== undefined) return ENGLISH[value];
   const exact = ENGLISH[text];

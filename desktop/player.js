@@ -76,8 +76,29 @@ function updatePlayerFavorite() {
 }
 
 function showPlayerQuality(video) {
-  const height = video.videoHeight;
-  $('#player-quality').textContent = !height ? 'Qualidade indisponível' : height >= 2160 ? '4K' : `${height}p`;
+  const { videoWidth: width, videoHeight: height } = video;
+  $('#player-quality').textContent = !height ? 'Qualidade indisponível' : isBeyond4K(video) ? '8K' : width >= 3800 || height >= 2160 ? '4K' : `${height}p`;
+}
+
+const isBeyond4K = ({ videoWidth, videoHeight }) => videoWidth > 4400 || videoHeight > 2400;
+
+// Porque é que o vídeo não dá, tanto quanto o leitor permite saber.
+function playErrorMessage(video) {
+  const { width: videoWidth = video.videoWidth, height: videoHeight = video.videoHeight, codec = '' } = state.playback?.embedded?.video || {};
+  if (isBeyond4K({ videoWidth, videoHeight })) return `Este vídeo é 8K (${videoWidth}×${videoHeight}) e este computador não o conseguiu abrir. Procura a versão 4K ou Full HD.`;
+  if (video.error?.code === 2) return 'A ligação ao servidor falhou a meio do vídeo. Tenta de novo.';
+  if (video.error && codec === 'MPEGH/ISO/HEVC') return 'Este computador não consegue abrir vídeos HEVC (H.265). Procura outra versão deste vídeo.';
+  if (video.error && codec === 'AV1') return 'Este computador não consegue abrir vídeos AV1. Procura outra versão deste vídeo.';
+  if (video.error?.code === 3) return 'Este computador não conseguiu descodificar a imagem deste vídeo.';
+  return PLAY_ERROR;
+}
+
+// Um vídeo pesado demais pode ficar parado no início sem dar erro.
+function watchVideoStart(playback, video) {
+  playback.startTimer = setTimeout(() => {
+    if (state.playback !== playback || video.currentTime > (playback.startAt || 0) + 0.5 || video.paused || !isBeyond4K(video)) return;
+    $('#player-error').textContent = playErrorMessage(video);
+  }, 20000);
 }
 
 // playback: { title, url, isLive, headers, item, subtitle, catchup }
@@ -85,9 +106,9 @@ function playMedia(playback) {
   stopPlayback();
   showPlayerOverlay(playback);
   const video = playerVideo();
-  video.onloadedmetadata = () => showPlayerQuality(video);
+  video.onloadedmetadata = () => { showPlayerQuality(video); clearTimeout(playback.startTimer); watchVideoStart(playback, video); };
   const release = attachStream(video, playback.url, playback.headers, () => {
-    if (state.playback === playback) $('#player-error').textContent = PLAY_ERROR;
+    if (state.playback === playback) $('#player-error').textContent = playErrorMessage(video);
   }, { live: playback.isLive || Boolean(playback.catchup) });
   playback.release = release;
   if (release.direct) watchEmbeddedTracks(playback, video);
@@ -98,6 +119,7 @@ function stopPlayback() {
   const playback = state.playback;
   clearInterval(playback?.tracksTimer);
   playback?.dolby?.stop();
+  clearTimeout(playback?.startTimer);
   playback?.release?.();
   clearSubtitles();
   state.playback = null;
@@ -230,6 +252,7 @@ function watchEmbeddedTracks(playback, video) {
     next = data.next;
     playback.embedded = data;
     playback.cues.push(...data.cues);
+    if (video.error) { if (data.video) $('#player-error').textContent = playErrorMessage(video); return; } // a razão pode chegar depois do erro
     showCues(video, data.cues, activeSubtitle()?.id);
     if (playback.dolby || !data.ready || video.readyState < 1 || video.audioTracks?.length !== 0) return;
     const dolby = data.audio.find(track => track.dolby);
@@ -241,7 +264,7 @@ function watchEmbeddedTracks(playback, video) {
   }, 500);
 }
 
-// AC-3 e E-AC-3: o som é descodificado pela app, e as faixas do próprio leitor calam-se.
+// AC-3, E-AC-3 e DTS: o som é descodificado pela app, e as faixas do próprio leitor calam-se.
 function useDolbyTrack(playback, video, id) {
   if (playback.dolby?.track === id) return;
   playback.dolby?.stop();

@@ -78,6 +78,7 @@ public class PlayerActivity extends BaseActivity {
     private long catchupStop;
     private long catchupOffset;
     private TextView errorLabel;
+    private String soundWarning = "";
     private int refusedAttempts;
     private androidx.media3.common.PlaybackException pendingRetryError;
     private final Runnable retryPlayback = () -> {
@@ -119,6 +120,7 @@ public class PlayerActivity extends BaseActivity {
         @Override public void onPlaybackStateChanged(int playbackState) {
             if (playbackState != androidx.media3.common.Player.STATE_IDLE && errorLabel != null) {
                 errorLabel.setVisibility(View.GONE);
+                showLeftOutTracks(player == null ? Tracks.EMPTY : player.getCurrentTracks());
             }
             if (playbackState == androidx.media3.common.Player.STATE_READY) refusedAttempts = 0;
             updatePlaybackTimeline();
@@ -131,6 +133,7 @@ public class PlayerActivity extends BaseActivity {
         }
         @Override public void onTracksChanged(Tracks tracks) {
             updateQualityFromTracks();
+            showLeftOutTracks(tracks);
         }
         @Override public void onVideoSizeChanged(VideoSize videoSize) {
             updateQuality(videoSize.width, videoSize.height, -1);
@@ -506,9 +509,22 @@ public class PlayerActivity extends BaseActivity {
         if (errorLabel == null) return;
         String message = catchupPrefix != null && httpStatus(error) == 404
                 ? "O servidor já não tem este programa gravado. (HTTP 404)" : serverErrorMessage(error);
-        if (message == null) message = "Não foi possível reproduzir este vídeo.";
-        errorLabel.setText(AppLanguage.text(this, message));
+        errorLabel.setText(message == null ? PlaybackProblem.describe(this, error)
+                : AppLanguage.text(this, message));
         errorLabel.setVisibility(View.VISIBLE);
+    }
+
+    private void showLeftOutTracks(Tracks tracks) {
+        Format picture = PlaybackProblem.leftOut(tracks, C.TRACK_TYPE_VIDEO);
+        if (picture != null && errorLabel != null) {
+            errorLabel.setText(PlaybackProblem.unsupported(this, picture));
+            errorLabel.setVisibility(View.VISIBLE);
+        }
+        Format sound = PlaybackProblem.leftOut(tracks, C.TRACK_TYPE_AUDIO);
+        String warning = sound == null ? "" : PlaybackProblem.unsupported(this, sound);
+        if (warning.equals(soundWarning)) return;
+        soundWarning = warning;
+        if (!warning.isEmpty()) Toast.makeText(this, warning, Toast.LENGTH_LONG).show();
     }
 
     private void loadChannelEpg() {
@@ -600,7 +616,8 @@ public class PlayerActivity extends BaseActivity {
         if (qualityLabel == null) return;
         if (height > 0) {
             videoHeight = height;
-            String label = height >= 2160 ? "4K" : height + "p";
+            String label = PlaybackProblem.isBeyond4K(width, height) ? "8K"
+                    : width >= 3800 || height >= 2160 ? "4K" : height + "p";
             qualityLabel.setText("  ·  " + label);
         } else if (bitrate > 0) {
             qualityLabel.setText("  ·  " + String.format(java.util.Locale.getDefault(),

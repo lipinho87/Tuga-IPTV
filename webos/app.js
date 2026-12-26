@@ -370,7 +370,7 @@
   probe.remove();
 })();
 ;
-const TUGA_VERSION = "0.2.3";
+const TUGA_VERSION = "0.2.4";
 const LICENSE_PUBLIC_KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsPfgUyyad8D5fUEMQmAJFr93MEVgQqknjkNX7aEExZDW5zP/KfzuMmtXy7gwrHwlVGTpMUtO3Gr2EyuCGYgh40SuepeqI+wx7w+nQmV4j4F7CxbGHHRBQg05p5dhefkCiHJ3kZxCgKZikmYRPo3vi1bSQW6WROYR31mFH+FjUkvX3HCBCS0qYPfuodp3xyzm6cRNDK+ojWZ2fvTmtXQrkDP2AngMgHmn9auHm/oYrTpcpBjbVObR/sR9kPMdGrMqY28+8RPejQn8/aaOwr0Eb29xE+W9bYMbLxr+rzDaZfOvdBNkhJ2fGl/qm3NOx16qSHQ03c8ECcy7+SNPw06r5wIDAQAB";
 (() => {
   const SETTINGS_KEY = "tugaiptv.webos.v2";
@@ -761,6 +761,10 @@ const ENGLISH = {
   "Desativadas": "Off",
   "Faixa atualizada": "Track updated",
   "Sem som: não foi possível descodificar o áudio deste vídeo.": "No sound: this video's audio could not be decoded.",
+  "A ligação ao servidor falhou a meio do vídeo. Tenta de novo.": "The connection to the server failed during the video. Try again.",
+  "Este computador não conseguiu descodificar a imagem deste vídeo.": "This computer could not decode this video's picture.",
+  "Este computador não consegue abrir vídeos HEVC (H.265). Procura outra versão deste vídeo.": "This computer cannot open HEVC (H.265) videos. Look for another version of this video.",
+  "Este computador não consegue abrir vídeos AV1. Procura outra versão deste vídeo.": "This computer cannot open AV1 videos. Look for another version of this video.",
   "Este vídeo não disponibiliza legendas.": "This video has no subtitles.",
   "Este vídeo não disponibiliza outras faixas de áudio.": "This video has no other audio tracks.",
   "O vídeo ainda está a carregar as faixas. Tenta novamente dentro de momentos.": "The video is still loading its tracks. Try again in a moment.",
@@ -827,6 +831,8 @@ const ENGLISH_PREFIXES = Object.keys(ENGLISH).filter((key) => /\s$/.test(key)).s
 function englishText(value) {
   const loaded = /^(Carregamento parcial\. )?Carregados (\d+) canais, (\d+) filmes e (\d+) séries\.(.*)$/.exec(value);
   if (loaded) return `${loaded[1] ? "Partially loaded. " : ""}Loaded ${loaded[2]} channels, ${loaded[3]} movies and ${loaded[4]} series.${loaded[5]}`;
+  const huge = /^Este vídeo é 8K \((.+)\) e (este computador|esta TV) não o conseguiu abrir\./.exec(value);
+  if (huge) return `This video is 8K (${huge[1]}) and this ${huge[2] === "esta TV" ? "TV" : "computer"} could not open it. Look for the 4K or Full HD version.`;
   const [, before, text, after] = /^([^\p{L}\p{N}]*)([\s\S]*?)((?:\s+⌕|\s)*)$/u.exec(value);
   if (ENGLISH[value] !== void 0) return ENGLISH[value];
   const exact = ENGLISH[text];
@@ -1912,14 +1918,35 @@ function updatePlayerFavorite() {
   if (item) button.textContent = isFavorite(item) ? "♥" : "♡";
 }
 function showPlayerQuality(video) {
-  const height = video.videoHeight;
-  $("#player-quality").textContent = !height ? "Qualidade indisponível" : height >= 2160 ? "4K" : `${height}p`;
+  const { videoWidth: width, videoHeight: height } = video;
+  $("#player-quality").textContent = !height ? "Qualidade indisponível" : isBeyond4K(video) ? "8K" : width >= 3800 || height >= 2160 ? "4K" : `${height}p`;
+}
+const isBeyond4K = ({ videoWidth, videoHeight }) => videoWidth > 4400 || videoHeight > 2400;
+function playErrorMessage(video) {
+  var _a, _b, _c, _d;
+  const { width: videoWidth = video.videoWidth, height: videoHeight = video.videoHeight, codec = "" } = ((_b = (_a = state.playback) == null ? void 0 : _a.embedded) == null ? void 0 : _b.video) || {};
+  if (isBeyond4K({ videoWidth, videoHeight })) return `Este vídeo é 8K (${videoWidth}×${videoHeight}) e esta TV não o conseguiu abrir. Procura a versão 4K ou Full HD.`;
+  if (((_c = video.error) == null ? void 0 : _c.code) === 2) return "A ligação ao servidor falhou a meio do vídeo. Tenta de novo.";
+  if (video.error && codec === "MPEGH/ISO/HEVC") return "Este computador não consegue abrir vídeos HEVC (H.265). Procura outra versão deste vídeo.";
+  if (video.error && codec === "AV1") return "Este computador não consegue abrir vídeos AV1. Procura outra versão deste vídeo.";
+  if (((_d = video.error) == null ? void 0 : _d.code) === 3) return "Este computador não conseguiu descodificar a imagem deste vídeo.";
+  return PLAY_ERROR;
+}
+function watchVideoStart(playback, video) {
+  playback.startTimer = setTimeout(() => {
+    if (state.playback !== playback || video.currentTime > (playback.startAt || 0) + 0.5 || video.paused || !isBeyond4K(video)) return;
+    $("#player-error").textContent = playErrorMessage(video);
+  }, 2e4);
 }
 function playMedia(playback) {
   stopPlayback();
   showPlayerOverlay(playback);
   const video = playerVideo();
-  video.onloadedmetadata = () => showPlayerQuality(video);
+  video.onloadedmetadata = () => {
+    showPlayerQuality(video);
+    clearTimeout(playback.startTimer);
+    watchVideoStart(playback, video);
+  };
   const release = attachStream(video, playback.url, playback.headers, (failure) => {
     if (state.playback === playback) $("#player-error").textContent = playbackError(PLAY_ERROR, failure, Boolean(playback.isLive));
   }, { live: playback.isLive || Boolean(playback.catchup) });
@@ -1932,6 +1959,7 @@ function stopPlayback() {
   const playback = state.playback;
   clearInterval(playback == null ? void 0 : playback.tracksTimer);
   (_a = playback == null ? void 0 : playback.dolby) == null ? void 0 : _a.stop();
+  clearTimeout(playback == null ? void 0 : playback.startTimer);
   (_b = playback == null ? void 0 : playback.release) == null ? void 0 : _b.call(playback);
   clearSubtitles();
   state.playback = null;
@@ -2063,6 +2091,10 @@ function watchEmbeddedTracks(playback, video) {
     next = data.next;
     playback.embedded = data;
     playback.cues.push(...data.cues);
+    if (video.error) {
+      if (data.video) $("#player-error").textContent = playErrorMessage(video);
+      return;
+    }
     showCues(video, data.cues, (_a = activeSubtitle()) == null ? void 0 : _a.id);
     if (playback.dolby || !data.ready || video.readyState < 1 || ((_b = video.audioTracks) == null ? void 0 : _b.length) !== 0) return;
     const dolby = data.audio.find((track) => track.dolby);

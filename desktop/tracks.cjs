@@ -6,8 +6,8 @@ const { inflateSync } = require('node:zlib');
 const MAX_HEADER = 64 * 1024 * 1024;
 const MAX_SUBTITLE_BLOCK = 256 * 1024;
 const MAX_EARLY = 8 * 1024 * 1024;
-const MAX_DOLBY = 96 * 1024 * 1024; // som Dolby guardado, para recuar sem o voltar a pedir
-const DOLBY = { AC3: 'ac3', EAC3: 'eac3', 'ac-3': 'ac3', 'ec-3': 'eac3' };
+const MAX_DOLBY = 96 * 1024 * 1024; // som Dolby ou DTS guardado, para recuar sem o voltar a pedir
+const DOLBY = { AC3: 'ac3', EAC3: 'eac3', 'ac-3': 'ac3', 'ec-3': 'eac3', DTS: 'dts', dtsc: 'dts', dtsh: 'dts', dtsl: 'dts' }; // o que a app descodifica
 const dolbyCodec = codec => DOLBY[codec.split('/')[0]] || '';
 const ID = {
   segment: 0x18538067, cluster: 0x1f43b675, info: 0x1549a966, tracks: 0x1654ae6b,
@@ -64,6 +64,10 @@ function readMkvTracks(probe, data) {
     const label = child(entry.data, 0x536e)?.toString('utf8').replace(/\0+$/, '') || '';
     const audioCodec = codec.replace(/^A_/, '');
     const dolby = type === 2 && Boolean(dolbyCodec(audioCodec));
+    if (type === 1 && !probe.video) {
+      const size = [0xb0, 0xba].map(id => uint(child(entry.data, 0xe0, id) || []));
+      probe.video = { codec: codec.replace(/^V_/, ''), width: size[0], height: size[1] };
+    }
     if (type === 2) probe.audio.push({ id: number, codec: audioCodec, language, label, dolby });
     if (type !== 17 && !dolby) continue;
     const text = /^S_TEXT\/(UTF8|ASS|SSA)$/.test(codec);
@@ -73,6 +77,7 @@ function readMkvTracks(probe, data) {
     if (text || dolby) {
       probe.wantedTracks.set(number, {
         dolby,
+        dts: dolbyCodec(audioCodec) === 'dts',
         ass: codec !== 'S_TEXT/UTF8',
         compression: compression ? uint(child(compression, 0x4254) || []) : -1,
         settings: compression ? child(compression, 0x4255) : null,
@@ -112,13 +117,16 @@ function addMkvBlock(probe, block, clusterTime, duration) {
   const start = (clusterTime + block.readInt16BE(number.length)) * probe.timeScale;
   const lacing = (block[number.length + 2] >> 1) & 3;
   const content = block.subarray(number.length + 3);
-  let data;
+  let parts;
   try {
-    data = Buffer.concat((lacing ? lacedFrames(content, lacing) : [content]).flatMap(part => {
-      if (track.compression === 0) return [inflateSync(part)];
-      return track.compression === 3 && track.settings ? [track.settings, part] : [part];
-    }));
+    parts = (lacing ? lacedFrames(content, lacing) : [content]).map(part => {
+      if (track.compression === 0) return inflateSync(part);
+      return track.compression === 3 && track.settings ? Buffer.concat([track.settings, part]) : part;
+    });
   } catch { return; }
+  // O descodificador de DTS só aceita uma trama de cada vez.
+  if (track.dts) { parts.forEach((part, i) => probe.addDolby(number.value, start + i * (track.defaultDuration || 512 / 48000), part)); return; }
+  const data = Buffer.concat(parts);
   if (track.dolby) { probe.addDolby(number.value, start, data); return; }
   let text = data.toString('utf8').replace(/\0+$/, '');
   if (track.ass) text = text.split(',').slice(8).join(',');
@@ -360,7 +368,7 @@ class Mp4Reader {
 
 class TrackProbe {
   constructor() {
-    Object.assign(this, { ready: false, audio: [], subtitles: [], cues: [], samples: [], wantedTracks: new Map(), dolby: new Map(), dolbyQueue: [], dolbySize: 0, readers: [], timeScale: 0.001, known: new Set(), mp4: null, format: '' });
+    Object.assign(this, { ready: false, video: null, audio: [], subtitles: [], cues: [], samples: [], wantedTracks: new Map(), dolby: new Map(), dolbyQueue: [], dolbySize: 0, readers: [], timeScale: 0.001, known: new Set(), mp4: null, format: '' });
   }
 
   addCue(track, start, end, raw) {
@@ -406,7 +414,8 @@ class TrackProbe {
   // Blocos seguidos a partir de `from`, e o anterior (para o descodificador arrancar bem).
   dolbyFrames(track, from, seconds) {
     const list = this.dolby.get(track) || [];
-    const first = this.dolbyIndex(list, from - 0.016);
+    // Margem de meia trama: as do Dolby duram 32 ms, as do DTS 10,7 ms.
+    const first = this.dolbyIndex(list, from - (this.dolbyCodec(track) === 'dts' ? 0.005 : 0.016));
     const frames = [];
     for (let i = first; i < list.length && list[i].time < from + (frames.length ? seconds : 1.5); i++) {
       if (frames.length && list[i].time - frames.at(-1).time > 0.3) break;
@@ -451,7 +460,7 @@ class TrackProbe {
   }
 
   read(from = 0) {
-    return { ready: this.ready, audio: this.audio, subtitles: this.subtitles, cues: this.cues.slice(from), next: this.cues.length };
+    return { ready: this.ready, video: this.video, audio: this.audio, subtitles: this.subtitles, cues: this.cues.slice(from), next: this.cues.length };
   }
 }
 
