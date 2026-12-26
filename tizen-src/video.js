@@ -145,7 +145,10 @@
       });
       return 'native';
     },
-    close: video => video.close(),
+    close(video) {
+      if (TugaMedia.probing) TugaMedia.probing.abort();
+      video.close();
+    },
     elementFailure: video => video.failure,
   });
 

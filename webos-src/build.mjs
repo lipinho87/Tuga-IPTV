@@ -75,7 +75,7 @@ async function desktopScript(name, tv) {
 const lg = {
   name: 'webos',
   version: async () => JSON.parse(await read(here, '..', 'webos', 'appinfo.json')).version,
-  screens: lgChanges, functions: {}, stream: [], remote: [], page: [],
+  screens: lgChanges, functions: {}, media: [], stream: [], remote: [], page: [],
   scripts: ['vendor/mpegts.js', 'vendor/hls.min.js'],
   csp: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: http: https:; media-src 'self' blob: http: https:; connect-src http: https:; object-src 'none'",
   bridge: async () => read(here, 'bridge.js'),
@@ -85,7 +85,7 @@ const tizen = {
   name: 'tizen',
   version: async () => /<widget[^>]*\sversion="([\d.]+)"/.exec(await read(here, '..', 'tizen', 'config.xml'))[1],
   screens: samsung.screenChanges, functions: samsung.functions,
-  stream: samsung.streamChanges, remote: samsung.remoteChanges, page: samsung.pageChanges,
+  media: samsung.mediaChanges, stream: samsung.streamChanges, remote: samsung.remoteChanges, page: samsung.pageChanges,
   scripts: ['$WEBAPIS/webapis/webapis.js'], // fornecido pela própria TV
   csp: "default-src 'self'; script-src 'self' file:; style-src 'self' 'unsafe-inline'; img-src 'self' data: http: https:; connect-src http: https:; object-src 'self'",
   async bridge() {
@@ -106,7 +106,7 @@ async function script(tv) {
   const [, publicKey] = /PUBLIC_KEY = '([^']+)'/.exec(await read(desktop, 'license.cjs'));
   const bridge = replaceOnce(await tv.bridge(), 'bridge.js', [['__VERSION__', await tv.version()], ['__LICENSE_PUBLIC_KEY__', publicKey]]);
   const files = ['media.js', 'navigation.js', 'license.js', 'compat.js'];
-  const libraries = await Promise.all(files.map(name => read(here, name)));
+  const libraries = await Promise.all(files.map(async name => replaceOnce(await read(here, name), name, name === 'media.js' ? tv.media : [])));
   const screens = await Promise.all(['i18n.js', 'renderer.js', 'player.js', 'library.js', 'playlists.js', 'updates.js'].map(name => desktopScript(name, tv)));
   // As bibliotecas usam "this" como objeto global; os ecrãs precisam de window.tuga ao carregar.
   const stream = replaceOnce(await read(here, 'stream.js'), 'stream.js', tv.stream);

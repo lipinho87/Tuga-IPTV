@@ -89,8 +89,15 @@ test('reports each failure once, with the HTTP status when the TV gives it', () 
   tv.listener.onerror('PLAYER_ERROR_CONNECTION_FAILED');
   tv.refused({ name: 'InvalidAccessError' });
   assert.deepEqual(errors, [{ kind: 'http', status: 403 }]);
-  assert.deepEqual(failureFrom('PLAYER_ERROR_NOT_SUPPORTED_FORMAT', 0, false), { kind: 'unknown' }); // pergunta ao servidor
-  assert.deepEqual(failureFrom('PLAYER_ERROR_NOT_SUPPORTED_FORMAT', 0, true), { kind: 'codec' });
+  assert.deepEqual(failureFrom('PLAYER_ERROR_CONNECTION_FAILED', 0, false), { kind: 'unknown' }); // pergunta ao servidor
+});
+
+test('keeps the refused format when the TV then also reports a failed connection', () => {
+  const { tv, errors, open } = setup();
+  open();
+  tv.listener.onerror('PLAYER_ERROR_NOT_SUPPORTED_FORMAT');
+  tv.refused({ name: 'InvalidAccessError', message: 'PLAYER_ERROR_CONNECTION_FAILED' });
+  assert.deepEqual(errors, [{ kind: 'codec' }]);
 });
 
 test('a channel that ends lost its connection; a film can be played again', () => {

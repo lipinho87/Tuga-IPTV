@@ -4,6 +4,13 @@ const seekStart = '  const local = target - playback.catchup.offset;';
 export const screenChanges = {
   'renderer.js': [
     ['<video id="live-video" playsinline></video>', '<tuga-video id="live-video"></tuga-video>'],
+    // Preparar e gravar um catálogo de dezenas de milhares de títulos bloqueia a TV: o ecrã atualiza-se entre as partes.
+    ['  window.tuga.writeCatalog(source, kind, JSON.stringify(items)).catch(() => {});',
+      '  setTimeout(() => window.tuga.writeCatalog(source, kind, JSON.stringify(items)).catch(() => {}), 1000);'],
+    ["    const names = new Map((Array.isArray(categories) ? categories : []).map(row => [String(row.category_id), row.category_name]));",
+      "    await new Promise(resolve => setTimeout(resolve, 0));\n    const names = new Map((Array.isArray(categories) ? categories : []).map(row => [String(row.category_id), row.category_name]));"],
+    ["      normalized({ ...item, category_name: names.get(String(item.category_id)) || 'Outros' }, itemKind)));\n  }\n  await saveSettings();",
+      "      normalized({ ...item, category_name: names.get(String(item.category_id)) || 'Outros' }, itemKind)));\n  }\n  await new Promise(resolve => setTimeout(resolve, 0));\n  await saveSettings();"],
   ],
   'player.js': [
     ['  preview.style.filter = main.style.filter;', '  preview.brightness = main.brightness;'],
@@ -30,6 +37,19 @@ export const screenChanges = {
 };
 
 export const functions = {
+  'library.js': {
+    // Mesmo resultado, sem criar um índice de todo o catálogo de cada vez que o ecrã é desenhado.
+    savedItems: `function savedItems(which, items) {
+  const keys = state.settings[which] || [];
+  if (!keys.length) return [];
+  const ids = new Set(keys);
+  keys.forEach(key => ids.add(String(key).slice(String(key).indexOf(':') + 1)));
+  const known = new Map();
+  for (const item of items) if (ids.has(item.id)) known.set(savedKey(item), item);
+  return keys.map(key => known.get(key)).filter(Boolean);
+}
+`,
+  },
   'player.js': {
     skipInCatchup: `function skipInCatchup() {
   const catchup = state.playback?.catchup;
@@ -57,6 +77,17 @@ export const bridgeChanges = [
 export const streamChanges = [
   ['type: TugaMedia.mimeType(addresses[index]), live,', 'live, headers,'],
   ['window.close()', 'exitApp()'],
+  // Uma gravação pode demorar a sair do servidor, como um filme.
+  ['live ? LIVE_START_MS : VOD_START_MS', 'live && !state.playback?.catchup ? LIVE_START_MS : VOD_START_MS'],
+  // Se a TV já recusou o formato, o servidor respondeu: uma pergunta sem resposta não pode trocar esse motivo.
+  ["if (!started && failure.kind === 'unknown') {", "if (!started && (failure.kind === 'unknown' || failure.kind === 'codec')) {"],
+  ['if (!closed) onError(TugaMedia.moreUseful(failure, reason)); });',
+    "if (!closed) onError(failure.kind === 'codec' && !/^(network|timeout)$/.test(reason.kind) ? reason : TugaMedia.moreUseful(failure, reason)); });"],
+];
+
+export const mediaChanges = [
+  // Para se poder interromper a pergunta ao servidor: há contas que só permitem uma ligação.
+  ['var controller = new root.AbortController();', 'var controller = api.probing = new root.AbortController();'],
 ];
 
 export const remoteChanges = [

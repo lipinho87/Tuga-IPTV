@@ -142,7 +142,7 @@
   }
   function probe(url) {
     var SIZE = 256 * 1024;
-    var controller = new root.AbortController();
+    var controller = api.probing = new root.AbortController();
     var timer = root.setTimeout(function() {
       controller.abort();
     }, 1e4);
@@ -386,8 +386,8 @@
   const subtitleText = (text) => String(text || "").replace(/<br\s*\/?>|\\n/gi, "\n").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").trim();
   function failureFrom(name, status, started) {
     if (status >= 400) return { kind: "http", status };
+    if (/NOT_SUPPORTED_F/.test(name)) return { kind: "codec" };
     if (!started) return { kind: "unknown" };
-    if (/NOT_SUPPORTED/.test(name)) return { kind: "codec" };
     if (/CONNECTION|NO_SUCH_FILE/.test(name)) return { kind: "network" };
     return { kind: "unknown" };
   }
@@ -669,7 +669,7 @@
   else root.TugaAvPlay = api;
 })(this);
 ;
-const TUGA_VERSION = "0.1.2";
+const TUGA_VERSION = "0.1.3";
 const LICENSE_PUBLIC_KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsPfgUyyad8D5fUEMQmAJFr93MEVgQqknjkNX7aEExZDW5zP/KfzuMmtXy7gwrHwlVGTpMUtO3Gr2EyuCGYgh40SuepeqI+wx7w+nQmV4j4F7CxbGHHRBQg05p5dhefkCiHJ3kZxCgKZikmYRPo3vi1bSQW6WROYR31mFH+FjUkvX3HCBCS0qYPfuodp3xyzm6cRNDK+ojWZ2fvTmtXQrkDP2AngMgHmn9auHm/oYrTpcpBjbVObR/sR9kPMdGrMqY28+8RPejQn8/aaOwr0Eb29xE+W9bYMbLxr+rzDaZfOvdBNkhJ2fGl/qm3NOx16qSHQ03c8ECcy7+SNPw06r5wIDAQAB";
 (() => {
   const SETTINGS_KEY = "tugaiptv.tizen.v1";
@@ -1692,8 +1692,8 @@ function storeCatalog(playlist, kind, items) {
 ${kind}`, { items, savedAt: Date.now() });
   const current = currentPlaylist(playlist);
   current.counts = { ...current.counts, [kind]: items.length };
-  window.tuga.writeCatalog(source, kind, JSON.stringify(items)).catch(() => {
-  });
+  setTimeout(() => window.tuga.writeCatalog(source, kind, JSON.stringify(items)).catch(() => {
+  }), 1e3);
 }
 async function fetchCatalog(playlist, kind) {
   if (playlist.type === "m3u" && !xtreamSource(playlist)) {
@@ -1707,9 +1707,11 @@ async function fetchCatalog(playlist, kind) {
   } else {
     const [categoriesAction, itemsAction, itemKind] = XTREAM_ACTIONS[kind];
     const [categories, items] = await Promise.all([xtreamAction(categoriesAction, {}, playlist), xtreamAction(itemsAction, {}, playlist, catalogRequestKey(playlist, kind))]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
     const names = new Map((Array.isArray(categories) ? categories : []).map((row) => [String(row.category_id), row.category_name]));
     storeCatalog(playlist, kind, (Array.isArray(items) ? items : []).map((item) => normalized({ ...item, category_name: names.get(String(item.category_id)) || "Outros" }, itemKind)));
   }
+  await new Promise((resolve) => setTimeout(resolve, 0));
   await saveSettings();
 }
 function catalogRequestKey(playlist, kind) {
@@ -2728,8 +2730,13 @@ async function toggleFavorite(item) {
   return added;
 }
 function savedItems(which, items) {
-  const known = new Map(items.map((item) => [savedKey(item), item]));
-  return (state.settings[which] || []).map((key) => known.get(key)).filter(Boolean);
+  const keys = state.settings[which] || [];
+  if (!keys.length) return [];
+  const ids = new Set(keys);
+  keys.forEach((key) => ids.add(String(key).slice(String(key).indexOf(":") + 1)));
+  const known = /* @__PURE__ */ new Map();
+  for (const item of items) if (ids.has(item.id)) known.set(savedKey(item), item);
+  return keys.map((key) => known.get(key)).filter(Boolean);
 }
 const LIBRARY = {
   movie: { catalog: "movies", title: "Filmes", recent: "Retomar para assistir", search: "Pesquisar filmes" },
@@ -3638,9 +3645,9 @@ function attachStream(video, url, headers, onError, { live = true } = {}) {
     if (started || ++index >= addresses.length) {
       if (!started) TugaMedia.close(video);
       onError(failure);
-      if (!started && failure.kind === "unknown") {
+      if (!started && (failure.kind === "unknown" || failure.kind === "codec")) {
         TugaMedia.probe(addresses[addresses.length - 1]).then((reason2) => {
-          if (!closed) onError(TugaMedia.moreUseful(failure, reason2));
+          if (!closed) onError(failure.kind === "codec" && !/^(network|timeout)$/.test(reason2.kind) ? reason2 : TugaMedia.moreUseful(failure, reason2));
         });
       }
       return;
@@ -3648,6 +3655,7 @@ function attachStream(video, url, headers, onError, { live = true } = {}) {
     timer = setTimeout(open, 500);
   };
   function open() {
+    var _a;
     if (closed) return;
     const attempt = index;
     const failOnce = (reason) => {
@@ -3656,7 +3664,7 @@ function attachStream(video, url, headers, onError, { live = true } = {}) {
     release.failOnce = failOnce;
     timer = setTimeout(() => {
       if (!started) failOnce({ kind: "timeout" });
-    }, live ? LIVE_START_MS : VOD_START_MS);
+    }, live && !((_a = state.playback) == null ? void 0 : _a.catchup) ? LIVE_START_MS : VOD_START_MS);
     const engine = TugaMedia.open(video, addresses[index], { live, headers, onError: failOnce });
     release.hls = engine === "hls" ? video.tugaEngine : void 0;
     release.direct = engine === "native";
@@ -3939,7 +3947,10 @@ if (typeof Intl.DisplayNames === "undefined") {
       });
       return "native";
     },
-    close: (video) => video.close(),
+    close(video) {
+      if (TugaMedia.probing) TugaMedia.probing.abort();
+      video.close();
+    },
     elementFailure: (video) => video.failure
   });
   window.addEventListener("resize", () => {

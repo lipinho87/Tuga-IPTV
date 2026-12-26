@@ -15,12 +15,12 @@
   const subtitleText = text => String(text || '').replace(/<br\s*\/?>|\\n/gi, '\n').replace(/<[^>]*>/g, '')
     .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim();
 
-  // Mesmos motivos de falha do media.js. Antes de a imagem começar o AVPlay não distingue um erro HTTP de um
-  // formato desconhecido: "unknown" faz a app perguntar ao servidor.
+  // Mesmos motivos de falha do media.js. Antes de a imagem começar o AVPlay não distingue uma ligação falhada de um
+  // erro HTTP: "unknown" faz a app perguntar ao servidor. Um formato recusado é dito pela própria TV.
   function failureFrom(name, status, started) {
     if (status >= 400) return { kind: 'http', status };
+    if (/NOT_SUPPORTED_F/.test(name)) return { kind: 'codec' };
     if (!started) return { kind: 'unknown' };
-    if (/NOT_SUPPORTED/.test(name)) return { kind: 'codec' };
     if (/CONNECTION|NO_SUCH_FILE/.test(name)) return { kind: 'network' };
     return { kind: 'unknown' };
   }
