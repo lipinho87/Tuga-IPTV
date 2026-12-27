@@ -149,7 +149,14 @@ def main():
     adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LEANBACK_LAUNCHER", "1")
 
     expect("Abre pelo ecrã inicial da TV", "TV ao vivo", seconds=90)
-    expect("A lista do portal chega", "Lista de teste", where="text")
+    key("DPAD_RIGHT", "DPAD_DOWN", "DPAD_CENTER")
+    expect("Listas importa a lista do portal", "Lista de teste", where="text")
+    time.sleep(6)  # carrega canais, filmes e séries, e volta às listas
+    expect("Depois de carregar, o foco fica na lista", "^Ativa$")
+    key("BACK")
+    expect("Voltar mantém o botão de onde se saiu", "Listas de reprodução")
+    key("DPAD_LEFT")
+    expect("Esquerda vai para TV ao vivo", "TV ao vivo")
     key("DPAD_CENTER")
     expect("TV ao vivo começa no primeiro canal", r"Canal 1\b")
     key("DPAD_DOWN", "DPAD_CENTER")

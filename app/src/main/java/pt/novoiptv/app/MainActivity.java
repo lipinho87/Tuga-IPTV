@@ -1371,6 +1371,10 @@ public class MainActivity extends BaseActivity {
                         .setTitle("Período de teste terminado")
                         .setMessage("Ativa a assinatura de 4,99 €/mês no portal para continuares a usar as listas.")
                         .setPositiveButton("Abrir portal", (dialog, which) -> {
+                            if (tv) {
+                                showPortalAddress(TugaServiceClient.baseUrl(this));
+                                return;
+                            }
                             try { startActivity(new Intent(Intent.ACTION_VIEW,
                                     Uri.parse(TugaServiceClient.baseUrl(this)))); }
                             catch (Exception ignored) { }
