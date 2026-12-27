@@ -1,0 +1,14 @@
+{
+  "name": "tugaiptv-hisense",
+  "main": "server/worker.mjs",
+  "compatibility_date": "2026-12-15",
+  // Permite chamar o portal, que é outro Worker da mesma conta.
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  // Um endereço workers.dev obriga a HTTPS, e assim a TV não abre canais HTTP: é preciso um domínio próprio em "routes".
+  "workers_dev": false,
+  "assets": { "directory": "../vidaa", "binding": "ASSETS", "run_worker_first": ["/relay"] },
+  "vars": {
+    // Chave pública do desktop/license.cjs.
+    "LICENSE_PUBLIC_KEY": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsPfgUyyad8D5fUEMQmAJFr93MEVgQqknjkNX7aEExZDW5zP/KfzuMmtXy7gwrHwlVGTpMUtO3Gr2EyuCGYgh40SuepeqI+wx7w+nQmV4j4F7CxbGHHRBQg05p5dhefkCiHJ3kZxCgKZikmYRPo3vi1bSQW6WROYR31mFH+FjUkvX3HCBCS0qYPfuodp3xyzm6cRNDK+ojWZ2fvTmtXQrkDP2AngMgHmn9auHm/oYrTpcpBjbVObR/sR9kPMdGrMqY28+8RPejQn8/aaOwr0Eb29xE+W9bYMbLxr+rzDaZfOvdBNkhJ2fGl/qm3NOx16qSHQ03c8ECcy7+SNPw06r5wIDAQAB"
+  }
+}
