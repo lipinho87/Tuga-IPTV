@@ -1,9 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createAvPlayer, createGate, parseInfo, subtitleText, failureFrom } = require('../avplay.js');
+const { chooseBitrate, createAvPlayer, createGate, parseInfo, subtitleText, failureFrom } = require('../avplay.js');
 
 // AVPlay de teste: respeita os estados da documentação da Samsung e recusa ordens fora de tempo.
-function setup({ duration = 600000, tracks = [] } = {}) {
+function setup({ duration = 600000, tracks = [], codec = 'H264', bitrates = '' } = {}) {
   const calls = [];
   const events = [];
   const errors = [];
@@ -23,8 +23,9 @@ function setup({ duration = 600000, tracks = [] } = {}) {
     play() { only('READY', 'PLAYING', 'PAUSED'); log('play'); tv.state = 'PLAYING'; },
     pause() { only('PLAYING', 'PAUSED'); log('pause'); tv.state = 'PAUSED'; },
     seekTo(ms, done) { only('IDLE', 'READY', 'PLAYING', 'PAUSED'); log('seek', ms); tv.seekDone = () => { tv.seekDone = null; done(); }; },
+    getStreamingProperty: () => bitrates,
     getDuration: () => duration,
-    getCurrentStreamInfo: () => [{ type: 'VIDEO', index: 0, extra_info: '{fourCC:"H264","Width":"1920","Height":"1080"}' }, ...tracks.filter(track => track.type === 'AUDIO').slice(0, 1)],
+    getCurrentStreamInfo: () => [{ type: 'VIDEO', index: 0, extra_info: `{fourCC:"${codec}","Width":"1920","Height":"1080"}` }, ...tracks.filter(track => track.type === 'AUDIO').slice(0, 1)],
     getTotalTrackInfo: () => tracks,
     setSelectTrack(type, index) { log('track', type, index); },
     setSilentSubtitle(silent) { log('silent', silent); },
@@ -171,6 +172,35 @@ test('leaving the app reopens a channel live and resumes a film where it was', (
   film.player.suspend();
   film.player.resume();
   assert.equal(film.tv.state, 'PAUSED');
+});
+
+test('keeps an adaptive H.265 video in one quality, and opens it as before if the TV refuses', () => {
+  const { tv, calls, errors, open } = setup({ codec: 'HEVC', bitrates: '800000|3000000|5000000|12000000' });
+  open();
+  tv.prepared();
+  assert.deepEqual(calls, ['open http://a.example/1', 'close', 'open http://a.example/1', 'ADAPTIVE_INFO BITRATES=5000000']);
+  tv.prepared();
+  assert.equal(tv.state, 'PLAYING');
+
+  const refused = setup({ codec: 'HEVC', bitrates: '800000|3000000' });
+  refused.open();
+  refused.tv.prepared();
+  refused.tv.refused({ name: 'InvalidAccessError' });
+  refused.tv.prepared();
+  assert.equal(refused.tv.state, 'PLAYING');
+  assert.deepEqual([refused.errors, errors], [[], []]);
+  assert.equal(refused.calls.filter(call => call.startsWith('ADAPTIVE_INFO')).length, 1);
+});
+
+test('opens other videos only once', () => {
+  for (const options of [{ codec: 'H264', bitrates: '800000|3000000' }, { codec: 'HEVC', bitrates: '3000000' }, { codec: 'HEVC' }]) {
+    const { tv, calls, open } = setup(options);
+    open();
+    tv.prepared();
+    assert.deepEqual(calls, ['open http://a.example/1', 'play']);
+  }
+  assert.equal(chooseBitrate('9000|2000|5000'), 5000);
+  assert.equal(chooseBitrate('9000000|8000000'), 8000000);
 });
 
 test('reads track details even when the TV sends invalid JSON', () => {

@@ -100,7 +100,11 @@ export const streamChanges = [
   // Se a TV já recusou o formato, o servidor respondeu: uma pergunta sem resposta não pode trocar esse motivo.
   ["if (!started && failure.kind === 'unknown') {", "if (!started && (failure.kind === 'unknown' || failure.kind === 'codec')) {"],
   ['if (!closed) onError(TugaMedia.moreUseful(failure, reason)); });',
-    "if (!closed) onError(failure.kind === 'codec' && !/^(network|timeout)$/.test(reason.kind) ? reason : TugaMedia.moreUseful(failure, reason)); });"],
+    "if (!closed) onError(failure.kind === 'codec' && /^(unsupported|format)$/.test(reason.kind) ? reason : TugaMedia.moreUseful(failure, reason)); });"],
+  // O segundo endereço é o mesmo canal noutro formato, que muitos servidores não têm: o seu 404 não diz nada do canal.
+  ['TugaMedia.probe(addresses[addresses.length - 1])', 'TugaMedia.probe(addresses[0])'],
+  ['    failure = TugaMedia.moreUseful(failure, reason);\n',
+    "    if (failure && reason.kind === 'http' && reason.status === 404) reason = { kind: 'unknown' };\n    failure = TugaMedia.moreUseful(failure, reason);\n"],
 ];
 
 export const mediaChanges = [

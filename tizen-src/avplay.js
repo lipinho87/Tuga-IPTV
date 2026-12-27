@@ -25,6 +25,14 @@
     return { kind: 'unknown' };
   }
 
+  // Entre as qualidades que a TV anuncia ("800000|3000000|…"), a melhor até cerca de 6 Mbps, que chega para 1080p em H.265.
+  function chooseBitrate(list) {
+    const rates = (String(list || '').match(/\d+/g) || []).map(Number).filter(rate => rate > 0).sort((a, b) => a - b);
+    if (new Set(rates).size < 2) return 0;
+    const limit = rates[rates.length - 1] < 100000 ? 6000 : 6000000; // a Samsung não documenta a unidade: kbps ou bps
+    return rates.filter(rate => rate <= limit).pop() || rates[0];
+  }
+
   // Fechar um vídeo a dar pode bloquear a página durante segundos. A app deixa logo de o usar, mas a TV só o fecha
   // depois de o ecrã novo aparecer (afterPaint) ou, o mais tardar, antes de abrir o seguinte (flush).
   function createGate(avplay, afterPaint) {
@@ -95,8 +103,32 @@
       suspended = '';
     }
 
+    // Numa TV de 2020 o leitor caiu, e a app com ele, num vídeo H.265 com várias qualidades: fica só com uma.
+    // Só se pode escolher antes de preparar, por isso estes vídeos são abertos segunda vez.
+    function pinQuality() {
+      if (source.bitrate !== undefined) return false;
+      const video = streams('VIDEO', 'getCurrentStreamInfo')[0];
+      if (!video || !/hevc|hvc1|hev1|h\.?265/i.test(video.extra_info)) return false;
+      const bitrate = chooseBitrate(attemptTo(() => avplay.getStreamingProperty('AVAILABLE_BITRATE')));
+      if (!bitrate) return false;
+      source.bitrate = bitrate;
+      reopen();
+      return true;
+    }
+
+    function reopen() {
+      const from = position;
+      shutDown();
+      start(from);
+    }
+
     function fail(name) {
       if (failure) return;
+      if (source.bitrate && !started) { // a TV não aceitou a qualidade fixa: abre como antes
+        source.bitrate = 0;
+        reopen();
+        return;
+      }
       failure = failureFrom(name, httpStatus, started);
       wantPlay = false;
       emit('pause');
@@ -196,10 +228,12 @@
           }),
         });
         attemptTo(() => avplay.setDisplayMethod('PLAYER_DISPLAY_MODE_LETTER_BOX'));
+        if (source.bitrate) attemptTo(() => avplay.setStreamingProperty('ADAPTIVE_INFO', `BITRATES=${source.bitrate}`));
         if (source.userAgent) attemptTo(() => avplay.setStreamingProperty('USER_AGENT', source.userAgent));
         place();
         avplay.prepareAsync(mine(() => {
           ready = true;
+          if (pinQuality()) return;
           readSize();
           try { if (nextSeek !== null) runSeek(); else sync(); } catch (error) { fail(error.name); return; }
           started = true;
@@ -290,7 +324,7 @@
     };
   }
 
-  const api = { createAvPlayer, createGate, parseInfo, subtitleText, failureFrom };
+  const api = { chooseBitrate, createAvPlayer, createGate, parseInfo, subtitleText, failureFrom };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TugaAvPlay = api;
 })(this);

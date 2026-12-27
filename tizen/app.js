@@ -391,6 +391,12 @@
     if (/CONNECTION|NO_SUCH_FILE/.test(name)) return { kind: "network" };
     return { kind: "unknown" };
   }
+  function chooseBitrate(list) {
+    const rates = (String(list || "").match(/\d+/g) || []).map(Number).filter((rate) => rate > 0).sort((a, b) => a - b);
+    if (new Set(rates).size < 2) return 0;
+    const limit = rates[rates.length - 1] < 1e5 ? 6e3 : 6e6;
+    return rates.filter((rate) => rate <= limit).pop() || rates[0];
+  }
   function createGate(avplay, afterPaint) {
     let pending = false;
     let turn = 0;
@@ -467,8 +473,28 @@
       position = length = 0;
       suspended = "";
     }
+    function pinQuality() {
+      if (source.bitrate !== void 0) return false;
+      const video = streams("VIDEO", "getCurrentStreamInfo")[0];
+      if (!video || !/hevc|hvc1|hev1|h\.?265/i.test(video.extra_info)) return false;
+      const bitrate = chooseBitrate(attemptTo(() => avplay.getStreamingProperty("AVAILABLE_BITRATE")));
+      if (!bitrate) return false;
+      source.bitrate = bitrate;
+      reopen();
+      return true;
+    }
+    function reopen() {
+      const from = position;
+      shutDown();
+      start(from);
+    }
     function fail(name) {
       if (failure) return;
+      if (source.bitrate && !started) {
+        source.bitrate = 0;
+        reopen();
+        return;
+      }
       failure = failureFrom(name, httpStatus, started);
       wantPlay = false;
       emit("pause");
@@ -576,10 +602,12 @@
           })
         });
         attemptTo(() => avplay.setDisplayMethod("PLAYER_DISPLAY_MODE_LETTER_BOX"));
+        if (source.bitrate) attemptTo(() => avplay.setStreamingProperty("ADAPTIVE_INFO", `BITRATES=${source.bitrate}`));
         if (source.userAgent) attemptTo(() => avplay.setStreamingProperty("USER_AGENT", source.userAgent));
         place();
         avplay.prepareAsync(mine(() => {
           ready = true;
+          if (pinQuality()) return;
           readSize();
           try {
             if (nextSeek !== null) runSeek();
@@ -696,12 +724,12 @@
       showSubtitle
     };
   }
-  const api = { createAvPlayer, createGate, parseInfo, subtitleText, failureFrom };
+  const api = { chooseBitrate, createAvPlayer, createGate, parseInfo, subtitleText, failureFrom };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.TugaAvPlay = api;
 })(this);
 ;
-const TUGA_VERSION = "0.1.5";
+const TUGA_VERSION = "0.1.6";
 const LICENSE_PUBLIC_KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsPfgUyyad8D5fUEMQmAJFr93MEVgQqknjkNX7aEExZDW5zP/KfzuMmtXy7gwrHwlVGTpMUtO3Gr2EyuCGYgh40SuepeqI+wx7w+nQmV4j4F7CxbGHHRBQg05p5dhefkCiHJ3kZxCgKZikmYRPo3vi1bSQW6WROYR31mFH+FjUkvX3HCBCS0qYPfuodp3xyzm6cRNDK+ojWZ2fvTmtXQrkDP2AngMgHmn9auHm/oYrTpcpBjbVObR/sR9kPMdGrMqY28+8RPejQn8/aaOwr0Eb29xE+W9bYMbLxr+rzDaZfOvdBNkhJ2fGl/qm3NOx16qSHQ03c8ECcy7+SNPw06r5wIDAQAB";
 (() => {
   const SETTINGS_KEY = "tugaiptv.tizen.v1";
@@ -3674,13 +3702,14 @@ function attachStream(video, url, headers, onError, { live = true } = {}) {
   const fail = (reason) => {
     if (closed) return;
     clearTimeout(timer);
+    if (failure && reason.kind === "http" && reason.status === 404) reason = { kind: "unknown" };
     failure = TugaMedia.moreUseful(failure, reason);
     if (started || ++index >= addresses.length) {
       if (!started) TugaMedia.close(video);
       onError(failure);
       if (!started && (failure.kind === "unknown" || failure.kind === "codec")) {
-        TugaMedia.probe(addresses[addresses.length - 1]).then((reason2) => {
-          if (!closed) onError(failure.kind === "codec" && !/^(network|timeout)$/.test(reason2.kind) ? reason2 : TugaMedia.moreUseful(failure, reason2));
+        TugaMedia.probe(addresses[0]).then((reason2) => {
+          if (!closed) onError(failure.kind === "codec" && /^(unsupported|format)$/.test(reason2.kind) ? reason2 : TugaMedia.moreUseful(failure, reason2));
         });
       }
       return;
