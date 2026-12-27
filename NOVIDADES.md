@@ -4,6 +4,8 @@ O texto de cada versão aparece aos utilizadores no aviso de atualização. Escr
 
 ## 1.1.23
 
+• Novo visual nas séries: as temporadas são botões e cada episódio tem um cartão com imagem e duração.
+• Toca num episódio para o veres logo.
 • O nome Tuga IPTV na intro tem agora as cores do logotipo do ecrã principal.
 
 ## 1.1.22
