@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.media.AudioManager;
@@ -88,6 +89,7 @@ public class PlayerActivity extends BaseActivity {
     private PlayerView playerView;
     private View controlsOverlay;
     private TextView playPause;
+    private View playerRoot;
     private boolean controlsVisible = true;
     /** Controls hide after this long without touches or key presses, as on the Windows player. */
     private static final long CONTROLS_HIDE_MS = 5_000L;
@@ -108,6 +110,23 @@ public class PlayerActivity extends BaseActivity {
     private TextView programmeLabel;
     private SeekBar playbackSeekBar;
     private boolean draggingPlaybackSeekBar;
+    /** How far the remote skips, as on the Windows, LG and Samsung players. */
+    private static final long SKIP_MS = 15_000L;
+    /** Recordings can only be opened at whole minutes. */
+    private static final long CATCHUP_SKIP_MS = 60_000L;
+    private static final long NO_SKIP = -1;
+    /** Position chosen with the remote; it is only opened when the viewer stops pressing. */
+    private long skipTarget = NO_SKIP;
+    private final Runnable openSkipTarget = () -> {
+        long target = skipTarget;
+        skipTarget = NO_SKIP;
+        if (player == null || target == NO_SKIP) return;
+        if (catchupPrefix != null) playCatchup(target);
+        else player.seekTo(target);
+        updatePlaybackTimeline();
+    };
+    /** Key press already handled here, whose release must not reach the buttons. */
+    private int handledKey = KeyEvent.KEYCODE_UNKNOWN;
     private final Handler playbackUiHandler = new Handler(Looper.getMainLooper());
     private final Runnable playbackUiUpdater = new Runnable() {
         @Override public void run() {
@@ -214,6 +233,7 @@ public class PlayerActivity extends BaseActivity {
 
     private void buildPlayer() {
         FrameLayout root = new FrameLayout(this);
+        playerRoot = root;
         root.setBackgroundColor(Color.BLACK);
         playerView = new PlayerView(this);
         playerView.setUseController(false);
@@ -269,7 +289,9 @@ public class PlayerActivity extends BaseActivity {
         root.addView(controlsOverlay, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         root.setOnClickListener(v -> toggleControls());
+        root.setFocusable(true);
         setContentView(root);
+        startFocus(root);
         scheduleControlsHide();
         updateQuality(player.getVideoSize().width, player.getVideoSize().height, -1);
         updateQualityFromTracks();
@@ -302,6 +324,8 @@ public class PlayerActivity extends BaseActivity {
                 ? new String[]{"Áudio", "Legendas", "Favoritos", "Ecrã inteiro"}
                 : new String[]{"Programação", "Áudio", "Legendas", "Favoritos", "Ecrã inteiro"};
         for (int i = 0; i < icons.length; i++) {
+            // A TV app always fills the screen.
+            if (tv && "Ecrã inteiro".equals(titles[i])) continue;
             TextView action = control(icons[i],
                     "CC".equals(icons[i]) || "EPG".equals(icons[i]) ? 13 : 20, false);
             String actionTitle = titles[i];
@@ -402,6 +426,14 @@ public class PlayerActivity extends BaseActivity {
                 updatePlaybackTimeline();
             }
         });
+        playbackSeekBar.setOnKeyListener((view, code, event) -> {
+            if (code != KeyEvent.KEYCODE_DPAD_LEFT
+                    && code != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                skip(code == KeyEvent.KEYCODE_DPAD_RIGHT, event.getRepeatCount());
+            }
+            return true;
+        });
         timeline.addView(playbackSeekBar, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.MATCH_PARENT, 1));
         durationLabel = label("00:00", 10, Color.WHITE, false);
@@ -429,11 +461,10 @@ public class PlayerActivity extends BaseActivity {
     private void updatePlaybackTimeline() {
         if (playbackSeekBar == null || player == null) return;
         long duration = playbackDuration();
-        boolean seekable = duration > 0 && duration != C.TIME_UNSET
-                && (catchupPrefix != null || player.isCurrentMediaItemSeekable());
+        boolean seekable = canSkip();
         playbackSeekBar.setEnabled(seekable);
         if (!draggingPlaybackSeekBar) {
-            long position = catchupOffset + Math.max(0, player.getCurrentPosition());
+            long position = skipTarget != NO_SKIP ? skipTarget : playbackPosition();
             elapsedLabel.setText(seekable ? formatTime(position) : "AO VIVO");
             durationLabel.setText(seekable ? formatTime(duration) : "LIVE");
             playbackSeekBar.setProgress(seekable
@@ -446,6 +477,116 @@ public class PlayerActivity extends BaseActivity {
             playbackModeLabel.setTextColor(live ? Color.rgb(238, 72, 72) : Color.rgb(78, 201, 145));
         }
         updateQualityFromTracks();
+    }
+
+    private boolean canSkip() {
+        long duration = playbackDuration();
+        return duration > 0 && duration != C.TIME_UNSET
+                && (catchupPrefix != null || player.isCurrentMediaItemSeekable());
+    }
+
+    private long playbackPosition() {
+        return catchupOffset + Math.max(0, player.getCurrentPosition());
+    }
+
+    /** Skips with the remote; holding the key goes faster. */
+    private void skip(boolean forward, int repeatCount) {
+        if (player == null || !canSkip()) return;
+        long step = (catchupPrefix != null ? CATCHUP_SKIP_MS : SKIP_MS) * (repeatCount > 10 ? 4 : 1);
+        long from = skipTarget != NO_SKIP ? skipTarget : playbackPosition();
+        skipTarget = Math.max(0, Math.min(from + (forward ? step : -step), playbackDuration() - 1_000L));
+        updatePlaybackTimeline();
+        playbackUiHandler.removeCallbacks(openSkipTarget);
+        playbackUiHandler.postDelayed(openSkipTarget, 600);
+    }
+
+    private void cancelSkip() {
+        playbackUiHandler.removeCallbacks(openSkipTarget);
+        skipTarget = NO_SKIP;
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        int code = event.getKeyCode();
+        if (event.getAction() == KeyEvent.ACTION_UP && code == handledKey) {
+            handledKey = KeyEvent.KEYCODE_UNKNOWN;
+            return true;
+        }
+        if (event.getAction() == KeyEvent.ACTION_DOWN
+                && remoteKey(code, event.getRepeatCount())) {
+            handledKey = code;
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    /** Same keys as the LG and Samsung players. False leaves the key to the focused button. */
+    private boolean remoteKey(int code, int repeatCount) {
+        boolean live = !channelQueue.isEmpty();
+        boolean first = repeatCount == 0;
+        switch (code) {
+            case KeyEvent.KEYCODE_CHANNEL_UP:
+            case KeyEvent.KEYCODE_PAGE_UP:
+            case KeyEvent.KEYCODE_MEDIA_NEXT:
+                if (first) changeChannel(1);
+                return true;
+            case KeyEvent.KEYCODE_CHANNEL_DOWN:
+            case KeyEvent.KEYCODE_PAGE_DOWN:
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                if (first) changeChannel(-1);
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_HEADSETHOOK:
+                if (first) togglePlayback();
+                break;
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+                if (first && !player.isPlaying()) togglePlayback();
+                break;
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                if (first && player.isPlaying()) togglePlayback();
+                break;
+            case KeyEvent.KEYCODE_MEDIA_STOP:
+                if (first) finish();
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+                skip(false, repeatCount);
+                break;
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                skip(true, repeatCount);
+                break;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                // Until a button is chosen, left and right change channel or skip.
+                if (controlsVisible && controlsOverlay.hasFocus()) return false;
+                boolean right = code == KeyEvent.KEYCODE_DPAD_RIGHT;
+                if (!live) skip(right, repeatCount);
+                else if (first) changeChannel(right ? 1 : -1);
+                break;
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                if (controlsVisible && controlsOverlay.hasFocus()) return false;
+                showControls();
+                playPause.requestFocus();
+                return true;
+            default:
+                return false;
+        }
+        showControls();
+        return true;
+    }
+
+    private void changeChannel(int direction) {
+        if (channelQueue.size() < 2) return;
+        moveChannel(direction);
+        showControls();
+    }
+
+    private void showControls() {
+        if (controlsVisible) scheduleControlsHide();
+        else toggleControls();
     }
 
     private long playbackDuration() {
@@ -644,6 +785,7 @@ public class PlayerActivity extends BaseActivity {
 
         TextView icon = control(volume ? "♪" : "☼", 20, false);
         icon.setContentDescription(volume ? "Volume" : "Brilho do ecrã");
+        icon.setFocusable(false);
         side.addView(icon, new LinearLayout.LayoutParams(dp(38), dp(34)));
 
         TextView value = label("", 10, Color.WHITE, false);
@@ -659,6 +801,22 @@ public class PlayerActivity extends BaseActivity {
         FrameLayout.LayoutParams rotatedParams = new FrameLayout.LayoutParams(sliderLength,
                 dp(34), Gravity.CENTER);
         slider.setRotation(270f);
+        slider.setKeyProgressIncrement(5);
+        slider.setOnKeyListener((view, code, event) -> {
+            boolean up = code == KeyEvent.KEYCODE_DPAD_UP;
+            boolean left = code == KeyEvent.KEYCODE_DPAD_LEFT;
+            if (!up && !left && code != KeyEvent.KEYCODE_DPAD_DOWN
+                    && code != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
+            if (up || code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                // The slider stands upright, but still expects left and right.
+                view.onKeyDown(up ? KeyEvent.KEYCODE_DPAD_RIGHT
+                        : KeyEvent.KEYCODE_DPAD_LEFT, event);
+            } else if (left != volume) {
+                playPause.requestFocus();
+            }
+            return true;
+        });
         sliderBox.addView(slider, rotatedParams);
         side.addView(sliderBox, new LinearLayout.LayoutParams(dp(42), sliderLength));
 
@@ -780,6 +938,7 @@ public class PlayerActivity extends BaseActivity {
     private void playStream(String name, String streamUrl, Map<String, String> headers) {
         if (streamUrl == null || streamUrl.trim().isEmpty()) return;
         cancelRetry();
+        cancelSkip();
         refusedAttempts = 0;
         DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true);
@@ -928,6 +1087,8 @@ public class PlayerActivity extends BaseActivity {
     private void toggleControls() {
         playbackUiHandler.removeCallbacks(hideControlsRunnable);
         controlsVisible = !controlsVisible;
+        // Keeps the focus off the buttons, which would otherwise take it on their own.
+        TvFocus.request(playerRoot);
         controlsOverlay.setVisibility(controlsVisible ? View.VISIBLE : View.GONE);
         scheduleControlsHide();
     }
@@ -1072,6 +1233,7 @@ public class PlayerActivity extends BaseActivity {
         super.onStop();
         playbackUiHandler.removeCallbacks(playbackUiUpdater);
         playbackUiHandler.removeCallbacks(hideControlsRunnable);
+        cancelSkip();
         if (pendingRetryError != null) showPlaybackError(pendingRetryError);
         cancelRetry();
         if (player != null && !handedBack) player.pause();

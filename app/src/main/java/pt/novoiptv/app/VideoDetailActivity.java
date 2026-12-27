@@ -128,6 +128,7 @@ public class VideoDetailActivity extends BaseActivity {
         favorite = UserMediaStore.isFavorite(this, media);
         UserMediaStore.addHistory(this, media);
         buildScreen();
+        startFocus(playButton);
         if (!mediaId.isEmpty()) {
             if ("Série".equals(kind)) loadSeriesEpisodes();
             else loadMovieDetails();

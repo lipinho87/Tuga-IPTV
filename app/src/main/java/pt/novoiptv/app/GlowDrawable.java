@@ -65,6 +65,8 @@ final class GlowDrawable extends Drawable {
         return this;
     }
 
+    float radius() { return radius; }
+
     static int mix(int first, float share, int second) {
         return Color.rgb(Math.round(Color.red(first) * share + Color.red(second) * (1 - share)),
                 Math.round(Color.green(first) * share + Color.green(second) * (1 - share)),
