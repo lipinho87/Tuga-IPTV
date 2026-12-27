@@ -2,6 +2,10 @@
 
 O texto de cada versão aparece aos utilizadores no aviso de atualização. Escreve-o em linguagem simples, sem formatação.
 
+## 1.1.22
+
+• Nova intro ao abrir a app, com o logotipo iluminado a vermelho, amarelo e verde.
+
 ## 1.1.21
 
 • Quando um filme ou canal não abre, a app explica porquê.
