@@ -85,7 +85,8 @@ final class AppLanguage {
         add("Carregar mais títulos  ·  ", "Load more titles  ·  ");
         add("Ainda não tens conteúdos nesta lista.", "There is no content in this playlist yet.");
         add("‹  Voltar", "‹  Back"); add("Ainda não há detalhes de conteúdo carregados.", "No content details are loaded yet.");
-        add("TEMPORADA", "SEASON"); add("EPISÓDIO", "EPISODE");
+        add("Temporada", "Season"); add("Episódio", "Episode"); add("Especiais", "Specials");
+        add("Especial", "Special"); add("Reproduzir", "Play");
         add("A carregar temporadas e episódios…", "Loading seasons and episodes…");
         add("Não foi possível carregar episódios.", "Could not load episodes.");
         add("Esta série não tem episódios disponíveis.", "This series has no episodes available.");

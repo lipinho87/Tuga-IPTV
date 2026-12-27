@@ -70,7 +70,10 @@ final class IntroView extends FrameLayout {
         content.addView(tile, new LinearLayout.LayoutParams(share(41), share(41)));
 
         SpannableString brand = new SpannableString("Tuga IPTV");
-        brand.setSpan(new ForegroundColorSpan(Color.rgb(255, 59, 63)), 5, 9,
+        // Same colours as the logo on the home screen.
+        brand.setSpan(new ForegroundColorSpan(Color.rgb(255, 75, 85)), 0, 4,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        brand.setSpan(new ForegroundColorSpan(Color.rgb(52, 229, 173)), 5, 9,
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         name = addText(content, brand, "fonts/plus-jakarta-sans-800.ttf", 14, Color.WHITE, 3);
         ((TextView) name).setLetterSpacing(-0.02f);
