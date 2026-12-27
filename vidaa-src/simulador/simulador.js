@@ -49,5 +49,24 @@ document.addEventListener('fullscreenchange', () => {
 });
 size.onchange = fit;
 addEventListener('resize', () => { if (!document.fullscreenElement) fit(); });
+
+// ----- Janela própria: num separador normal, o browser não deixa trocar a faixa de áudio -----
+const SAVED = ['tugaiptv.vidaa.v1', 'tugaiptv.vidaa.license'];
+const ownWindow = 'audioTracks' in HTMLMediaElement.prototype;
+
+async function takeState() {
+  const { playlists = [] } = JSON.parse(localStorage.getItem(SAVED[0]) || '{}') || {};
+  if (!ownWindow || playlists.length) return;
+  const state = await (await fetch('/simulador/estado')).json();
+  if (state) SAVED.forEach(key => { if (typeof state[key] === 'string') localStorage.setItem(key, state[key]); });
+}
+
+document.querySelector('#window').hidden = ownWindow;
+document.querySelector('#window button').onclick = async () => {
+  const state = Object.fromEntries(SAVED.map(key => [key, localStorage.getItem(key)]));
+  const { opened } = await (await fetch('/simulador/janela', { method: 'POST', body: JSON.stringify(state) })).json();
+  document.querySelector('#window p').textContent = opened ? 'O simulador abriu noutra janela. Podes fechar este separador.' : 'Não encontrei o Chrome nem o Edge neste PC.';
+  if (opened) { tvScreen.onload = null; tvScreen.src = 'about:blank'; }
+};
 fit();
-start();
+takeState().catch(() => {}).then(start);

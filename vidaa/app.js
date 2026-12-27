@@ -202,8 +202,8 @@
   }
   function openNative(video, url, type) {
     var source = root.document.createElement("source");
-    source.src = url;
-    if (type) source.type = type;
+    source.src = root.TugaHost.film(url);
+    if (type && video.canPlayType(type)) source.type = type;
     video.appendChild(source);
     video.load();
   }
@@ -427,7 +427,22 @@
         }
       } };
     }
-    return { simulator, fetch: tvFetch, media, hlsConfig };
+    let opened = 0;
+    const film = (address) => simulator ? `${media(address)}&faixas=${Date.now()}-${++opened}` : address;
+    async function readTracks(from) {
+      if (!simulator) return null;
+      return (await fetch(`${location.origin}/simulador/faixas?desde=${from}`)).json();
+    }
+    async function readAudio(track, from) {
+      const response = await fetch(`${location.origin}/simulador/som?faixa=${track}&desde=${from}`);
+      if (!response.ok) throw new Error("Não foi possível descodificar o som.");
+      const block = JSON.parse(response.headers.get("X-Tuga-Som"));
+      if (!block || !block.sampleRate) return block;
+      const samples = new Float32Array(await response.arrayBuffer());
+      const half = samples.length / 2;
+      return { ...block, left: samples.subarray(0, half), right: samples.subarray(half) };
+    }
+    return { simulator, fetch: tvFetch, media, film, hlsConfig, readTracks, readAudio };
   }
   const api = { createHost };
   if (typeof module !== "undefined" && module.exports) {
@@ -526,7 +541,7 @@
   else root.TugaCrypto = api;
 })(this);
 ;
-const TUGA_VERSION = "0.1.0";
+const TUGA_VERSION = "0.1.1";
 const LICENSE_PUBLIC_KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsPfgUyyad8D5fUEMQmAJFr93MEVgQqknjkNX7aEExZDW5zP/KfzuMmtXy7gwrHwlVGTpMUtO3Gr2EyuCGYgh40SuepeqI+wx7w+nQmV4j4F7CxbGHHRBQg05p5dhefkCiHJ3kZxCgKZikmYRPo3vi1bSQW6WROYR31mFH+FjUkvX3HCBCS0qYPfuodp3xyzm6cRNDK+ojWZ2fvTmtXQrkDP2AngMgHmn9auHm/oYrTpcpBjbVObR/sR9kPMdGrMqY28+8RPejQn8/aaOwr0Eb29xE+W9bYMbLxr+rzDaZfOvdBNkhJ2fGl/qm3NOx16qSHQ03c8ECcy7+SNPw06r5wIDAQAB";
 (() => {
   const SETTINGS_KEY = "tugaiptv.vidaa.v1";
@@ -665,8 +680,8 @@ ${address}`);
     },
     request,
     onDownload: (listener) => downloadListeners.push(listener),
-    readTracks: async () => null,
-    // as faixas são lidas pelo próprio leitor da TV
+    readTracks: TugaHost.readTracks,
+    readAudio: TugaHost.readAudio,
     checkUpdate,
     installUpdate: async () => ({ error: "A TV não deixa a aplicação atualizar-se sozinha. Instala o novo ficheiro .ipk a partir do computador." }),
     onUpdateProgress: () => {
@@ -2181,7 +2196,7 @@ function watchEmbeddedTracks(playback, video) {
   let next = 0;
   let reading = false;
   playback.tracksTimer = setInterval(async () => {
-    var _a, _b;
+    var _a;
     if (reading) return;
     reading = true;
     const data = await window.tuga.readTracks(next).catch(() => null);
@@ -2195,7 +2210,7 @@ function watchEmbeddedTracks(playback, video) {
       return;
     }
     showCues(video, data.cues, (_a = activeSubtitle()) == null ? void 0 : _a.id);
-    if (playback.dolby || !data.ready || video.readyState < 1 || ((_b = video.audioTracks) == null ? void 0 : _b.length) !== 0) return;
+    if (playback.dolby || !data.ready || video.readyState < 1 || (video.audioTracks ? [...video.audioTracks].some((track) => track.enabled) : video.currentTime < 1 || video.webkitAudioDecodedByteCount)) return;
     const dolby = data.audio.find((track) => track.dolby);
     if (dolby) {
       useDolbyTrack(playback, video, dolby.id);
@@ -3517,6 +3532,101 @@ function attachStream(video, url, headers, onError, { live = true } = {}) {
 }
 function showExit() {
   updateDialog("Sair", "Desejas sair da aplicação?", [["Cancelar"], ["Sair", () => window.close()]]);
+}
+;
+function startDolbyAudio(video, track, onError) {
+  const context = new AudioContext({ sampleRate: 48e3 });
+  const volume = context.createGain();
+  const sources = /* @__PURE__ */ new Set();
+  let next = null;
+  let nextAt = 0;
+  let drift = 0;
+  let request = 0;
+  let waiting = false;
+  let failures = 0;
+  const opened = performance.now();
+  volume.connect(context.destination);
+  const setVolume = () => {
+    volume.gain.value = video.muted ? 0 : video.volume;
+  };
+  const silence = () => {
+    request += 1;
+    waiting = false;
+    next = null;
+    for (const source of sources) source.stop();
+    sources.clear();
+  };
+  const latency = () => context.outputLatency || context.baseLatency || 0;
+  const timeFor = (moment) => context.currentTime + moment - video.currentTime - latency();
+  const fill = async () => {
+    if (video.paused || video.seeking || video.ended || video.readyState < 3) {
+      if (next !== null) silence();
+      return;
+    }
+    if (context.state === "suspended") context.resume();
+    if (!context.outputLatency && performance.now() - opened < 600) return;
+    if (next !== null) {
+      const measured = nextAt - timeFor(next);
+      drift += (measured - drift) * 0.1;
+      if (Math.abs(measured) > 0.15 || Math.abs(drift) > 0.04 || nextAt < context.currentTime) silence();
+    }
+    if (next === null) {
+      next = video.currentTime + 0.12;
+      nextAt = timeFor(next);
+      drift = 0;
+    }
+    if (waiting || nextAt - context.currentTime > 2.5) return;
+    waiting = true;
+    const current = ++request;
+    let block;
+    try {
+      block = await window.tuga.readAudio(track, next);
+      failures = 0;
+    } catch {
+      if (++failures === 3) onError();
+    }
+    if (current !== request) return;
+    waiting = false;
+    if (!block) return;
+    if (block.skip) {
+      next += block.skip;
+      nextAt += block.skip;
+      return;
+    }
+    nextAt += block.start - next;
+    const buffer = context.createBuffer(2, block.left.length, block.sampleRate);
+    buffer.copyToChannel(block.left, 0);
+    buffer.copyToChannel(block.right, 1);
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    const speed = Math.abs(drift) < 0.01 ? 1 : 1 + Math.max(-3e-3, Math.min(3e-3, drift * 0.1));
+    source.playbackRate.value = speed;
+    source.connect(volume);
+    source.onended = () => sources.delete(source);
+    sources.add(source);
+    const late = context.currentTime - nextAt;
+    if (late < buffer.duration) source.start(Math.max(nextAt, context.currentTime), Math.max(0, late));
+    next = block.next;
+    nextAt += buffer.duration / speed;
+    fill();
+  };
+  const events = { pause: silence, seeking: silence, waiting: silence, emptied: silence, playing: fill, seeked: fill, volumechange: setVolume };
+  for (const [name, action] of Object.entries(events)) video.addEventListener(name, action);
+  const timer = setInterval(fill, 100);
+  setVolume();
+  fill();
+  return {
+    track,
+    context,
+    volume,
+    offset: () => next === null ? null : nextAt - timeFor(next),
+    stop() {
+      clearInterval(timer);
+      for (const [name, action] of Object.entries(events)) video.removeEventListener(name, action);
+      silence();
+      context.close();
+    }
+  };
 }
 ;
 (() => {

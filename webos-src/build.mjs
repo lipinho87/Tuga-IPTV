@@ -121,7 +121,7 @@ const vidaa = {
     return replaceSection(source, '  // ----- Atualizações', '  window.tuga = {', '  const checkUpdate = async () => ({ update: null });\n\n');
   },
   before: async () => Promise.all(['host.js', 'crypto.js'].map(name => read(vidaaSource, name))),
-  after: async () => [await read(vidaaSource, 'platform.js')],
+  after: async () => [await read(desktop, 'dolby.js'), await read(vidaaSource, 'platform.js')],
   // Medidas fixas de um ecrã 1920x1080, que o platform.js ajusta como um todo.
   css: async css => css.replace(/(\d*\.?\d+)(vh|vw)\b/g, (_match, value, unit) => `${Number((value * (unit === 'vh' ? 10.8 : 19.2)).toFixed(2))}px`),
 };

@@ -83,3 +83,33 @@ test('o simulador só atende páginas dele próprio', async () => {
   assert.equal((await fetch(`${base}/relay?url=${base}/`, { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
   assert.equal(await (await fetch(`${base}/relay?url=${encodeURIComponent(`${base}/index.html`)}`)).text(), await (await fetch(`${base}/`)).text());
 });
+
+test('o simulador lê as faixas de um filme à passagem', async () => {
+  const { start } = await import('../server/simulador.mjs');
+  const server = await start(0);
+  servers.push(server);
+  const element = (id, ...content) => { const data = Buffer.concat(content.map(part => Buffer.from(part))); return Buffer.concat([Buffer.from(id, 'hex'), Buffer.from([0x80 | data.length]), data]); };
+  const track = element('ae', element('d7', [3]), element('83', [17]), element('86', 'S_TEXT/UTF8'), element('22b59c', 'por'));
+  const film = Buffer.concat([element('1a45dfa3', element('4282', 'matroska')), Buffer.from('18538067ff', 'hex'), element('1654ae6b', track), Buffer.alloc(16)]);
+  const list = await serve((_request, response) => { response.writeHead(200, { 'Content-Type': 'video/x-matroska' }).end(film); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const passed = await fetch(`${base}/relay?url=${encodeURIComponent(list)}&faixas=1`);
+  assert.deepEqual(Buffer.from(await passed.arrayBuffer()), film);
+  const { ready, subtitles } = await (await fetch(`${base}/simulador/faixas?desde=0`)).json();
+  assert.equal(ready, true);
+  assert.deepEqual(subtitles, [{ id: 3, language: 'por', label: '', supported: true }]);
+});
+
+test('as definições passam uma só vez para a janela própria', async () => {
+  const { start } = await import('../server/simulador.mjs');
+  const server = await start(0);
+  servers.push(server);
+  const base = `http://127.0.0.1:${server.address().port}/simulador`;
+  const window = headers => fetch(`${base}/janela`, { method: 'POST', body: '{"a":"b"}', headers });
+  assert.equal((await window({ Origin: 'http://outro.pt' })).status, 403);
+  assert.equal(await (await fetch(`${base}/estado`)).json(), null);
+  if (process.platform === 'win32') return; // no Windows abriria mesmo a janela
+  await window({});
+  assert.deepEqual(await (await fetch(`${base}/estado`)).json(), { a: 'b' });
+  assert.equal(await (await fetch(`${base}/estado`)).json(), null);
+});

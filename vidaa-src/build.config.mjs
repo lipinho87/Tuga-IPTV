@@ -6,6 +6,9 @@ export const screenChanges = {
   'renderer.js': samsungScreens['renderer.js'].filter(([from]) => !from.includes('<video')),
   'player.js': [
     ...samsungScreens['player.js'].filter(([from]) => from.startsWith('Este computador')),
+    // Pode haver uma faixa que o browser toca mas que o ficheiro traz desligada. Sem "audioTracks", conta o som já descodificado.
+    ['video.audioTracks?.length !== 0) return;',
+      '(video.audioTracks ? [...video.audioTracks].some(track => track.enabled) : video.currentTime < 1 || video.webkitAudioDecodedByteCount)) return;'],
     ['preview.readyState < 2 || !state.previewPlayer)', 'preview.readyState < 2 || !state.previewPlayer || state.previewPlayer.direct)'],
   ],
   'i18n.js': samsungScreens['i18n.js'],
@@ -17,6 +20,7 @@ export const bridgeChanges = [
   ['// window.tuga para a TV LG:', '// window.tuga para a TV Hisense:'],
   ["'tugaiptv.webos.v2'", "'tugaiptv.vidaa.v1'"],
   ["'tugaiptv.webos.license'", "'tugaiptv.vidaa.license'"],
+  ['readTracks: async () => null, // as faixas são lidas pelo próprio leitor da TV', 'readTracks: TugaHost.readTracks,\n    readAudio: TugaHost.readAudio,'],
   ['await fetch(address,', 'await TugaHost.fetch(address,'],
   ["  const RELEASES = 'https://api.github.com/repos/lipinho87/Tuga-IPTV/releases?per_page=100';\n", ''],
 ];
@@ -44,6 +48,8 @@ export const libraryChanges = {
       var promise = video.play();
       if (promise) promise.catch(function () { /* a falha chega pelo evento "error" */ });
 `],
+    // Com um tipo que o browser diz não conhecer (MKV, por exemplo), o vídeo nem chegava a ser pedido.
+    ['    source.src = url;\n    if (type) source.type = type;\n', '    source.src = root.TugaHost.film(url);\n    if (type && video.canPlayType(type)) source.type = type;\n'],
     ['root.fetch(url, { headers:', 'root.TugaHost.fetch(url, { limit: SIZE, headers:'],
     ['    open: open,\n', '    open: open,\n    detectSupport: detectSupport,\n'],
   ],

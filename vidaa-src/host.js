@@ -56,7 +56,25 @@
         }
       } };
     }
-    return { simulator, fetch: tvFetch, media, hlsConfig };
+    // Um filme ou série. O simulador lê as faixas do ficheiro à passagem, como a versão Windows; `faixas` identifica o vídeo aberto.
+    let opened = 0;
+    const film = address => (simulator ? `${media(address)}&faixas=${Date.now()}-${++opened}` : address);
+
+    // Na TV, as faixas são as que o leitor dela apresentar.
+    async function readTracks(from) {
+      if (!simulator) return null;
+      return (await fetch(`${location.origin}/simulador/faixas?desde=${from}`)).json();
+    }
+    async function readAudio(track, from) {
+      const response = await fetch(`${location.origin}/simulador/som?faixa=${track}&desde=${from}`);
+      if (!response.ok) throw new Error('Não foi possível descodificar o som.');
+      const block = JSON.parse(response.headers.get('X-Tuga-Som'));
+      if (!block || !block.sampleRate) return block;
+      const samples = new Float32Array(await response.arrayBuffer());
+      const half = samples.length / 2;
+      return { ...block, left: samples.subarray(0, half), right: samples.subarray(half) };
+    }
+    return { simulator, fetch: tvFetch, media, film, hlsConfig, readTracks, readAudio };
   }
 
   const api = { createHost };

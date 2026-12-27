@@ -15,9 +15,13 @@ cd vidaa-src
 npm run simulador
 ```
 
+Abre numa janela própria do Chrome ou do Edge, com perfil separado, porque num separador normal não dá para trocar a faixa de áudio. Se já tens uma lista configurada num separador, o botão "Abrir em janela própria" leva-a para lá.
+
+O som Dolby e DTS e as legendas dentro dos filmes são lidos com o código da versão Windows. Para o som Dolby e DTS, executa antes `npm install` na pasta `desktop`.
+
 O simulador usa o portal verdadeiro: na primeira abertura regista um dispositivo novo, com o seu período de teste.
 
-Serve para confirmar ecrãs, comando, listas, licença e a lógica do leitor. **Não prova que um canal abre na TV**, porque o vídeo é descodificado pelo browser do PC. Também não mostra a velocidade nem o teclado no ecrã da TV.
+Serve para confirmar ecrãs, comando, listas, licença e a lógica do leitor. **Não prova que um canal abre na TV**, porque o vídeo, o som e as legendas são abertos pelo PC. Também não mostra a velocidade nem o teclado no ecrã da TV.
 
 ## Gerar e testar
 
@@ -59,6 +63,7 @@ O `/relay` só responde a dispositivos com licença ativa e não transmite víde
 ## Por confirmar numa TV real
 
 - Que canais abrem. A app pede primeiro `.m3u8`, o formato indicado no guia da VIDAA, e só depois `.ts`.
+- Som, faixas de áudio e legendas dos filmes. A app mostra os que o leitor da TV lhe apresentar; se a TV não os apresentar, os menus ficam vazios, mesmo que funcionem no simulador.
 - Códigos das teclas, sobretudo CH+/CH−, e o teclado no ecrã. O Voltar da VIDAA tem o mesmo código do Backspace: com texto numa caixa, apaga uma letra; com a caixa vazia, sai dela.
 - Se os fornecedores das listas aceitam pedidos vindos da Cloudflare.
 
