@@ -34,6 +34,8 @@ npm.cmd start
 
 - Android: abre a pasta do projeto no Android Studio para compilar.
 - Windows: na pasta `desktop`, executa `npm install` e `npm start` para abrir a aplicação; `npm run dist` cria em `desktop/dist` o instalador (`TugaIPTV-Setup.exe`) e o executável portátil. O primeiro arranque pede a associação do dispositivo ao portal.
+- TV LG: ver [webos/README.md](webos/README.md).
+- TV Samsung: ver [tizen-src/README.md](tizen-src/README.md).
 
 ## Publicar uma versão Android
 
