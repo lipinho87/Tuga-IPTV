@@ -12,6 +12,8 @@ final class AppLanguage {
     private static final Map<String, String> ENGLISH = new HashMap<>();
 
     static {
+        add("Televisão ao vivo, filmes e séries", "Live TV, movies and series");
+        add("A preparar o dispositivo", "Getting your device ready");
         add("Definições", "Settings"); add("Listas de reprodução", "Playlists");
         add("Conta e dispositivo", "Account and device"); add("Atualizar agora", "Update now");
         add("Formato de transmissão", "Stream format"); add("TV ao vivo", "Live TV");

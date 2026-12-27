@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
@@ -67,7 +68,8 @@ public class MainActivity extends BaseActivity {
     private final TextView[] homeDetails = new TextView[3];
     private final Runnable homeUpdater = this::updateHome;
     private final Handler splashHandler = new Handler(Looper.getMainLooper());
-    private final Runnable showPairingAfterSplash = this::checkDeviceLicense;
+    private final Runnable checkUpdatesAfterIntro = () -> checkForUpdates(false);
+    private long introEndsAt;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -85,10 +87,8 @@ public class MainActivity extends BaseActivity {
                 / getResources().getDisplayMetrics().density;
         uiScale = Math.max(0.65f, Math.min(1f, heightDp / 480f));
         showSplashScreen();
-        splashHandler.postDelayed(() -> {
-            showPairingAfterSplash.run();
-            checkForUpdates(false);
-        }, 3000);
+        checkDeviceLicense();
+        splashHandler.postDelayed(checkUpdatesAfterIntro, IntroView.DURATION_MS);
     }
 
     private LinearLayout brandLockup(int textSize, int iconSize) {
@@ -119,27 +119,13 @@ public class MainActivity extends BaseActivity {
     }
 
     private void showSplashScreen() {
-        LinearLayout splash = new LinearLayout(this);
-        splash.setOrientation(LinearLayout.VERTICAL);
-        splash.setGravity(Gravity.CENTER);
-        splash.setBackgroundColor(BG);
-
-        splash.addView(brandLockup(44, 112), new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(124)));
-
-        android.widget.ProgressBar progress = new android.widget.ProgressBar(this);
-        progress.setIndeterminate(true);
-        progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ACCENT));
-        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(dp(32), dp(32));
-        progressParams.topMargin = dp(26);
-        splash.addView(progress, progressParams);
-
-        setContentView(splash);
+        introEndsAt = SystemClock.uptimeMillis() + IntroView.DURATION_MS;
+        setContentView(new IntroView(this));
     }
 
     @Override
     protected void onDestroy() {
-        splashHandler.removeCallbacks(showPairingAfterSplash);
+        splashHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
 
@@ -302,8 +288,7 @@ public class MainActivity extends BaseActivity {
     }
 
     private void checkDeviceLicense() {
-        showSplashScreen();
-        DeviceLicenseClient.check(this, (status, expiresAt, trial, offline, error) -> {
+        DeviceLicenseClient.check(this, (status, expiresAt, trial, offline, error) -> afterIntro(() -> {
             if (isFinishing()) return;
             if ("active".equals(status)) {
                 licenseTrial = trial;
@@ -316,7 +301,12 @@ public class MainActivity extends BaseActivity {
             } else {
                 showActivationScreen(error == null ? "" : error);
             }
-        });
+        }));
+    }
+
+    /** The licence is checked during the intro, which still plays to the end. */
+    private void afterIntro(Runnable next) {
+        splashHandler.postDelayed(next, Math.max(0, introEndsAt - SystemClock.uptimeMillis()));
     }
 
     private void showActivationScreen(String initialMessage) {
@@ -445,7 +435,11 @@ public class MainActivity extends BaseActivity {
                 }
             });
         });
-        retry.setOnClickListener(v -> checkDeviceLicense());
+        retry.setOnClickListener(v -> {
+            showSplashScreen();
+            introEndsAt = 0; // Trying again shows the answer as soon as it arrives.
+            checkDeviceLicense();
+        });
         setContentView(page);
         activate.requestFocus();
         // Registers the MAC on the portal, so that it can be used there to subscribe, and then
