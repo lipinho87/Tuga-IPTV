@@ -6,18 +6,21 @@ A app da TV usa os ecrãs da versão Windows (`desktop/`), tal como as da LG e d
 
 ## Simulador para o PC
 
-Não encontrámos um simulador oficial da VIDAA, por isso este abre a app no browser com um comando ao lado. Precisa do [Node.js](https://nodejs.org) 20 ou superior, sem instalar mais nada.
+Não encontrámos um simulador oficial da VIDAA, por isso este abre a app no browser com um comando ao lado. Precisa do [Node.js](https://nodejs.org) 20 ou superior.
 
-No Windows, abre `Simulador-Hisense.cmd` com dois cliques. Em alternativa:
+No Windows, abre `Simulador-Hisense.cmd` com dois cliques; na primeira vez, instala os descodificadores de som. Em alternativa:
 
 ```powershell
-cd vidaa-src
+cd desktop
+npm install
+cd ..\vidaa-src
+npm install
 npm run simulador
 ```
 
 Abre numa janela própria do Chrome ou do Edge, com perfil separado, porque num separador normal não dá para trocar a faixa de áudio. Se já tens uma lista configurada num separador, o botão "Abrir em janela própria" leva-a para lá.
 
-O som Dolby e DTS e as legendas dentro dos filmes são lidos com o código da versão Windows. Para o som Dolby e DTS, executa antes `npm install` na pasta `desktop`.
+O som Dolby e DTS e as legendas dentro dos filmes são lidos com o código da versão Windows. Nos canais e no Catch Up, o simulador descodifica também o som MPEG e Dolby, que o browser do PC não toca.
 
 O simulador usa o portal verdadeiro: na primeira abertura regista um dispositivo novo, com o seu período de teste.
 
@@ -40,6 +43,7 @@ npm test
 | `services.js`, `platform.js` | Identificador da TV e ajuste a ecrãs de 1280x720 |
 | `server/relay.mjs` | Pedidos que a TV não pode fazer diretamente (`/relay`) |
 | `server/simulador.mjs`, `simulador/` | Simulador |
+| `server/transport.mjs` | Som dos canais e do Catch Up no simulador |
 | `server/worker.mjs`, `wrangler.jsonc` | Publicação na Cloudflare |
 
 A versão está em `package.json`.

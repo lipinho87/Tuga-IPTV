@@ -93,7 +93,8 @@
     engine.attachMedia(video);
   }
   function openTransport(video, url, live, onError) {
-    var engine = root.mpegts.createPlayer({ type: "mpegts", url: root.TugaHost.media(url), isLive: live }, {
+    var transport = root.TugaHost.transport(url);
+    var engine = root.mpegts.createPlayer({ type: "mpegts", url: transport.url, isLive: live }, {
       enableWorker: false,
       lazyLoad: !live,
       autoCleanupSourceBuffer: true
@@ -114,6 +115,24 @@
     });
     engine.attachMediaElement(video);
     engine.load();
+    transport.attach(engine, {
+      // Tempo do ficheiro que o mpegts.js mostra como zero, em segundos.
+      base: function() {
+        try {
+          var start = engine._player_engine._transmuxer._controller._remuxer.getTimestampBase();
+          return start === void 0 ? void 0 : start / 1e3;
+        } catch (error) {
+          return void 0;
+        }
+      },
+      active: function() {
+        return video.tugaEngine === engine;
+      },
+      start: function(track) {
+        return startDolbyAudio(video, track, function() {
+        });
+      }
+    });
   }
   function identifyVideo(bytes) {
     var text = "";
@@ -434,15 +453,43 @@
       return (await fetch(`${location.origin}/simulador/faixas?desde=${from}`)).json();
     }
     async function readAudio(track, from) {
-      const response = await fetch(`${location.origin}/simulador/som?faixa=${track}&desde=${from}`);
+      const { channel = "", base = 0 } = track;
+      const response = await fetch(`${location.origin}/simulador/som?faixa=${channel ? 1 : track}&canal=${channel}&desde=${from + base}`);
       if (!response.ok) throw new Error("Não foi possível descodificar o som.");
       const block = JSON.parse(response.headers.get("X-Tuga-Som"));
       if (!block || !block.sampleRate) return block;
+      block.start -= base;
+      block.next -= base;
       const samples = new Float32Array(await response.arrayBuffer());
       const half = samples.length / 2;
       return { ...block, left: samples.subarray(0, half), right: samples.subarray(half) };
     }
-    return { simulator, fetch: tvFetch, media, film, hlsConfig, readTracks, readAudio };
+    function transport(address) {
+      if (!simulator) return { url: address, attach() {
+      } };
+      const channel = `${Date.now()}-${++opened}`;
+      return {
+        url: `${media(address)}&canal=${channel}`,
+        // `player.start(track)` começa a tocar e devolve { stop }.
+        attach(engine, player) {
+          let sound = null;
+          const timer = setInterval(async () => {
+            const answer = await fetch(`${location.origin}/simulador/canal?canal=${channel}`).then((response) => response.json()).catch(() => null);
+            const base = player.base();
+            if (!answer || !answer.ready || base === void 0 || !player.active()) return;
+            clearInterval(timer);
+            if (answer.codec) sound = player.start({ channel, base });
+          }, 250);
+          const destroy = engine.destroy.bind(engine);
+          engine.destroy = () => {
+            clearInterval(timer);
+            if (sound) sound.stop();
+            destroy();
+          };
+        }
+      };
+    }
+    return { simulator, transport, fetch: tvFetch, media, film, hlsConfig, readTracks, readAudio };
   }
   const api = { createHost };
   if (typeof module !== "undefined" && module.exports) {
@@ -541,7 +588,7 @@
   else root.TugaCrypto = api;
 })(this);
 ;
-const TUGA_VERSION = "0.1.1";
+const TUGA_VERSION = "0.1.2";
 const LICENSE_PUBLIC_KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsPfgUyyad8D5fUEMQmAJFr93MEVgQqknjkNX7aEExZDW5zP/KfzuMmtXy7gwrHwlVGTpMUtO3Gr2EyuCGYgh40SuepeqI+wx7w+nQmV4j4F7CxbGHHRBQg05p5dhefkCiHJ3kZxCgKZikmYRPo3vi1bSQW6WROYR31mFH+FjUkvX3HCBCS0qYPfuodp3xyzm6cRNDK+ojWZ2fvTmtXQrkDP2AngMgHmn9auHm/oYrTpcpBjbVObR/sR9kPMdGrMqY28+8RPejQn8/aaOwr0Eb29xE+W9bYMbLxr+rzDaZfOvdBNkhJ2fGl/qm3NOx16qSHQ03c8ECcy7+SNPw06r5wIDAQAB";
 (() => {
   const SETTINGS_KEY = "tugaiptv.vidaa.v1";
@@ -3482,6 +3529,7 @@ function attachStream(video, url, headers, onError, { live = true } = {}) {
   const fail = (reason) => {
     if (closed) return;
     clearTimeout(timer);
+    if (failure && reason.kind === "http" && reason.status === 404) reason = { kind: "unknown" };
     failure = TugaMedia.moreUseful(failure, reason);
     if (started || ++index >= addresses.length) {
       if (!started) TugaMedia.close(video);

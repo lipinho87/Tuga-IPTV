@@ -1,5 +1,5 @@
 // O que muda em relação à app LG. Cada par é [texto que tem de existir uma vez, texto novo].
-import { screenChanges as samsungScreens, functions as samsungFunctions } from '../tizen-src/build.config.mjs';
+import { screenChanges as samsungScreens, functions as samsungFunctions, streamChanges as samsungStream } from '../tizen-src/build.config.mjs';
 
 // Da Samsung aproveita os textos "Esta TV…" e os catálogos grandes sem bloqueios; o vídeo é o <video> normal.
 export const screenChanges = {
@@ -37,7 +37,22 @@ export const libraryChanges = {
     ['nativeHls: !!(video', 'nativeHls: !root.TugaHost.simulator && !!(video'],
     ['nativeTs: !!video', 'nativeTs: !root.TugaHost.simulator && !!video'],
     ['new root.Hls({ enableWorker: false })', 'new root.Hls(root.TugaHost.hlsConfig({ enableWorker: false }, root.Hls.DefaultConfig.loader))'],
-    ['type: "mpegts", url: url, isLive: live', 'type: "mpegts", url: root.TugaHost.media(url), isLive: live'],
+    ['    var engine = root.mpegts.createPlayer({ type: "mpegts", url: url, isLive: live }',
+      '    var transport = root.TugaHost.transport(url);\n    var engine = root.mpegts.createPlayer({ type: "mpegts", url: transport.url, isLive: live }'],
+    ['    engine.attachMediaElement(video);\n    engine.load();\n', `    engine.attachMediaElement(video);
+    engine.load();
+    transport.attach(engine, {
+      // Tempo do ficheiro que o mpegts.js mostra como zero, em segundos.
+      base: function () {
+        try {
+          var start = engine._player_engine._transmuxer._controller._remuxer.getTimestampBase();
+          return start === undefined ? undefined : start / 1000;
+        } catch (error) { return undefined; }
+      },
+      active: function () { return video.tugaEngine === engine; },
+      start: function (track) { return startDolbyAudio(video, track, function () { /* o vídeo continua, sem som */ }); }
+    });
+`],
     // O mpegts.js precisa da autorização do servidor (CORS); o leitor da TV não.
     ['      if (video.tugaEngine === engine) onError(transportFailure(type, detail, info));\n',
       `      if (video.tugaEngine !== engine) return;
@@ -61,6 +76,8 @@ export const streamChanges = [
   if (support.nativeHls && !support.nativeTs && /\\.ts(?=[?#]|$)/i.test(url)) addresses.reverse();
   let index = 0;
 `],
+  // Um 404 no segundo formato não diz nada do canal, como na Samsung.
+  ...samsungStream.filter(([from]) => from === '    failure = TugaMedia.moreUseful(failure, reason);\n'),
 ];
 
 export const remoteChanges = [

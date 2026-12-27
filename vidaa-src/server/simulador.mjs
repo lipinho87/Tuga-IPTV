@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { MpegDecoder, TransportProbe } from './transport.mjs';
 import { failure, fetchTarget, passHeaders, relay } from './relay.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -15,6 +16,8 @@ const { TrackProbe } = createRequire(import.meta.url)('../../desktop/tracks.cjs'
 const { DolbyDecoder } = createRequire(import.meta.url)('../../desktop/dolby.cjs');
 const decoder = new DolbyDecoder();
 let probe = null; // faixas e legendas do vídeo aberto, como no main.cjs do Windows
+const mpegDecoder = new MpegDecoder();
+let transports = []; // o som dos últimos canais abertos (a pré-visualização e o ecrã inteiro podem cruzar-se)
 let handedState = null; // definições que passam do separador para a janela própria
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.txt': 'text/plain' };
 
@@ -32,7 +35,7 @@ async function file(pathname) {
 }
 
 // O leitor da TV abre vídeos de qualquer servidor; no PC é este pedido que faz esse papel.
-async function media(request, address, video) {
+async function media(request, address, video, transport) {
   const range = request.headers.get('range');
   try {
     const { response, url } = await fetchTarget(address, { headers: range ? { range } : {}, signal: request.signal });
@@ -42,6 +45,15 @@ async function media(request, address, video) {
       const start = /bytes (\d+)-/.exec(response.headers.get('content-range') || '')?.[1];
       const read = probe.connection(Number(start) || 0);
       content = content.pipeThrough(new TransformStream({ transform(chunk, controller) { read(Buffer.from(chunk)); controller.enqueue(chunk); } }));
+    }
+    if (transport && content && response.ok) {
+      let own = transports.find(item => item.id === transport);
+      if (!own) transports = [own = new TransportProbe(transport), ...transports].slice(0, 3);
+      const read = own.connection();
+      content = content.pipeThrough(new TransformStream({ transform(chunk, controller) {
+        const ready = read(Buffer.from(chunk));
+        if (ready.length) controller.enqueue(ready);
+      } }));
     }
     return new Response(content, { status: response.status, headers: passHeaders(response, url) });
   } catch {
@@ -55,11 +67,14 @@ async function playerService(request, url) {
   switch (url.pathname) {
     case '/simulador/faixas': return Response.json(probe?.read(from) || null);
     case '/simulador/som': {
-      const block = probe && await decoder.read(probe, Number(url.searchParams.get('faixa')), from);
+      const own = transports.find(item => item.id === url.searchParams.get('canal'));
+      const source = own ? own.frames : probe;
+      const block = source && await (own?.codec === 'mpeg' ? mpegDecoder : decoder).read(source, Number(url.searchParams.get('faixa')), from);
       const { left, right, ...rest } = block || {};
       const samples = left ? Buffer.concat([left, right].map(part => Buffer.from(part.buffer, part.byteOffset, part.byteLength))) : null;
       return new Response(samples, { headers: { 'X-Tuga-Som': JSON.stringify(block ? rest : null) } });
     }
+    case '/simulador/canal': return Response.json(transports.find(item => item.id === url.searchParams.get('canal'))?.read() || null);
     case '/simulador/estado': {
       const saved = handedState;
       handedState = null;
@@ -71,7 +86,7 @@ async function playerService(request, url) {
       return Response.json({ opened: openWindow(`${url.origin}/simulador/`) });
   }
 }
-const SERVICES = ['/simulador/faixas', '/simulador/som', '/simulador/estado', '/simulador/janela'];
+const SERVICES = ['/simulador/faixas', '/simulador/som', '/simulador/canal', '/simulador/estado', '/simulador/janela'];
 
 async function answer(request, host) {
   const url = new URL(request.url);
@@ -80,7 +95,7 @@ async function answer(request, host) {
   const origin = request.headers.get('origin');
   if ((origin && origin !== `http://${host}`) || !['same-origin', null].includes(request.headers.get('sec-fetch-site'))) return failure(403, 'Origem não autorizada.');
   if (url.pathname !== '/relay') return playerService(request, url);
-  if (request.method === 'GET') return media(request, url.searchParams.get('url') || '', url.searchParams.get('faixas'));
+  if (request.method === 'GET') return media(request, url.searchParams.get('url') || '', url.searchParams.get('faixas'), url.searchParams.get('canal'));
   if (request.method === 'POST') return relay(request, { allow: () => true });
   return failure(405, 'Método não suportado.');
 }
