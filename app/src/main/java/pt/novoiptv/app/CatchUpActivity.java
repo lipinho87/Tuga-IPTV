@@ -91,8 +91,8 @@ public class CatchUpActivity extends BaseActivity {
         columnsParams.topMargin = dp(8);
         page.addView(columns, columnsParams);
 
-        categoryRows = addColumn(columns, "Categorias", dp(250), 0);
-        channelRows = addColumn(columns, "Canais", dp(330), dp(8));
+        categoryRows = addColumn(columns, "Categorias", dp(tv ? 200 : 250), 0);
+        channelRows = addColumn(columns, "Canais", dp(tv ? 250 : 330), dp(8));
         programRows = addColumn(columns, "Programas anteriores", 0, dp(8), 1f);
         channelHeading = (TextView) channelRows.getTag();
         programHeading = (TextView) programRows.getTag();
@@ -163,11 +163,16 @@ public class CatchUpActivity extends BaseActivity {
                     + categoryCounts.size() + " categorias");
             renderCategories();
             renderChannels();
+            startFocus(categoryRows);
             showProgramPrompt("Seleciona um canal para ver os programas que já deram.");
         });
     }
 
     private void renderCategories() {
+        TvFocus.keep(categoryRows, this::drawCategories);
+    }
+
+    private void drawCategories() {
         categoryRows.removeAllViews();
         for (String category : categories) {
             int count = ALL_CATEGORIES.equals(category)
@@ -199,6 +204,10 @@ public class CatchUpActivity extends BaseActivity {
     }
 
     private void renderChannels() {
+        TvFocus.keep(channelRows, this::drawChannels);
+    }
+
+    private void drawChannels() {
         channelRows.removeAllViews();
         String title = ALL_CATEGORIES.equals(selectedCategory)
                 ? "Canais (" + archivedChannels.size() + ")"

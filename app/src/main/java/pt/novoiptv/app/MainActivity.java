@@ -58,6 +58,8 @@ public class MainActivity extends BaseActivity {
     private boolean checkingUpdates;
     private float uiScale = 1f;
     private boolean homeVisible;
+    /** Where the Back button leads from the page on screen; null leaves the app. */
+    private Runnable backAction;
     private LinearLayout homePage;
     private TextView homeLicense;
     private TextView homePlaylist;
@@ -72,6 +74,7 @@ public class MainActivity extends BaseActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        handleBack();
         TugaServiceClient.ensureTrialStart(this);
         // The licence check sends both, to find the subscription paid on the portal.
         appMacAddress();
@@ -89,6 +92,13 @@ public class MainActivity extends BaseActivity {
             showPairingAfterSplash.run();
             checkForUpdates(false);
         }, 3000);
+    }
+
+    @Override
+    protected boolean goBack() {
+        if (backAction == null) return false;
+        backAction.run();
+        return true;
     }
 
     private LinearLayout brandLockup(int textSize, int iconSize) {
@@ -134,6 +144,7 @@ public class MainActivity extends BaseActivity {
         progressParams.topMargin = dp(26);
         splash.addView(progress, progressParams);
 
+        backAction = null;
         setContentView(splash);
     }
 
@@ -256,6 +267,8 @@ public class MainActivity extends BaseActivity {
             String url = TugaServiceClient.baseUrl(this);
             if (url.isEmpty()) {
                 showServiceUrlDialog(website);
+            } else if (tv) {
+                showPortalAddress(url);
             } else {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
                 catch (Exception error) { showServiceUrlDialog(website); }
@@ -289,13 +302,17 @@ public class MainActivity extends BaseActivity {
         right.addView(localPlaylistButton, localPlaylistParams);
         localPlaylistButton.setOnClickListener(v -> openPlaylists());
 
-        TextView qrPlaceholder = label("O código QR será apresentado\nquando o website estiver disponível.",
+        TextView qrPlaceholder = label(tv && !configuredUrl.isEmpty()
+                        ? AppLanguage.text(this, "Abre no telemóvel ou no computador:") + "\n\n"
+                        + configuredUrl.replaceFirst("^https?://", "")
+                        : "O código QR será apresentado\nquando o website estiver disponível.",
                 14, Color.rgb(205, 207, 216), true);
         qrPlaceholder.setGravity(Gravity.CENTER);
         qrPlaceholder.setPadding(dp(18), dp(14), dp(18), dp(14));
         qrPlaceholder.setBackground(rounded(PANEL, dp(18)));
         right.addView(qrPlaceholder, new LinearLayout.LayoutParams(dp(250), dp(150)));
 
+        backAction = this::showHomeScreen;
         setContentView(page);
         continueButton.requestFocus();
         refreshTrialStatus();
@@ -382,6 +399,7 @@ public class MainActivity extends BaseActivity {
 
         EditText codeInput = new EditText(this);
         codeInput.setSingleLine(true);
+        TvFocus.leaveWithArrows(codeInput);
         codeInput.setTextColor(Color.WHITE);
         codeInput.setHintTextColor(Color.rgb(160, 162, 173));
         codeInput.setHint("Código de ativação");
@@ -417,6 +435,10 @@ public class MainActivity extends BaseActivity {
         actions.addView(portal, portalParams);
         portal.setOnClickListener(v -> {
             String url = TugaServiceClient.baseUrl(this);
+            if (tv) {
+                showPortalAddress(url);
+                return;
+            }
             try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
             catch (Exception error) { status.setText("Abre no telemóvel ou computador: " + url); }
         });
@@ -446,6 +468,7 @@ public class MainActivity extends BaseActivity {
             });
         });
         retry.setOnClickListener(v -> checkDeviceLicense());
+        backAction = null;
         setContentView(page);
         activate.requestFocus();
         // Registers the MAC on the portal, so that it can be used there to subscribe, and then
@@ -634,6 +657,15 @@ public class MainActivity extends BaseActivity {
         return key;
     }
 
+    /** TVs have no browser. */
+    private void showPortalAddress(String url) {
+        new AlertDialog.Builder(this)
+                .setTitle(AppLanguage.text(this, "Portal"))
+                .setMessage(AppLanguage.text(this, "Abre no telemóvel ou no computador:") + "\n\n" + url)
+                .setPositiveButton("OK", (dialog, which) -> dialog.dismiss())
+                .show();
+    }
+
     private void showServiceUrlDialog(TextView websiteButton) {
         EditText input = new EditText(this);
         input.setSingleLine(true);
@@ -711,9 +743,9 @@ public class MainActivity extends BaseActivity {
         gridParams.bottomMargin = dp(12);
         homePage.addView(grid, gridParams);
 
-        homeColumn(grid).addView(homeCard(0, "TV ao vivo", R.drawable.ic_home_live,
-                        Color.rgb(255, 75, 85), () -> startActivity(new Intent(this, LiveTvActivity.class))),
-                new LinearLayout.LayoutParams(-1, 0, 1));
+        View liveCard = homeCard(0, "TV ao vivo", R.drawable.ic_home_live, Color.rgb(255, 75, 85),
+                () -> startActivity(new Intent(this, LiveTvActivity.class)));
+        homeColumn(grid).addView(liveCard, new LinearLayout.LayoutParams(-1, 0, 1));
 
         LinearLayout movies = homeColumn(grid);
         movies.addView(homeCard(1, "Filmes", R.drawable.ic_home_movies,
@@ -754,7 +786,9 @@ public class MainActivity extends BaseActivity {
         footer.addView(clock);
         homePage.addView(footer, new LinearLayout.LayoutParams(-1, dp(42)));
 
+        backAction = tv ? this::confirmExit : null;
         setContentView(homePage);
+        TvFocus.request(liveCard);
         updateHome();
         refreshExpiry();
     }
@@ -1089,7 +1123,9 @@ public class MainActivity extends BaseActivity {
         }
         scroll.addView(grid);
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        backAction = this::showHomeScreen;
         setContentView(page);
+        TvFocus.request(grid);
     }
 
     private void showLiveStreamFormatPage() {
@@ -1188,7 +1224,10 @@ public class MainActivity extends BaseActivity {
         header.addView(title, titleParams);
         page.addView(header, new LinearLayout.LayoutParams(-1, dp(58)));
         page.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        backAction = this::showSettings;
         setContentView(page);
+        TvFocus.request(back);
+        TvFocus.request(content);
     }
 
     private String getAppVersion() {

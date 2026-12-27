@@ -87,6 +87,7 @@ public class SavedMediaActivity extends BaseActivity {
         updateTabs();
         renderRows();
         setContentView(page);
+        startFocus(rows.getChildCount() > 0 && rows.getChildAt(0).isClickable() ? rows : favoritesTab);
     }
 
     private TextView tab(String title, boolean favorites) {
@@ -106,6 +107,10 @@ public class SavedMediaActivity extends BaseActivity {
     }
 
     private void renderRows() {
+        TvFocus.keep(rows, this::drawRows);
+    }
+
+    private void drawRows() {
         rows.removeAllViews();
         JSONArray items = showingFavorites ? UserMediaStore.favorites(this)
                 : UserMediaStore.history(this);
@@ -153,6 +158,11 @@ public class SavedMediaActivity extends BaseActivity {
                 renderRows();
             });
             line.addView(remove, new LinearLayout.LayoutParams(dp(42), dp(42)));
+            // The button is inside the row, where the remote would not find it by position.
+            line.setId(View.generateViewId());
+            remove.setId(View.generateViewId());
+            line.setNextFocusRightId(remove.getId());
+            remove.setNextFocusLeftId(line.getId());
         }
         line.setOnClickListener(v -> openItem(item));
         return line;

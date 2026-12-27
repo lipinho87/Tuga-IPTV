@@ -67,6 +67,7 @@ public class LiveTvActivity extends BaseActivity {
     private TextView previewProgramme;
     private TextView favoriteButton;
     private boolean showingGuide;
+    private View epgButton;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -86,7 +87,9 @@ public class LiveTvActivity extends BaseActivity {
             channels.addAll(cached.channels);
             selectedChannel = channels.isEmpty() ? null : channels.get(0);
         }
+        handleBack();
         buildScreen();
+        startFocus(selectedChannel == null ? rightPanel : channelRows);
         if (selectedChannel != null) loadEpg();
         if (cached == null) {
             loadActivePlaylist();
@@ -202,7 +205,10 @@ public class LiveTvActivity extends BaseActivity {
     }
 
     private void renderCategories(String query) {
-        if (categoryRows == null) return;
+        if (categoryRows != null) TvFocus.keep(categoryRows, () -> drawCategories(query));
+    }
+
+    private void drawCategories(String query) {
         categoryRows.removeAllViews();
         Map<String, Integer> counts = new LinkedHashMap<>();
         counts.put("Todas", channels.size());
@@ -232,7 +238,10 @@ public class LiveTvActivity extends BaseActivity {
     }
 
     private void renderChannels(String query) {
-        if (channelRows == null) return;
+        if (channelRows != null) TvFocus.keep(channelRows, () -> drawChannels(query));
+    }
+
+    private void drawChannels(String query) {
         channelRows.removeAllViews();
         filteredChannels.clear();
         renderedChannelCount = 0;
@@ -280,6 +289,10 @@ public class LiveTvActivity extends BaseActivity {
             row.setTag(channel);
             row.setBackground(rounded(channel == selectedChannel ? SELECTED : ROW, dp(5)));
             row.setOnClickListener(v -> {
+                if (tv && channel == selectedChannel && !showingGuide) {
+                    openPlayer();
+                    return;
+                }
                 selectedChannel = channel;
                 showingGuide = false;
                 epgProgrammes.clear();
@@ -316,7 +329,12 @@ public class LiveTvActivity extends BaseActivity {
     }
 
     private void renderPreview() {
+        TvFocus.keep(rightPanel, this::drawPreview);
+    }
+
+    private void drawPreview() {
         releasePreviewPlayer();
+        epgButton = null;
         rightPanel.removeAllViews();
         if (showingGuide) {
             renderGuide();
@@ -363,6 +381,7 @@ public class LiveTvActivity extends BaseActivity {
         previewStatus.setGravity(Gravity.CENTER);
         previewStatus.setBackgroundColor(0x66000000);
         previewStatus.setOnClickListener(v -> openPlayer());
+        previewStatus.setFocusable(false);
         FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER);
@@ -425,11 +444,12 @@ public class LiveTvActivity extends BaseActivity {
         buttons.setGravity(Gravity.CENTER_VERTICAL);
         details.addView(buttons, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(32)));
-        buttons.addView(actionButton("EPG", () -> {
+        epgButton = actionButton("EPG", () -> {
             showingGuide = true;
             if (epgProgrammes.isEmpty() && !loadingEpg) loadEpg();
             else renderPreview();
-        }), weightedButton());
+        });
+        buttons.addView(epgButton, weightedButton());
         JSONObject savedChannel = UserMediaStore.channelItem(selectedChannel);
         boolean isFavorite = UserMediaStore.isFavorite(this, savedChannel);
         favoriteButton = actionButton(isFavorite ? "♥  Favoritos" : "♡  Favoritos", () -> {
@@ -476,6 +496,8 @@ public class LiveTvActivity extends BaseActivity {
             item.setOrientation(LinearLayout.VERTICAL);
             item.setPadding(dp(8), dp(6), dp(8), dp(6));
             item.setBackground(rounded(ROW, dp(5)));
+            // The remote scrolls the guide by moving from one programme to the next.
+            item.setFocusable(true);
             item.addView(label(programme.title, 12, WHITE, true));
             item.addView(label(formatProgrammeTime(programme), 10,
                     Color.rgb(74, 213, 78), true));
@@ -496,10 +518,7 @@ public class LiveTvActivity extends BaseActivity {
             params.bottomMargin = dp(4);
             programmeRows.addView(item, params);
         }
-        TextView back = actionButton("‹  Voltar ao canal", () -> {
-            showingGuide = false;
-            renderPreview();
-        });
+        TextView back = actionButton("‹  Voltar ao canal", this::goBack);
         LinearLayout.LayoutParams backParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, dp(30));
         backParams.leftMargin = dp(7);
@@ -509,6 +528,15 @@ public class LiveTvActivity extends BaseActivity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, dp(30));
         refreshParams.leftMargin = dp(7);
         rightPanel.addView(refresh, refreshParams);
+    }
+
+    @Override
+    protected boolean goBack() {
+        if (!showingGuide) return false;
+        showingGuide = false;
+        renderPreview();
+        TvFocus.request(epgButton);
+        return true;
     }
 
     private void loadEpg() {
@@ -563,6 +591,7 @@ public class LiveTvActivity extends BaseActivity {
     private EditText searchField(String hint) {
         EditText field = new EditText(this);
         field.setSingleLine(true);
+        TvFocus.leaveWithArrows(field);
         field.setTextSize(12 * uiScale);
         field.setHint(hint + "     ⌕");
         field.setHintTextColor(Color.rgb(175, 177, 186));
@@ -692,6 +721,7 @@ public class LiveTvActivity extends BaseActivity {
             renderCategories(categorySearch.getText().toString());
             renderChannels(channelSearch.getText().toString());
             renderPreview();
+            startFocus(selectedChannel == null ? rightPanel : channelRows);
             if (selectedChannel != null) loadEpg();
         });
         load.run();

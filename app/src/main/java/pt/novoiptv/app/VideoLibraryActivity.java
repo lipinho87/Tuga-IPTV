@@ -105,6 +105,7 @@ public class VideoLibraryActivity extends BaseActivity {
                 : new String[]{"Retomar para assistir", "Todo", "Favorito", "Ação", "Suspense",
                     "Drama", "Comédia", "Animação", "Terror", "Ficção científica"};
         buildScreen();
+        startFocus(categoryRows);
         loadRemoteCategories();
     }
 
@@ -209,7 +210,10 @@ public class VideoLibraryActivity extends BaseActivity {
     }
 
     private void renderCategories(String query) {
-        if (categoryRows == null) return;
+        if (categoryRows != null) TvFocus.keep(categoryRows, () -> drawCategories(query));
+    }
+
+    private void drawCategories(String query) {
         categoryRows.removeAllViews();
         for (String category : categories) {
             if (!category.toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT))) continue;
@@ -248,7 +252,10 @@ public class VideoLibraryActivity extends BaseActivity {
     }
 
     private void renderGrid(String query) {
-        if (gridRows == null) return;
+        if (gridRows != null) TvFocus.keep(gridRows, () -> drawGrid(query));
+    }
+
+    private void drawGrid(String query) {
         gridRows.removeAllViews();
         if (selectedCategory.equals("Favorito")) {
             renderStoredItems(UserMediaStore.favorites(this), query);
@@ -364,6 +371,7 @@ public class VideoLibraryActivity extends BaseActivity {
             catalogError = error == null ? "" : error;
             renderCategories(categorySearch.getText().toString());
             renderGrid(titleSearch.getText().toString());
+            if (!remoteItems.isEmpty()) startFocus(gridRows);
         });
     }
 
@@ -632,6 +640,7 @@ public class VideoLibraryActivity extends BaseActivity {
     private EditText searchField(String hint) {
         EditText field = new EditText(this);
         field.setSingleLine(true);
+        TvFocus.leaveWithArrows(field);
         field.setTextSize(12 * uiScale);
         field.setHint(hint + "     ⌕");
         field.setHintTextColor(Color.rgb(175, 177, 186));

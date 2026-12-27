@@ -1,6 +1,6 @@
 # Tuga IPTV
 
-Aplicação IPTV para Android e Windows, com portal web para gerir listas através do endereço MAC e do código apresentados pela aplicação.
+Aplicação IPTV para Android (telemóveis e TVs com Google TV ou Android TV, como as TCL) e Windows, com portal web para gerir listas através do endereço MAC e do código apresentados pela aplicação.
 
 ## Portal e serviço online
 
@@ -34,6 +34,18 @@ npm.cmd start
 
 - Android: abre a pasta do projeto no Android Studio para compilar.
 - Windows: na pasta `desktop`, executa `npm install` e `npm start` para abrir a aplicação; `npm run dist` cria em `desktop/dist` o instalador (`TugaIPTV-Setup.exe`) e o executável portátil. O primeiro arranque pede a associação do dispositivo ao portal.
+
+## Google TV e Android TV
+
+O mesmo APK serve para telemóveis e TVs. Numa TV, a app aparece no ecrã inicial, ajusta o tamanho ao ecrã e usa-se só com o comando:
+
+- setas, OK e Voltar em todos os ecrãs; o destaque dourado mostra onde se está (`TvFocus.java`);
+- no leitor, CH+/CH− ou esquerda e direita mudam de canal; num filme, série ou Catch Up, esquerda e direita recuam e avançam;
+- Play/Pausa, Stop, avançar e recuar do comando também funcionam.
+
+Para experimentar no Android Studio, cria em *Device Manager* um dispositivo da categoria *TV* e arrasta o APK para o emulador. Nos ramos `claude/…`, o GitHub Actions («Test Android TV») compila a app e percorre-a num emulador de Android TV; o APK e as imagens dos ecrãs ficam 30 dias na página da execução.
+
+As TVs TCL com outro sistema (Roku TV, Fire TV ou sistemas próprios) não estão cobertas.
 
 ## Publicar uma versão Android
 

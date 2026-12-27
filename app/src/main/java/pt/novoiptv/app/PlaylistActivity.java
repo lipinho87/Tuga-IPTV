@@ -126,12 +126,14 @@ public class PlaylistActivity extends BaseActivity {
         playlistScreen = page;
         setContentView(page);
         renderPlaylists();
+        startFocus(readPlaylists().length() == 0 ? add : playlistRows);
     }
 
     private void refreshPortalPlaylists(boolean notify) {
         if (syncingPortal || TugaServiceClient.baseUrl(this).isEmpty()) return;
         syncingPortal = true;
         String oldActive = prefs().getString(ACTIVE, "");
+        boolean refreshFocused = refreshButton != null && refreshButton.isFocused();
         if (refreshButton != null) {
             refreshButton.setEnabled(false);
             refreshButton.setText("A sincronizar…");
@@ -141,6 +143,7 @@ public class PlaylistActivity extends BaseActivity {
             if (refreshButton != null) {
                 refreshButton.setEnabled(true);
                 refreshButton.setText("↻  Atualizar");
+                if (refreshFocused) TvFocus.request(refreshButton);
             }
             if (isFinishing()) return;
             renderPlaylists();
@@ -153,6 +156,10 @@ public class PlaylistActivity extends BaseActivity {
     }
 
     private void renderPlaylists() {
+        TvFocus.keep(playlistRows, this::drawPlaylists);
+    }
+
+    private void drawPlaylists() {
         playlistRows.removeAllViews();
         java.util.List<Runnable> expiryLabels = new java.util.ArrayList<>();
         JSONArray playlists = readPlaylists();
@@ -341,6 +348,8 @@ public class PlaylistActivity extends BaseActivity {
                 .create();
         addDialog.show();
         if (addDialog.getWindow() != null) {
+            TvFocus.attach(addDialog.getWindow().getDecorView());
+            if (tv) nameInput.post(() -> TvFocus.request(nameInput));
             addDialog.getWindow().setLayout((int) (getResources().getDisplayMetrics().widthPixels * 0.86),
                     (int) (getResources().getDisplayMetrics().heightPixels * 0.84));
         }
@@ -354,6 +363,7 @@ public class PlaylistActivity extends BaseActivity {
         parent.addView(caption, captionParams);
         EditText input = new EditText(this);
         input.setSingleLine(true);
+        TvFocus.leaveWithArrows(input);
         input.setTextSize(15 * scale);
         input.setTextColor(Color.WHITE);
         input.setHintTextColor(Color.rgb(160, 162, 173));
@@ -639,6 +649,7 @@ public class PlaylistActivity extends BaseActivity {
     private void hideLoadingScreen() {
         if (isFinishing() || playlistScreen == null) return;
         setContentView(playlistScreen);
+        TvFocus.request(playlistRows);
         loadingScreen = null;
         loadingMessage = null;
         loadingPercent = null;
