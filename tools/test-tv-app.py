@@ -149,6 +149,7 @@ def main():
     adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LEANBACK_LAUNCHER", "1")
 
     expect("Abre pelo ecrã inicial da TV", "TV ao vivo", seconds=90)
+    expect("A lista do portal chega", "Lista de teste", where="text")
     key("DPAD_CENTER")
     expect("TV ao vivo começa no primeiro canal", r"Canal 1\b")
     key("DPAD_DOWN", "DPAD_CENTER")
