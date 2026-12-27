@@ -5,13 +5,14 @@ Faz de servidor da licença, do portal e de uma lista Xtream, para não tocar no
 O APK tem de ser compilado por tools/build-tv-test.sh, que troca a chave pública da licença.
 Uso: test-tv-app.py APK CHAVE_PRIVADA.pem VIDEO.ts VIDEO.mp4 PASTA_DAS_IMAGENS
 """
-import base64, json, pathlib, re, subprocess, sys, threading, time
+import base64, json, pathlib, re, struct, subprocess, sys, threading, time
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 APK, KEY, LIVE, MOVIE, SHOTS = sys.argv[1:6]
 APP, PORT = "pt.novoiptv.app", 18080
 requests = []
+passed_checks = []
 
 
 def b64(data):
@@ -113,10 +114,19 @@ def screen():
 def report(name, passed, detail):
     shot = pathlib.Path(SHOTS, re.sub(r"\W+", "-", name.lower()) + ".png")
     shot.write_bytes(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
-    print(f"::{'notice' if passed else 'error'} title={name}::{'OK' if passed else 'FALHOU'} {detail}"[:900]
-          .replace("\n", " "), flush=True)
-    if not passed:
-        sys.exit(1)
+    line = f"{name}: {detail}"[:900].replace("\n", " ")
+    print(("OK " if passed else "FALHOU ") + line, flush=True)
+    if passed:
+        passed_checks.append(line[:160])
+        return
+    print(f"::error title=Falhou::{line}")
+    summary()
+    sys.exit(1)
+
+
+def summary():
+    # O GitHub só guarda 10 avisos por passo, por isso vão todos juntos num.
+    print(f"::notice title={len(passed_checks)} verificações passaram::" + "%0A".join(passed_checks), flush=True)
 
 
 def expect(name, wanted, where="focus", seconds=30):
@@ -139,6 +149,31 @@ def expect_request(name, path, since=0, offset=False, seconds=20):
                 return
         time.sleep(0.3)
     report(name, False, str(requests[since:][-6:]))
+
+
+def frame():
+    """Cores de uma grelha de pontos no meio do ecrã, onde passa o vídeo de teste."""
+    raw = subprocess.run(["adb", "exec-out", "screencap"], capture_output=True, timeout=60).stdout
+    width, height = struct.unpack("<II", raw[:8])
+    pixels = raw[len(raw) - width * height * 4:]
+    return [tuple(pixels[(y * width + x) * 4:(y * width + x) * 4 + 3])
+            for y in range(height // 5, height * 4 // 5, 6) for x in range(width // 5, width * 4 // 5, 6)]
+
+
+def expect_video(name, moving, seconds=40):
+    # O uiautomator não lê o leitor, que atualiza o tempo sem parar; vê-se a própria imagem.
+    end = time.time() + seconds
+    while True:
+        time.sleep(7)  # os botões escondem-se ao fim de 5 segundos
+        first = frame()
+        time.sleep(2)
+        second = frame()
+        colours = len({colour for colour in second if max(colour) - min(colour) > 150})
+        changed = sum(max(abs(p - q) for p, q in zip(a, b)) > 40 for a, b in zip(first, second))
+        passed = colours >= 4 and (changed > 20) == moving
+        if passed or time.time() > end:
+            report(name, passed, f"{colours} cores vivas, {changed} de {len(second)} pontos mudaram em 2 s")
+            return
 
 
 def main():
@@ -169,9 +204,11 @@ def main():
     expect_request("Direita muda de canal", "/live/u/p/3.", before)
     key("CHANNEL_UP")
     expect_request("CH+ muda de canal", "/live/u/p/4.", before)
-    time.sleep(6)
-    key("DPAD_CENTER")
-    expect("O canal dá imagem e OK mostra os botões", "360p", where="text")
+    expect_video("O canal dá imagem", moving=True)
+    key("DPAD_CENTER", "DPAD_CENTER")  # o primeiro OK mostra os botões, o segundo carrega em Pausa
+    expect_video("OK duas vezes põe em pausa", moving=False)
+    key("MEDIA_PLAY")
+    expect_video("Play retoma o canal", moving=True)
     key("BACK")
     expect("Voltar fecha o leitor", r"Canal 2\b")
     key("BACK")
@@ -183,7 +220,7 @@ def main():
     expect("O filme começa em Reproduzir", "Reproduzir")
     key("DPAD_CENTER")
     expect_request("O filme abre", "/movie/u/p/1.mp4")
-    time.sleep(6)
+    expect_video("O filme dá imagem", moving=True)
     before = len(requests)
     key("DPAD_RIGHT", "DPAD_RIGHT", "DPAD_RIGHT", "DPAD_RIGHT", "DPAD_RIGHT", "DPAD_RIGHT")
     expect_request("Direita avança o filme", "/movie/u/p/1.mp4", before, offset=True)
@@ -198,6 +235,7 @@ def main():
 
     crashes = adb("logcat", "-b", "crash", "-d")
     report("Sem falhas", APP not in crashes, crashes[-700:] if APP in crashes else "nenhum erro registado")
+    summary()
 
 
 main()
