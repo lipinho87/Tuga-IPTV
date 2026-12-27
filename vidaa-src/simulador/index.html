@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <title>Simulador Hisense · Tuga IPTV</title>
+  <link rel="stylesheet" href="/simulador/simulador.css">
+</head>
+<body>
+  <main id="stage"><div id="tv"><iframe id="screen" title="Ecrã da TV" allow="autoplay"></iframe></div></main>
+  <aside id="remote" aria-label="Comando">
+    <h1>Hisense</h1>
+    <div class="pad">
+      <button data-key="up" title="Cima">▲</button>
+      <button data-key="left" title="Esquerda">◀</button>
+      <button data-key="ok" title="OK">OK</button>
+      <button data-key="right" title="Direita">▶</button>
+      <button data-key="down" title="Baixo">▼</button>
+    </div>
+    <div class="row"><button data-key="back">↩ Voltar</button></div>
+    <div class="row"><button data-key="channelUp">CH +</button><button data-key="channelDown">CH −</button></div>
+    <div class="row"><button data-key="rewind" title="Recuar">◀◀</button><button data-key="playPause" title="Play/Pausa">▶Ⅱ</button><button data-key="stop" title="Parar">■</button><button data-key="forward" title="Avançar">▶▶</button></div>
+    <label>Ecrã <select id="size"><option value="1920x1080">1920 × 1080</option><option value="1280x720">1280 × 720</option></select></label>
+    <div class="row"><button id="restart">Reiniciar app</button><button id="full">Ecrã inteiro</button></div>
+    <p>No teclado: setas, Enter, Esc (Voltar), Page Up e Page Down (canais). Para escrever, seleciona a caixa, carrega em OK e usa o teclado.</p>
+    <p>O vídeo é aberto pelo browser deste PC: a TV pode aceitar outros formatos.</p>
+  </aside>
+  <script src="/simulador/simulador.js"></script>
+</body>
+</html>

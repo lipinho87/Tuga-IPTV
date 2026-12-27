@@ -1,0 +1,10 @@
+{
+  "name": "tuga-iptv-vidaa",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Simulador e servidor da app TugaIPTV para TVs Hisense (VIDAA)",
+  "license": "UNLICENSED",
+  "scripts": {
+    "simulador": "node server/simulador.mjs"
+  }
+}
