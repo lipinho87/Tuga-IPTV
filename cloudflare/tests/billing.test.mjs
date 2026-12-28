@@ -79,6 +79,7 @@ test('one payment unlocks the app for good', async () => {
   assert.equal(checkout.body.url, 'https://stripe.example/v1/checkout/sessions');
   const { form } = stripeCalls[0];
   assert.equal(form.mode, 'payment');
+  assert.deepEqual([form['payment_method_types[0]'], form['payment_method_types[1]']], ['paypal', 'mb_way']);
   assert.equal(form['line_items[0][price_data][unit_amount]'], '499');
   assert.equal(form['metadata[mac]'], MAC);
   assert.ok(!Object.keys(form).some(name => /recurring|subscription/.test(name)));

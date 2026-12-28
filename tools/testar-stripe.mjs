@@ -124,7 +124,7 @@ Portal de teste pronto. A app está bloqueada, como depois do período de teste.
 
   1. Abre ${PORTAL}/#activation
   2. Entra com o MAC ${MAC} e o código ${KEY}
-  3. Paga com o cartão fictício 4242 4242 4242 4242, uma data futura e qualquer CVC
+  3. Escolhe MB WAY e paga com o telefone fictício +351 911 111 117 (não chega nada a ninguém)
 
 Deixa esta janela aberta. Ctrl+C termina e apaga tudo o que o teste guardou.
 `);

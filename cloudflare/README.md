@@ -17,6 +17,8 @@ npx wrangler secret put STRIPE_WEBHOOK_SECRET
 
 Na Stripe, cria um endpoint webhook para `https://tugaiptv-portal.tugaiptv.workers.dev/api/billing/webhook` e ativa `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded` e `charge.dispute.closed`. Um reembolso total ou uma contestação perdida desativa o dispositivo. Guarda o segredo de assinatura desse endpoint como `STRIPE_WEBHOOK_SECRET`. O preço está em `PRICE_CENTS`, no Worker.
 
+O cliente paga com PayPal ou MB WAY. Ativa os dois em [Métodos de pagamento](https://dashboard.stripe.com/settings/payment_methods): enquanto um deles estiver desligado, a Stripe recusa abrir o checkout. O PayPal pede uma conta PayPal Business, ligada nessa mesma página.
+
 Depois de configurar os segredos, publica o Worker e aplica a nova migração D1:
 
 ```powershell

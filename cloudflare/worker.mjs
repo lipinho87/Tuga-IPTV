@@ -599,6 +599,9 @@ async function createCheckout(request, env, mac) {
   const origin = new URL(request.url).origin;
   const form = new URLSearchParams({
     mode: 'payment',
+    // Both have to be turned on in the Stripe account, or it refuses to open the checkout.
+    'payment_method_types[0]': 'paypal',
+    'payment_method_types[1]': 'mb_way',
     success_url: `${origin}/?billing=success`,
     cancel_url: `${origin}/?billing=cancelled`,
     'line_items[0][price_data][currency]': 'eur',
