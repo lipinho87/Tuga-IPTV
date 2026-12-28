@@ -26,6 +26,17 @@ npm run deploy
 
 Enquanto não houver chaves Stripe configuradas, o portal continua a mostrar o estado do trial, mas o botão de assinatura indica que o pagamento ainda não está configurado.
 
+### Testar uma assinatura com dinheiro fictício
+
+```powershell
+cd cloudflare
+npm ci
+cd ..
+node tools/testar-stripe.mjs
+```
+
+O teste pede a chave secreta de **teste** da Stripe (`sk_test_…`), recusa chaves reais e corre o portal só neste computador, com uma base temporária que é apagada no fim. Não uses chaves de teste no portal publicado: qualquer pessoa poderia assinar com um cartão fictício.
+
 ## Preparar a conta e a base de dados
 
 É necessária uma conta Cloudflare gratuita. Não é necessário comprar um domínio: o Worker recebe um endereço `workers.dev`.
