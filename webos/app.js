@@ -342,6 +342,57 @@
   else root.TugaLicense = api;
 })(this);
 ;
+((root) => {
+  const OPEN_SETTINGS = ["mac", "key", "trialInstallAt", "language"];
+  const toBase64 = (bytes) => {
+    let text = "";
+    for (let index = 0; index < bytes.length; index += 32768) text += String.fromCharCode(...bytes.subarray(index, index + 32768));
+    return btoa(text);
+  };
+  const fromBase64 = (text) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+  const createKeys = async () => ({
+    data: await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]),
+    names: await crypto.subtle.generateKey({ name: "HMAC", hash: "SHA-256" }, false, ["sign"])
+  });
+  function createVault(loadKeys) {
+    let keysPromise;
+    const keys = () => keysPromise || (keysPromise = loadKeys());
+    async function seal(text) {
+      const { data } = await keys();
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      return { iv, data: new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, data, new TextEncoder().encode(text))) };
+    }
+    async function open({ iv, data }) {
+      const { data: key } = await keys();
+      try {
+        return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, data));
+      } catch {
+        return null;
+      }
+    }
+    async function nameFor(text) {
+      const { names } = await keys();
+      return toBase64(new Uint8Array(await crypto.subtle.sign("HMAC", names, new TextEncoder().encode(text))));
+    }
+    async function sealSettings(settings) {
+      const shown = {};
+      const hidden = {};
+      for (const [name, value] of Object.entries(settings)) (OPEN_SETTINGS.includes(name) ? shown : hidden)[name] = value;
+      const { iv, data } = await seal(JSON.stringify(hidden));
+      return { ...shown, sealed: { iv: toBase64(iv), data: toBase64(data) } };
+    }
+    async function openSettings({ sealed, ...shown }) {
+      if (!sealed) return shown;
+      const text = await open({ iv: fromBase64(sealed.iv), data: fromBase64(sealed.data) });
+      return { ...JSON.parse(text || "{}"), ...shown };
+    }
+    return { seal, open, nameFor, sealSettings, openSettings };
+  }
+  const api = { createVault, createKeys };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.TugaVault = api;
+})(this);
+;
 (() => {
   const define = (target, name, value) => {
     if (!target[name]) Object.defineProperty(target, name, { value, configurable: true, writable: true });
@@ -370,14 +421,13 @@
   probe.remove();
 })();
 ;
-const TUGA_VERSION = "0.2.4";
+const TUGA_VERSION = "0.2.5";
 const LICENSE_PUBLIC_KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsPfgUyyad8D5fUEMQmAJFr93MEVgQqknjkNX7aEExZDW5zP/KfzuMmtXy7gwrHwlVGTpMUtO3Gr2EyuCGYgh40SuepeqI+wx7w+nQmV4j4F7CxbGHHRBQg05p5dhefkCiHJ3kZxCgKZikmYRPo3vi1bSQW6WROYR31mFH+FjUkvX3HCBCS0qYPfuodp3xyzm6cRNDK+ojWZ2fvTmtXQrkDP2AngMgHmn9auHm/oYrTpcpBjbVObR/sR9kPMdGrMqY28+8RPejQn8/aaOwr0Eb29xE+W9bYMbLxr+rzDaZfOvdBNkhJ2fGl/qm3NOx16qSHQ03c8ECcy7+SNPw06r5wIDAQAB";
 (() => {
   const SETTINGS_KEY = "tugaiptv.webos.v2";
   const OLD_SETTINGS_KEY = "tugaiptv.webos.v1";
   const LICENSE_KEY = "tugaiptv.webos.license";
   const CATALOG_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1e3;
-  const RELEASES = "https://api.github.com/repos/lipinho87/Tuga-IPTV/releases?per_page=100";
   const downloadListeners = [];
   const readJson = (key) => {
     try {
@@ -388,13 +438,32 @@ const LICENSE_PUBLIC_KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsPfgUyya
   };
   async function readSettings() {
     const saved = readJson(SETTINGS_KEY);
-    if (saved) return saved;
+    if (saved) {
+      const settings2 = await vault.openSettings(saved).catch(() => {
+        throw new Error("Não foi possível abrir os dados guardados. Fecha a aplicação e volta a abri-la.");
+      });
+      if (!saved.sealed) await writeSettings(settings2);
+      return settings2;
+    }
     const old = readJson(OLD_SETTINGS_KEY);
     if (!old || !Array.isArray(old.playlists)) return {};
     const settings = migrateSettings(old);
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    await writeSettings(settings);
+    localStorage.removeItem(OLD_SETTINGS_KEY);
     indexedDB.deleteDatabase("tugaiptv-webos");
     return settings;
+  }
+  let lastWrite = Promise.resolve();
+  function writeSettings(value) {
+    const settings = JSON.parse(JSON.stringify(value));
+    const write = lastWrite.then(async () => {
+      const saved = await vault.sealSettings(settings).catch(() => settings);
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(saved));
+      return true;
+    });
+    lastWrite = write.catch(() => {
+    });
+    return write;
   }
   function migrateSettings(old) {
     var _a;
@@ -409,22 +478,52 @@ const LICENSE_PUBLIC_KEY = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsPfgUyya
   }
   let database;
   const openDatabase = () => database || (database = new Promise((resolve, reject) => {
-    const request2 = indexedDB.open("tugaiptv-catalogs", 1);
-    request2.onupgradeneeded = () => request2.result.createObjectStore("catalogs");
+    const request2 = indexedDB.open("tugaiptv-catalogs", 2);
+    request2.onupgradeneeded = () => {
+      const db = request2.result;
+      if (db.objectStoreNames.contains("catalogs")) db.deleteObjectStore("catalogs");
+      db.createObjectStore("catalogs");
+      db.createObjectStore("keys");
+    };
     request2.onsuccess = () => resolve(request2.result);
     request2.onerror = () => reject(request2.error);
   }));
-  async function catalogStore(mode, action) {
+  async function inStore(name, mode, action) {
     const db = await openDatabase();
     return new Promise((resolve, reject) => {
-      const transaction = db.transaction("catalogs", mode);
-      const request2 = action(transaction.objectStore("catalogs"));
+      const transaction = db.transaction(name, mode);
+      const request2 = action(transaction.objectStore(name));
       transaction.oncomplete = () => resolve(request2.result);
       transaction.onerror = transaction.onabort = () => reject(transaction.error);
     });
   }
-  const catalogKeyFor = (source, kind) => `${source}
-${kind}`;
+  const catalogStore = (mode, action) => inStore("catalogs", mode, action);
+  const vault = TugaVault.createVault(async () => {
+    const saved = await inStore("keys", "readonly", (store) => store.get("vault"));
+    if (saved) return saved;
+    const keys = await TugaVault.createKeys();
+    await inStore("keys", "readwrite", (store) => store.put(keys, "vault"));
+    return keys;
+  });
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {
+  });
+  const catalogKeyFor = (source, kind) => vault.nameFor(`${source}
+${kind}`);
+  async function readCatalog(source, kind) {
+    try {
+      const key = await catalogKeyFor(source, kind);
+      const saved = await catalogStore("readonly", (store) => store.get(key));
+      const text = saved && await vault.open(saved.sealed);
+      return text ? { text, savedAt: saved.savedAt } : null;
+    } catch {
+      return null;
+    }
+  }
+  async function writeCatalog(source, kind, text) {
+    const key = await catalogKeyFor(source, kind);
+    const sealed = await vault.seal(text);
+    return catalogStore("readwrite", (store) => store.put({ sealed, savedAt: Date.now() }, key));
+  }
   const pruneCatalogs = () => catalogStore("readwrite", (store) => {
     const request2 = store.openCursor();
     request2.onsuccess = () => {
@@ -532,54 +631,19 @@ ${address}`);
       return data;
     }
   });
-  const newer = (first, second) => {
-    const [left, right] = [first, second].map((version) => version.split(".").map(Number));
-    const index = left.findIndex((value, position) => value !== right[position]);
-    return index >= 0 && left[index] > right[index];
-  };
-  async function checkUpdate() {
-    var _a;
-    let response;
-    try {
-      response = await request(RELEASES, { timeout: 2e4 });
-    } catch {
-      return { error: "Não foi possível verificar atualizações." };
-    }
-    if (!response.ok) return { error: `O GitHub respondeu com o erro HTTP ${response.status}.` };
-    let best = null;
-    let releases = [];
-    try {
-      releases = JSON.parse(response.text);
-    } catch {
-      return { error: "O GitHub devolveu dados inválidos." };
-    }
-    for (const release of releases) {
-      const version = (_a = /^webos-v(\d+\.\d+\.\d+)$/.exec(release.tag_name)) == null ? void 0 : _a[1];
-      if (!version || release.draft || release.prerelease || !newer(version, (best == null ? void 0 : best.version) || TUGA_VERSION)) continue;
-      best = { version, title: release.name || `TugaIPTV ${version}`, notes: (release.body || "").trim() };
-    }
-    return { update: best };
-  }
   window.tuga = {
     readSettings,
-    writeSettings: async (value) => {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(value));
-      return true;
-    },
+    writeSettings,
     request,
     onDownload: (listener) => downloadListeners.push(listener),
     readTracks: async () => null,
     // as faixas são lidas pelo próprio leitor da TV
-    checkUpdate,
-    installUpdate: async () => ({ error: "A TV não deixa a aplicação atualizar-se sozinha. Instala o novo ficheiro .ipk a partir do computador." }),
-    onUpdateProgress: () => {
-    },
     openExternal,
     checkLicense: (options) => license.check(options),
     activateLicense: (options) => license.activate(options),
     version: async () => TUGA_VERSION,
-    readCatalog: (source, kind) => catalogStore("readonly", (store) => store.get(catalogKeyFor(source, kind))).then((saved) => saved || null, () => null),
-    writeCatalog: (source, kind, text) => catalogStore("readwrite", (store) => store.put({ text, savedAt: Date.now() }, catalogKeyFor(source, kind)))
+    readCatalog,
+    writeCatalog
   };
   pruneCatalogs().catch(() => {
   });
@@ -806,6 +870,7 @@ Object.assign(ENGLISH, {
   "A TV não disponibiliza o MAC físico; este é um identificador próprio da app.": "The TV does not expose the physical MAC; this is the app's own identifier.",
   "Trial gratuito de 10 dias; depois, 4,99 €/mês. Assina no portal com o MAC e a chave, ou introduz um código de ativação.": "Free 10-day trial; then €4.99/month. Subscribe on the portal with the MAC and key, or enter an activation code.",
   "Abre no telemóvel ou no computador:": "Open on your phone or computer:",
+  "Não foi possível abrir os dados guardados. Fecha a aplicação e volta a abri-la.": "Could not open the saved data. Close the app and open it again.",
   "Abrir no browser": "Open in browser",
   "Abre este endereço no telemóvel ou no computador:\n\n": "Open this address on your phone or computer:\n\n ",
   "Não foi possível reproduzir este conteúdo.": "Could not play this content.",
@@ -1174,7 +1239,7 @@ function showHome() {
   app.innerHTML = `<main class="home-page">
     <header class="home-header">${brandLockup()}
       <nav class="home-toolbar">
-        <button data-open="notifications">Notificações</button><button data-open="portal">Portal</button><button data-open="update">Atualizar</button><button data-open="settings">Definições</button><button data-open="exit">Sair</button>
+        <button data-open="notifications">Notificações</button><button data-open="portal">Portal</button><button data-open="settings">Definições</button><button data-open="exit">Sair</button>
         <span class="home-online" title="Online">●</span>
       </nav>
     </header>
@@ -1206,7 +1271,6 @@ function showHome() {
     favorites: () => showSaved("favorites"),
     notifications: showNotifications,
     portal: showPairing,
-    update: () => checkForUpdates(true),
     settings: showSettings,
     exit: () => {
       showExit();
@@ -1801,8 +1865,6 @@ function startApp() {
   });
   showSplash(() => {
     showPairing();
-    confirmCompletedUpdate().then(() => checkForUpdates(false)).catch(() => {
-    });
   });
 }
 async function leavePairing(next) {
@@ -2878,7 +2940,6 @@ function showSettings() {
   const items = [
     ["▤", "Listas de reprodução", () => showPlaylists(showSettings)],
     ["⌂", "Conta e dispositivo", showPairing],
-    ["↻", "Atualizar agora", () => checkForUpdates(true)],
     ["⇄", "Formato de transmissão", showStreamFormat],
     ["文", "Idioma", showLanguage],
     ["▶", "TV ao vivo", showLive],
@@ -3225,7 +3286,6 @@ window.addEventListener("keydown", (event) => {
 });
 ;
 const NOTIFICATION_LIMIT = 30;
-let checkingUpdates = false;
 function updateDialog(title, message, buttons, progress = false) {
   var _a, _b;
   (_a = document.querySelector(".update-dialog")) == null ? void 0 : _a.remove();
@@ -3244,62 +3304,6 @@ function updateDialog(title, message, buttons, progress = false) {
   (_b = modal.querySelector(".primary")) == null ? void 0 : _b.focus();
   return modal;
 }
-const updateMessage = (message) => updateDialog("Atualizações", message, [["OK"]]);
-async function checkForUpdates(manual) {
-  if (checkingUpdates) return;
-  checkingUpdates = true;
-  const progress = manual && updateDialog("Atualizações", "A verificar atualizações…", []);
-  const { update, error } = await window.tuga.checkUpdate();
-  checkingUpdates = false;
-  if (progress) progress.remove();
-  if (error) {
-    if (manual) updateMessage(error);
-    return;
-  }
-  if (!update) {
-    if (manual) updateMessage(`Já tens a versão ${await window.tuga.version()}.`);
-    return;
-  }
-  if (state.settings.lastNotifiedVersion !== update.version) {
-    state.settings.lastNotifiedVersion = update.version;
-    await addNotification("Nova versão disponível: " + update.version, update.title, true);
-  }
-  const notes = update.notes.length > 1800 ? `${update.notes.slice(0, 1800)}…` : update.notes || "Melhorias e correções.";
-  updateDialog("Nova versão disponível", `Versão ${update.version}
-
-${update.title}
-
-${notes}
-
-Instala o novo ficheiro .ipk a partir do computador.`, [["OK"]]);
-}
-async function downloadUpdate(update) {
-  const modal = updateDialog("Atualizações", `A descarregar a versão ${update.version}…`, [], true);
-  const bar = modal.querySelector(".loading-bar i");
-  window.tuga.onUpdateProgress(({ received, total }) => {
-    if (total) bar.style.width = `${received / total * 100}%`;
-  });
-  state.settings.pendingUpdate = update.version;
-  await saveSettings();
-  const { error } = await window.tuga.installUpdate();
-  if (!error) return;
-  delete state.settings.pendingUpdate;
-  await saveSettings();
-  modal.remove();
-  updateMessage(error);
-}
-async function confirmCompletedUpdate() {
-  const version = await window.tuga.version();
-  if (!state.settings.pendingUpdate) return;
-  const completed = state.settings.pendingUpdate === version;
-  delete state.settings.pendingUpdate;
-  if (!completed) {
-    await saveSettings();
-    return;
-  }
-  await addNotification("Instalação completa", `Versão ${version}`, false);
-  showToast("Instalação completa");
-}
 function addNotification(title, message, hasUpdate) {
   state.settings.notifications = [{ title, message, hasUpdate }, ...state.settings.notifications || []].slice(0, NOTIFICATION_LIMIT);
   return saveSettings();
@@ -3314,7 +3318,6 @@ function showNotifications() {
     label: item.title,
     detail: item.message,
     action: () => {
-      if (item.hasUpdate) checkForUpdates(true);
     }
   })));
   const clear = document.createElement("button");
@@ -3408,6 +3411,11 @@ function attachStream(video, url, headers, onError, { live = true } = {}) {
   video.addEventListener("loadeddata", onStart);
   open();
   return release;
+}
+function leaveApp() {
+  const system = window.webOSSystem || window.PalmSystem;
+  if (system && system.platformBack) system.platformBack();
+  else showExit();
 }
 function showExit() {
   updateDialog("Sair", "Desejas sair da aplicação?", [["Cancelar"], ["Sair", () => window.close()]]);
@@ -3633,7 +3641,7 @@ function showExit() {
     }
     const button = $("#live-guide-back") || $("#page-back") || $("#live-back");
     if (button) button.click();
-    else if (state.route === "home" || state.route === "activation" || state.route === "pairing") showExit();
+    else if (state.route === "home" || state.route === "activation" || state.route === "pairing") leaveApp();
   }
   function adjust(range, direction) {
     if (range.id === "player-seek") {

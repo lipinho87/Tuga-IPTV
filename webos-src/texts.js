@@ -3,6 +3,7 @@ Object.assign(ENGLISH, {
   "A TV não disponibiliza o MAC físico; este é um identificador próprio da app.": "The TV does not expose the physical MAC; this is the app's own identifier.",
   "Trial gratuito de 10 dias; depois, 4,99 €/mês. Assina no portal com o MAC e a chave, ou introduz um código de ativação.": "Free 10-day trial; then €4.99/month. Subscribe on the portal with the MAC and key, or enter an activation code.",
   "Abre no telemóvel ou no computador:": "Open on your phone or computer:",
+  "Não foi possível abrir os dados guardados. Fecha a aplicação e volta a abri-la.": "Could not open the saved data. Close the app and open it again.",
   "Abrir no browser": "Open in browser",
   "Abre este endereço no telemóvel ou no computador:\n\n": "Open this address on your phone or computer:\n\n ",
   "Não foi possível reproduzir este conteúdo.": "Could not play this content.",
