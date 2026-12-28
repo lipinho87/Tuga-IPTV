@@ -6,16 +6,16 @@ Esta configuração publica os ficheiros em `../site`, serve a API pelo Worker e
 
 O portal está publicado em <https://tugaiptv-portal.tugaiptv.workers.dev>. A aplicação Android usa este endereço como serviço predefinido; também pode ser configurado no ecrã inicial através de **Configurar website**.
 
-## Assinatura e período de teste
+## Pagamento e período de teste
 
-O portal oferece dez dias de teste por dispositivo e uma assinatura mensal de 4,99 €. O checkout é alojado pela Stripe; a aplicação e o site só recebem o estado da assinatura confirmado pelo webhook assinado da Stripe. Para aceitar pagamentos reais, cria uma conta Stripe e configura os seguintes segredos no Worker. Nunca coloques as chaves no repositório ou na app:
+O portal oferece dez dias de teste por dispositivo. Depois, um pagamento único de 4,99 € ativa o dispositivo sem data de fim. O checkout é alojado pela Stripe; a aplicação e o site só recebem o pagamento confirmado pelo webhook assinado da Stripe. Para aceitar pagamentos reais, cria uma conta Stripe e configura os seguintes segredos no Worker. Nunca coloques as chaves no repositório ou na app:
 
 ```powershell
 npx wrangler secret put STRIPE_SECRET_KEY
 npx wrangler secret put STRIPE_WEBHOOK_SECRET
 ```
 
-Na Stripe, cria um endpoint webhook para `https://tugaiptv-portal.tugaiptv.workers.dev/api/billing/webhook` e ativa `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated` e `customer.subscription.deleted`. Guarda o segredo de assinatura desse endpoint como `STRIPE_WEBHOOK_SECRET`. O checkout usa o preço mensal de 4,99 € definido pelo Worker, recolhe um método de pagamento e aplica o tempo de trial restante. A gestão e cancelamento passam pelo portal de cliente Stripe.
+Na Stripe, cria um endpoint webhook para `https://tugaiptv-portal.tugaiptv.workers.dev/api/billing/webhook` e ativa `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded` e `charge.dispute.closed`. Um reembolso total ou uma contestação perdida desativa o dispositivo. Guarda o segredo de assinatura desse endpoint como `STRIPE_WEBHOOK_SECRET`. O preço está em `PRICE_CENTS`, no Worker.
 
 Depois de configurar os segredos, publica o Worker e aplica a nova migração D1:
 
@@ -24,9 +24,9 @@ npm run db:migrate:remote
 npm run deploy
 ```
 
-Enquanto não houver chaves Stripe configuradas, o portal continua a mostrar o estado do trial, mas o botão de assinatura indica que o pagamento ainda não está configurado.
+Enquanto não houver chaves Stripe configuradas, o portal continua a mostrar o estado do trial, mas o botão de pagamento indica que o pagamento ainda não está configurado.
 
-### Testar uma assinatura com dinheiro fictício
+### Testar um pagamento com dinheiro fictício
 
 ```powershell
 cd cloudflare
@@ -35,7 +35,7 @@ cd ..
 node tools/testar-stripe.mjs
 ```
 
-O teste pede a chave secreta de **teste** da Stripe (`sk_test_…`), recusa chaves reais e corre o portal só neste computador, com uma base temporária que é apagada no fim. Não uses chaves de teste no portal publicado: qualquer pessoa poderia assinar com um cartão fictício.
+O teste pede a chave secreta de **teste** da Stripe (`sk_test_…`), recusa chaves reais e corre o portal só neste computador, com uma base temporária que é apagada no fim. Não uses chaves de teste no portal publicado: qualquer pessoa poderia ativar a app com um cartão fictício.
 
 ## Preparar a conta e a base de dados
 

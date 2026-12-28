@@ -68,62 +68,75 @@ function webhook(type, object, secret = env.STRIPE_WEBHOOK_SECRET) {
   return post('/api/billing/webhook', body, { 'Stripe-Signature': `t=${time},v1=${signature}` });
 }
 
-const subscription = (status, extra = {}) => webhook('customer.subscription.updated', { id: 'sub_1', status, ...extra });
+const pay = (extra = {}, type = 'checkout.session.completed') =>
+  webhook(type, { payment_intent: 'pi_1', payment_status: 'paid', ...extra });
 
-test('paying after the trial unlocks the app', async () => {
+test('one payment unlocks the app for good', async () => {
   const session = await login(11);
   assert.equal((await license()).status, 'inactive');
 
   const checkout = await post('/api/billing/checkout', {}, session);
   assert.equal(checkout.body.url, 'https://stripe.example/v1/checkout/sessions');
   const { form } = stripeCalls[0];
+  assert.equal(form.mode, 'payment');
   assert.equal(form['line_items[0][price_data][unit_amount]'], '499');
-  assert.equal(form['line_items[0][price_data][recurring][interval]'], 'month');
-  assert.equal(form['subscription_data[metadata][mac]'], MAC);
-  assert.equal(form['subscription_data[trial_end]'], undefined);
+  assert.equal(form['metadata[mac]'], MAC);
+  assert.ok(!Object.keys(form).some(name => /recurring|subscription/.test(name)));
 
-  await webhook('checkout.session.completed', { subscription: 'sub_1' });
-  await subscription('active');
-  assert.deepEqual({ ...await license(), device_id: 0, server_time: 0 },
-    { device_id: 0, status: 'active', expires_at: null, trial: false, server_time: 0 });
+  await pay();
+  const { status, expires_at, trial } = await license();
+  assert.deepEqual({ status, expires_at, trial }, { status: 'active', expires_at: null, trial: false });
 });
 
-test('subscribing during the trial only charges when it ends', async () => {
-  await post('/api/billing/checkout', {}, await login(2));
-  const trialEnd = Number(stripeCalls[0].form['subscription_data[trial_end]']) * 1000;
-  assert.ok(Math.abs(trialEnd - (Date.now() + 8 * DAY)) < 60_000);
+test('a paid device cannot be charged again', async () => {
+  const session = await login(2);
+  await pay();
+  assert.equal((await post('/api/billing/checkout', {}, session)).status, 409);
+  assert.equal(stripeCalls.length, 0);
 });
 
-for (const status of ['past_due', 'unpaid', 'paused', 'active', 'trialing']) {
-  test(`a ${status} subscription opens its management instead of a second checkout`, async () => {
-    const session = await login(11);
-    await subscription(status);
-    await post('/api/billing/checkout', {}, session);
-    assert.deepEqual(stripeCalls.map(call => call.path), ['/v1/billing_portal/sessions']);
-    assert.equal(stripeCalls[0].form.customer, 'cus_1');
-  });
-}
-
-test('a failed payment locks the app and paying it unlocks it again', async () => {
+test('a slow payment method only unlocks the app when the money arrives', async () => {
   await login(11);
-  await subscription('active');
-  await subscription('past_due');
+  await pay({ payment_status: 'unpaid' });
   assert.equal((await license()).status, 'inactive');
-  await subscription('active');
+  await pay({}, 'checkout.session.async_payment_succeeded');
   assert.equal((await license()).status, 'active');
 });
 
-test('an ended subscription locks the app and allows subscribing again', async () => {
+test('a full refund locks the app, and a repeated event does not unlock it', async () => {
   const session = await login(11);
-  await subscription('active');
-  await webhook('customer.subscription.deleted', { id: 'sub_1', current_period_end: Math.floor(Date.now() / 1000) - 60 });
+  await pay();
+  await webhook('charge.refunded', { payment_intent: 'pi_1', refunded: false });
+  assert.equal((await license()).status, 'active');
+  await webhook('charge.refunded', { payment_intent: 'pi_1', refunded: true });
+  assert.equal((await license()).status, 'inactive');
+  await pay();
   assert.equal((await license()).status, 'inactive');
   await post('/api/billing/checkout', {}, session);
-  assert.equal(stripeCalls[0].path, '/v1/checkout/sessions');
+  await pay({ payment_intent: 'pi_2' });
+  assert.equal((await license()).status, 'active');
+});
+
+test('refunding a duplicate payment keeps the app unlocked', async () => {
+  await login(11);
+  await pay();
+  await pay({ payment_intent: 'pi_2' });
+  await webhook('charge.refunded', { payment_intent: 'pi_2', refunded: true });
+  assert.equal((await license()).status, 'active');
+});
+
+test('only a lost dispute locks the app', async () => {
+  await login(11);
+  await pay();
+  await webhook('charge.dispute.closed', { payment_intent: 'pi_1', status: 'won' });
+  assert.equal((await license()).status, 'active');
+  await webhook('charge.dispute.closed', { payment_intent: 'pi_1', status: 'lost' });
+  assert.equal((await license()).status, 'inactive');
 });
 
 test('a webhook with the wrong signature changes nothing', async () => {
   await login(11);
-  assert.equal((await webhook('customer.subscription.updated', { id: 'sub_1', status: 'active' }, 'outro')).status, 400);
+  const { status } = await webhook('checkout.session.completed', { payment_intent: 'pi_1', payment_status: 'paid' }, 'outro');
+  assert.equal(status, 400);
   assert.equal((await license()).status, 'inactive');
 });

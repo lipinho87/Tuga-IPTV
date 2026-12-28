@@ -903,7 +903,7 @@ function licenseBanner() {
   if (status !== 'active') return { kind: 'problem', text: licenseProblem() };
   if (trial) {
     const days = Math.max(0, Math.ceil((expiresAt - Date.now()) / 86400000));
-    return { kind: 'trial', text: `Trial gratuito: ${days === 1 ? 'falta 1 dia' : `faltam ${days} dias`} · depois, 4,99 €/mês` };
+    return { kind: 'trial', text: `Trial gratuito: ${days === 1 ? 'falta 1 dia' : `faltam ${days} dias`} · depois, 4,99 € uma só vez` };
   }
   return { kind: 'active', text: expiresAt ? `Licença ativa até ${new Date(expiresAt).toLocaleDateString('pt-PT')}` : 'Licença ativa' };
 }
@@ -966,7 +966,7 @@ async function leavePairing(next) {
 function licenseProblem() {
   const { status, error, expiresAt } = state.license;
   if (error) return error;
-  if (status === 'inactive' && expiresAt && expiresAt <= Date.now()) return 'O período de teste ou a licença terminou. Ativa a assinatura para continuares.';
+  if (status === 'inactive' && expiresAt && expiresAt <= Date.now()) return 'O período de teste ou a licença terminou. Ativa a aplicação para continuares.';
   return 'Este dispositivo não tem uma licença ativa.';
 }
 
@@ -979,9 +979,9 @@ function showActivation() {
   app.innerHTML = `<main class="activation">
     ${brandLockup()}
     <h1>Ativação do dispositivo</h1>
-    <p>Trial gratuito de 10 dias; depois, 4,99 €/mês. Copia o ID ou introduz um código de ativação.</p>
+    <p>Trial gratuito de 10 dias; depois, 4,99 € uma só vez. Copia o ID ou introduz um código de ativação.</p>
     <div class="pair-field-row activation-id"><span class="pair-field-icon" aria-hidden="true">▣</span><div class="pair-field-content"><span class="pair-field-label">ID do dispositivo (UUID)</span><span class="pair-field-value">${esc(id)}</span></div><button class="pair-copy-btn" id="activation-copy">⧉ Copiar</button></div>
-    <p class="activation-portal">Para assinar no portal: MAC ${esc(state.settings.mac)} · Chave ${esc(state.settings.key)}</p>
+    <p class="activation-portal">Para ativar no portal: MAC ${esc(state.settings.mac)} · Chave ${esc(state.settings.key)}</p>
     <input id="activation-code" placeholder="Código de ativação" autocomplete="off" spellcheck="false">
     <p id="activation-status" role="status">${esc(licenseProblem())}</p>
     <div class="activation-actions"><button class="pair-btn outline" id="activation-submit">Ativar com código</button><button class="pair-btn outline" id="activation-retry">Verificar licença</button><button class="pair-btn outline" id="activation-portal">Abrir portal</button></div>
@@ -1009,7 +1009,7 @@ function showActivation() {
     else if (state.route === 'activation') status.textContent = licenseProblem();
   };
   $('#activation-portal').onclick = () => window.tuga.openExternal(serviceBase());
-  // Regista o MAC no portal, para poder ser usado lá na assinatura.
+  // Regista o MAC no portal, para poder ser usado lá no pagamento.
   portalRequest('/api/app/access').then(saveSettings).catch(() => {});
 }
 

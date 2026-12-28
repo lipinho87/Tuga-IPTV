@@ -1,4 +1,4 @@
-// Experimenta uma assinatura com dinheiro fictício, sem tocar no portal publicado:
+// Experimenta um pagamento com dinheiro fictício, sem tocar no portal publicado:
 //   node tools/testar-stripe.mjs
 // Corre o portal neste computador com uma base temporária e a área de testes da Stripe.
 import { spawn, spawnSync } from 'node:child_process';
@@ -124,7 +124,7 @@ Portal de teste pronto. A app está bloqueada, como depois do período de teste.
 
   1. Abre ${PORTAL}/#activation
   2. Entra com o MAC ${MAC} e o código ${KEY}
-  3. Assina com o cartão fictício 4242 4242 4242 4242, uma data futura e qualquer CVC
+  3. Paga com o cartão fictício 4242 4242 4242 4242, uma data futura e qualquer CVC
 
 Deixa esta janela aberta. Ctrl+C termina e apaga tudo o que o teste guardou.
 `);
@@ -140,7 +140,7 @@ Deixa esta janela aberta. Ctrl+C termina e apaga tudo o que o teste guardou.
       const signature = createHmac('sha256', webhookSecret).update(`${time}.${body}`).digest('hex');
       await portal('/api/billing/webhook', body, { 'Stripe-Signature': `t=${time},v1=${signature}` });
       seen.add(event.id);
-      if (/^(checkout\.session\.completed|customer\.subscription\.)/.test(event.type)) console.log(`Aviso da Stripe: ${event.type}`);
+      if (/^(checkout\.session\.|charge\.refunded|charge\.dispute\.closed)/.test(event.type)) console.log(`Aviso da Stripe: ${event.type}`);
     }
     const now = await appUnlocked();
     if (now !== unlocked) console.log(now ? '✓ PAGAMENTO CONFIRMADO: a app ficou desbloqueada.' : '✗ A app voltou a ficar bloqueada.');

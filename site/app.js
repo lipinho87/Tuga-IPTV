@@ -89,30 +89,17 @@
     const title = $('billing-title');
     const copy = $('billing-copy');
     const action = $('billing-action');
-    const manage = $('billing-manage');
+    action.hidden = access.status === 'subscribed';
+    action.textContent = 'Pagar 4,99 € uma só vez';
     if (access.status === 'subscribed') {
-      title.textContent = 'Assinatura ativa';
-      copy.textContent = 'O acesso ao Tuga IPTV está ativo. A assinatura custa 4,99 €/mês.';
-      action.hidden = true;
-      manage.hidden = false;
-    } else if (['past_due', 'unpaid', 'paused'].includes(access.subscription_status)) {
-      title.textContent = 'Pagamento em falta';
-      copy.textContent = 'Não foi possível cobrar a tua assinatura. Atualiza o método de pagamento para continuares a usar a aplicação.';
-      action.textContent = 'Atualizar pagamento';
-      action.hidden = false;
-      manage.hidden = true;
+      title.textContent = 'Aplicação ativada';
+      copy.textContent = 'Este dispositivo está pago e não há mais cobranças. Volta a abrir a aplicação.';
     } else if (access.allowed) {
       title.textContent = `Período de teste gratuito · ${access.days_remaining} dias restantes`;
-      copy.textContent = 'Depois do trial, a assinatura custa 4,99 €/mês. Adiciona um método de pagamento para continuar sem interrupções.';
-      action.textContent = 'Ativar assinatura';
-      action.hidden = false;
-      manage.hidden = true;
+      copy.textContent = 'Depois do trial, a aplicação custa 4,99 €, uma só vez. Podes pagar já ou esperar pelo fim do teste.';
     } else {
       title.textContent = 'O período de teste terminou';
-      copy.textContent = 'O trial terminou. A gestão das listas continua disponível; para usar a aplicação, ativa a assinatura de 4,99 €/mês.';
-      action.textContent = 'Assinar por 4,99 €/mês';
-      action.hidden = false;
-      manage.hidden = Boolean(!access.can_manage_subscription);
+      copy.textContent = 'O trial terminou. A gestão das listas continua disponível; para usar a aplicação, paga 4,99 € uma só vez.';
     }
     render();
   }
@@ -121,18 +108,34 @@
     setAccess(await api('/api/app/access'));
   }
 
-  async function billingAction(path) {
+  async function startPayment() {
     $('billing-error').textContent = '';
-    const button = path.endsWith('portal') ? $('billing-manage') : $('billing-action');
+    const button = $('billing-action');
     button.disabled = true;
     try {
-      const result = await api(path, { method: 'POST', body: '{}' });
+      const result = await api('/api/billing/checkout', { method: 'POST', body: '{}' });
       if (!result.url) throw new Error('O serviço de pagamentos não devolveu um endereço válido.');
       window.location.assign(result.url);
     } catch (error) {
       $('billing-error').textContent = error.message;
       button.disabled = false;
     }
+  }
+
+  // O aviso da Stripe pode chegar depois do cliente: até lá, não lhe mostra o botão para pagar outra vez.
+  async function confirmPayment() {
+    for (let attempt = 0; access.status !== 'subscribed' && attempt < 10; attempt += 1) {
+      $('billing-title').textContent = 'A confirmar o pagamento…';
+      $('billing-copy').textContent = 'Demora normalmente alguns segundos.';
+      $('billing-action').hidden = true;
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      if (!token) return;
+      const latest = await api('/api/app/access').catch(() => access);
+      if (latest.status === 'subscribed') setAccess(latest);
+    }
+    if (access.status === 'subscribed') return;
+    $('billing-title').textContent = 'Pagamento por confirmar';
+    $('billing-copy').textContent = 'Ainda não recebemos a confirmação. Não pagues outra vez: volta a abrir esta página daqui a uns minutos ou contacta-nos.';
   }
 
   async function loadPlaylists() {
@@ -218,8 +221,7 @@
     setSignedIn(false);
   });
 
-  $('billing-action').addEventListener('click', () => billingAction('/api/billing/checkout'));
-  $('billing-manage').addEventListener('click', () => billingAction('/api/billing/portal'));
+  $('billing-action').addEventListener('click', startPayment);
 
   $('show-key').addEventListener('click', () => {
     const input = $('login-key');
@@ -414,7 +416,6 @@
   const billingResult = new URLSearchParams(location.search).get('billing');
   if (billingResult) {
     history.replaceState(null, '', '/#activation');
-    if (billingResult === 'success') showToast('Assinatura concluída. Volta a abrir a aplicação.');
     if (billingResult === 'cancelled') showToast('Pagamento cancelado. Nada foi cobrado.');
   }
   const requestedPage = location.hash.slice(1);
@@ -426,8 +427,10 @@
       setAccess(currentAccess);
       setPlaylists(result.playlists);
       setSignedIn(true);
+      if (billingResult === 'success') confirmPayment();
     }).catch(() => signOutLocally());
   } else {
     setSignedIn(false);
+    if (billingResult === 'success') showToast('Pagamento concluído. Volta a abrir a aplicação.');
   }
 })();

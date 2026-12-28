@@ -4,7 +4,7 @@ const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_LOGIN_ATTEMPTS = 8;
 const MAX_BODY_BYTES = 256_000;
 const TRIAL_LENGTH_MS = 10 * 24 * 60 * 60 * 1000;
-const SUBSCRIPTION_PRICE_CENTS = 499;
+const PRICE_CENTS = 499;
 
 export default {
   async fetch(request, env) {
@@ -79,10 +79,6 @@ async function handleApi(request, env, url) {
     return createCheckout(request, env, mac);
   }
 
-  if (url.pathname === '/api/billing/portal' && request.method === 'POST') {
-    return createCustomerPortal(request, env, mac);
-  }
-
   if (url.pathname === '/api/playlists' && request.method === 'GET') {
     return jsonResponse(request, 200, { playlists: await publicPlaylists(env.DB, mac) });
   }
@@ -90,7 +86,7 @@ async function handleApi(request, env, url) {
   if (url.pathname === '/api/app/playlists' && request.method === 'GET') {
     const access = await accessForMac(env.DB, mac);
     if (!access.allowed) return jsonResponse(request, 402, {
-      error: 'O período de teste terminou. Ativa a assinatura para sincronizar as listas.',
+      error: 'O período de teste terminou. Ativa a aplicação no portal para sincronizar as listas.',
       access,
     });
     const { results = [] } = await env.DB.prepare(
@@ -347,13 +343,13 @@ async function deviceCheck(request, env) {
   const trialExpiresAt = Number(device.trial_started_at) + TRIAL_LENGTH_MS;
   const licenseActive = license && license.status === 'active'
     && (!license.expires_at || Number(license.expires_at) > now);
-  const subscribed = !licenseActive && hasSubscription(portal, now);
-  const trialActive = !license && !subscribed && device.status === 'active' && now < trialExpiresAt;
-  const active = device.status === 'active' && (Boolean(licenseActive) || subscribed || trialActive);
+  const paid = !licenseActive && Boolean(portal?.paid_at);
+  const trialActive = !license && !paid && device.status === 'active' && now < trialExpiresAt;
+  const active = device.status === 'active' && (Boolean(licenseActive) || paid || trialActive);
   const payload = {
     device_id: deviceId,
     status: active ? 'active' : 'inactive',
-    expires_at: licenseActive ? (license.expires_at || null) : subscribed ? null : trialExpiresAt,
+    expires_at: licenseActive ? (license.expires_at || null) : paid ? null : trialExpiresAt,
     trial: Boolean(trialActive),
     server_time: now,
   };
@@ -365,25 +361,10 @@ async function verifiedPortalDevice(env, data) {
   const key = String(data.legacy_key || '').trim();
   if (!mac || !/^\d{6}$/.test(key)) return null;
   const portal = await env.DB.prepare(`SELECT mac, key_salt, key_hash, trial_started_at,
-    subscription_status, subscription_period_end FROM portal_devices WHERE mac = ?`).bind(mac).first();
+    paid_at FROM portal_devices WHERE mac = ?`).bind(mac).first();
   if (!portal) return null;
   const suppliedHash = await hashDeviceKey(env.TUGA_ENCRYPTION_KEY, mac, key, toBytes(portal.key_salt));
   return constantTimeEqual(toBytes(portal.key_hash), suppliedHash) ? portal : null;
-}
-
-function isPaidStatus(status) {
-  return ['active', 'trialing'].includes(String(status || '').toLowerCase());
-}
-
-function needsPayment(status) {
-  return ['past_due', 'unpaid', 'paused'].includes(String(status || '').toLowerCase());
-}
-
-function hasSubscription(portal, now) {
-  if (!portal) return false;
-  return isPaidStatus(portal.subscription_status)
-    || (String(portal.subscription_status || '').toLowerCase() === 'canceled'
-      && Number(portal.subscription_period_end || 0) > now);
 }
 
 async function deviceActivate(request, env) {
@@ -591,22 +572,19 @@ async function accessForMac(db, mac) {
   await db.prepare('UPDATE portal_devices SET trial_started_at = ? WHERE mac = ? AND trial_started_at IS NULL')
     .bind(now, mac).run();
   const device = await db.prepare(
-    'SELECT trial_started_at, stripe_customer_id, subscription_status, subscription_period_end FROM portal_devices WHERE mac = ?',
+    'SELECT trial_started_at, paid_at FROM portal_devices WHERE mac = ?',
   ).bind(mac).first();
   const trialStartedAt = Number(device.trial_started_at || now);
   const trialEndsAt = trialStartedAt + TRIAL_LENGTH_MS;
-  const subscriptionStatus = String(device.subscription_status || '').toLowerCase();
-  const subscribed = hasSubscription(device, now);
+  const paid = Boolean(device.paid_at);
   const trialActive = now < trialEndsAt;
   return {
-    allowed: subscribed || trialActive,
-    status: subscribed ? 'subscribed' : trialActive ? 'trial' : 'expired',
+    allowed: paid || trialActive,
+    // Installed apps already know a paid device as "subscribed".
+    status: paid ? 'subscribed' : trialActive ? 'trial' : 'expired',
     trial_started_at: trialStartedAt,
     trial_ends_at: trialEndsAt,
     days_remaining: Math.max(0, Math.ceil((trialEndsAt - now) / (24 * 60 * 60 * 1000))),
-    subscription_status: subscriptionStatus,
-    subscription_period_end: device.subscription_period_end || 0,
-    can_manage_subscription: Boolean(device.stripe_customer_id),
   };
 }
 
@@ -615,59 +593,27 @@ async function createCheckout(request, env, mac) {
     error: 'O pagamento ainda não está configurado. Tenta novamente mais tarde.',
   });
   const current = await accessForMac(env.DB, mac);
-  // Stripe keeps retrying a subscription with a failed payment, so a second checkout could charge twice.
-  if (isPaidStatus(current.subscription_status) || needsPayment(current.subscription_status)) {
-    return createCustomerPortal(request, env, mac);
-  }
-  const device = await env.DB.prepare('SELECT stripe_customer_id FROM portal_devices WHERE mac = ?')
-    .bind(mac).first();
+  if (current.status === 'subscribed') return jsonResponse(request, 409, {
+    error: 'Este dispositivo já está pago. Volta a abrir a aplicação.',
+  });
   const origin = new URL(request.url).origin;
   const form = new URLSearchParams({
-    mode: 'subscription',
+    mode: 'payment',
     success_url: `${origin}/?billing=success`,
     cancel_url: `${origin}/?billing=cancelled`,
     'line_items[0][price_data][currency]': 'eur',
-    'line_items[0][price_data][unit_amount]': String(SUBSCRIPTION_PRICE_CENTS),
-    'line_items[0][price_data][recurring][interval]': 'month',
+    'line_items[0][price_data][unit_amount]': String(PRICE_CENTS),
     'line_items[0][price_data][product_data][name]': 'Tuga IPTV',
     'line_items[0][quantity]': '1',
     'metadata[mac]': mac,
-    'subscription_data[metadata][mac]': mac,
-    'payment_method_collection': 'always',
+    'payment_intent_data[metadata][mac]': mac,
   });
-  if (device.stripe_customer_id) form.set('customer', device.stripe_customer_id);
-  const remainingMs = current.trial_ends_at - Date.now();
-  if (remainingMs >= 48 * 60 * 60 * 1000) {
-    form.set('subscription_data[trial_end]', String(Math.floor(current.trial_ends_at / 1000)));
-  }
   try {
     const checkout = await stripeRequest(env.STRIPE_SECRET_KEY, '/v1/checkout/sessions', form);
     return jsonResponse(request, 200, { url: checkout.url });
   } catch (error) {
     console.error('Stripe checkout failed:', error.message);
     return jsonResponse(request, 502, { error: 'Não foi possível iniciar o pagamento. Tenta novamente.' });
-  }
-}
-
-async function createCustomerPortal(request, env, mac) {
-  if (!env.STRIPE_SECRET_KEY) return jsonResponse(request, 503, {
-    error: 'O pagamento ainda não está configurado. Tenta novamente mais tarde.',
-  });
-  const device = await env.DB.prepare('SELECT stripe_customer_id FROM portal_devices WHERE mac = ?')
-    .bind(mac).first();
-  if (!device?.stripe_customer_id) return jsonResponse(request, 404, {
-    error: 'Ainda não existe uma assinatura para este dispositivo.',
-  });
-  try {
-    const form = new URLSearchParams({
-      customer: device.stripe_customer_id,
-      return_url: new URL(request.url).origin,
-    });
-    const portal = await stripeRequest(env.STRIPE_SECRET_KEY, '/v1/billing_portal/sessions', form);
-    return jsonResponse(request, 200, { url: portal.url });
-  } catch (error) {
-    console.error('Stripe customer portal failed:', error.message);
-    return jsonResponse(request, 502, { error: 'Não foi possível abrir a gestão da assinatura.' });
   }
 }
 
@@ -698,40 +644,24 @@ async function stripeWebhook(request, env) {
   catch { return jsonResponse(request, 400, { error: 'Evento inválido.' }); }
 
   const object = event.data?.object || {};
-  const subscription = event.type.startsWith('customer.subscription.');
-  const checkout = event.type === 'checkout.session.completed';
-  if (!subscription && !checkout) return jsonResponse(request, 200, { received: true });
-  const mac = normalizeMac(object.metadata?.mac || object.subscription_details?.metadata?.mac);
-  if (!mac) return jsonResponse(request, 200, { received: true, ignored: true });
+  const paymentId = typeof object.payment_intent === 'string' ? object.payment_intent : object.payment_intent?.id;
+  if (!paymentId) return jsonResponse(request, 200, { received: true, ignored: true });
 
-  const customerId = typeof object.customer === 'string' ? object.customer : object.customer?.id || '';
-  const subscriptionId = subscription ? object.id : (typeof object.subscription === 'string' ? object.subscription : object.subscription?.id || '');
-  let status = checkout ? 'trialing' : (event.type === 'customer.subscription.deleted' ? 'canceled' : String(object.status || ''));
-  // Newer Stripe API versions report the period on the subscription item.
-  let periodEnd = Number(object.current_period_end || object.items?.data?.[0]?.current_period_end || 0) * 1000;
-  const current = await env.DB.prepare(`SELECT stripe_subscription_id, subscription_status, subscription_period_end
-    FROM portal_devices WHERE mac = ?`).bind(mac).first();
-  const sameSubscription = current?.stripe_subscription_id === subscriptionId;
-  // Stripe does not guarantee event order: a late event
-  // must not revoke a subscription that is paid, nor revive one that has ended.
-  const lateFailure = isPaidStatus(current?.subscription_status) && !isPaidStatus(status)
-    && (!sameSubscription || status === 'incomplete');
-  const lateSuccess = sameSubscription && current.subscription_status === 'canceled' && isPaidStatus(status);
-  if (!checkout && (lateFailure || lateSuccess)) {
-    return jsonResponse(request, 200, { received: true, ignored: true });
+  // Some payment methods only confirm the money after the checkout has completed.
+  const paid = object.payment_status === 'paid'
+    && ['checkout.session.completed', 'checkout.session.async_payment_succeeded'].includes(event.type);
+  const returned = (event.type === 'charge.refunded' && object.refunded)
+    || (event.type === 'charge.dispute.closed' && object.status === 'lost');
+  const mac = normalizeMac(object.metadata?.mac);
+  if (paid && mac) {
+    // Stripe can repeat an event: a payment that was already returned must not unlock the device again.
+    await env.DB.prepare(`UPDATE portal_devices SET stripe_payment_id = ?, paid_at = ?
+      WHERE mac = ? AND paid_at IS NULL AND stripe_payment_id IS NOT ?`)
+      .bind(paymentId, Date.now(), mac, paymentId).run();
+  } else if (returned) {
+    await env.DB.prepare('UPDATE portal_devices SET paid_at = NULL WHERE stripe_payment_id = ?')
+      .bind(paymentId).run();
   }
-  // The subscription's own events are more precise than the completed checkout.
-  if (checkout && sameSubscription && current.subscription_status && current.subscription_status !== 'incomplete') {
-    status = current.subscription_status;
-    periodEnd = Number(current.subscription_period_end || 0);
-  }
-  await env.DB.prepare(`UPDATE portal_devices SET
-      stripe_customer_id = COALESCE(NULLIF(?, ''), stripe_customer_id),
-      stripe_subscription_id = COALESCE(NULLIF(?, ''), stripe_subscription_id),
-      subscription_status = ?,
-      subscription_period_end = ?
-    WHERE mac = ?`)
-    .bind(customerId, subscriptionId, status, periodEnd, mac).run();
   return jsonResponse(request, 200, { received: true });
 }
 

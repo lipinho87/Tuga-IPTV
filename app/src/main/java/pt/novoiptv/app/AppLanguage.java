@@ -38,8 +38,8 @@ final class AppLanguage {
         add("Versão ", "Version "); add("Nova versão disponível: ", "New version available: ");
         add("Ver atualizações", "View updates"); add("Desejas sair da aplicação?", "Do you want to exit the app?");
         add("OK", "OK"); add("Ativação do dispositivo", "Device activation");
-        add("Trial gratuito de 10 dias; depois, 4,99 €/mês. Copia o ID ou introduz um código de ativação.",
-                "10-day free trial; then €4.99/month. Copy the ID or enter an activation code.");
+        add("Trial gratuito de 10 dias; depois, 4,99 € uma só vez. Copia o ID ou introduz um código de ativação.",
+                "10-day free trial; then €4.99, one payment. Copy the ID or enter an activation code.");
         add("Ativar com código", "Activate with code"); add("Verificar licença", "Check license");
         add("Dispositivo ativado.", "Device activated.");
         add("Não foi possível reproduzir este vídeo.", "This video could not be played.");
@@ -50,7 +50,7 @@ final class AppLanguage {
         add("O servidor está ocupado. A tentar de novo…", "The server is busy. Trying again…");
         add("A tua lista pode estar a ser usada noutro aparelho ou ter expirado.\nFecha-a lá e tenta de novo daqui a uns minutos.",
                 "Your playlist may be in use on another device or have expired.\nClose it there and try again in a few minutes.");
-        add("Para assinar no portal: MAC ", "To subscribe on the portal: MAC "); add("Abrir portal", "Open portal");
+        add("Para ativar no portal: MAC ", "To activate on the portal: MAC "); add("Abrir portal", "Open portal");
         add("Adiciona a tua primeira lista", "Add your first playlist");
         add("Acede ao website de gestão e introduz os dados abaixo para associares a tua lista.",
                 "Open the management website and enter the details below to link your playlist.");
