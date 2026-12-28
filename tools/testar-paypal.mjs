@@ -95,6 +95,7 @@ async function main() {
   writeFileSync(envFile, [
     `PAYPAL_API=${PAYPAL}`,
     'PAYPAL_MBWAY=on',
+    'PAYPAL_WEBHOOK_ID=teste',
     `PAYPAL_CLIENT_ID=${id}`,
     `PAYPAL_CLIENT_SECRET=${secret}`,
     `TUGA_ENCRYPTION_KEY=${randomBytes(32).toString('base64')}`,

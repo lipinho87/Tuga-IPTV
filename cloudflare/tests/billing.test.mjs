@@ -231,3 +231,11 @@ test('no payment starts until the customer accepts immediate activation', async 
   assert.match(description, /perder o direito de desistir/);
   assert.ok(description.length <= 127);
 });
+
+test('until the PayPal keys are set, the portal offers no payment', async () => {
+  env.PAYPAL_WEBHOOK_ID = undefined;
+  const session = await login(11);
+  const response = await worker.fetch(new Request(`${ORIGIN}/api/app/access`, { headers: session }), env);
+  assert.equal((await response.json()).payments, false);
+  assert.equal((await checkout(session)).status, 503);
+});

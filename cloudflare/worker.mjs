@@ -72,8 +72,12 @@ async function handleApi(request, env, url) {
   }
 
   if (url.pathname === '/api/app/access' && request.method === 'GET') {
-    // PayPal has to approve MB WAY for the account first.
-    return jsonResponse(request, 200, { ...await accessForMac(env.DB, mac), mbway: env.PAYPAL_MBWAY === 'on' });
+    return jsonResponse(request, 200, {
+      ...await accessForMac(env.DB, mac),
+      payments: paymentsReady(env),
+      // PayPal has to approve MB WAY for the account first.
+      mbway: env.PAYPAL_MBWAY === 'on',
+    });
   }
 
   if (url.pathname === '/api/billing/checkout' && request.method === 'POST') {
@@ -613,8 +617,13 @@ async function accessForMac(db, mac) {
   };
 }
 
+// Until every key is set, the portal shows no payment buttons.
+function paymentsReady(env) {
+  return Boolean(env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET && env.PAYPAL_WEBHOOK_ID);
+}
+
 async function createCheckout(request, env, mac) {
-  if (!env.PAYPAL_CLIENT_ID || !env.PAYPAL_CLIENT_SECRET) return jsonResponse(request, 503, {
+  if (!paymentsReady(env)) return jsonResponse(request, 503, {
     error: 'O pagamento ainda não está configurado. Tenta novamente mais tarde.',
   });
   const data = await jsonBody(request);
@@ -746,7 +755,7 @@ async function paypalRequest(env, method, path, body, requestId) {
 }
 
 async function paypalWebhook(request, env) {
-  if (!env.PAYPAL_WEBHOOK_ID || !env.PAYPAL_CLIENT_ID || !env.PAYPAL_CLIENT_SECRET) {
+  if (!paymentsReady(env)) {
     return jsonResponse(request, 503, { error: 'Webhook não configurado.' });
   }
   const rawBody = await request.text();

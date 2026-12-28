@@ -4,6 +4,7 @@
   let type = 'm3u';
   let playlists = [];
   let access = null;
+  let paymentsOn = false;
   let toastTimer;
   let loginMode = 'activate';
   let editingPlaylistId = null;
@@ -89,7 +90,10 @@
     const title = $('billing-title');
     const copy = $('billing-copy');
     const action = $('billing-action');
-    action.hidden = access.status === 'subscribed';
+    // Sem as chaves do PayPal no servidor, ainda não se pode pagar.
+    if (value.payments !== undefined) paymentsOn = value.payments;
+    action.hidden = access.status === 'subscribed' || !paymentsOn;
+    $('billing-terms').hidden = action.hidden;
     if (action.hidden) $('mbway-form').hidden = true;
     $('billing-consent-row').hidden = action.hidden;
     if (access.mbway !== undefined) $('pay-mbway').hidden = !access.mbway;
@@ -98,10 +102,14 @@
       copy.textContent = 'Este dispositivo está pago e não há mais cobranças. Volta a abrir a aplicação.';
     } else if (access.allowed) {
       title.textContent = `Período de teste gratuito · ${access.days_remaining} dias restantes`;
-      copy.textContent = 'Depois do trial, a aplicação custa 4,99 €, uma só vez. Podes pagar já ou esperar pelo fim do teste.';
+      copy.textContent = paymentsOn
+        ? 'Depois do trial, a aplicação custa 4,99 €, uma só vez. Podes pagar já ou esperar pelo fim do teste.'
+        : 'Depois do trial, a aplicação custa 4,99 €, uma só vez. O pagamento ainda não está disponível.';
     } else {
       title.textContent = 'O período de teste terminou';
-      copy.textContent = 'O trial terminou. A gestão das listas continua disponível; para usar a aplicação, paga 4,99 € uma só vez.';
+      copy.textContent = paymentsOn
+        ? 'O trial terminou. A gestão das listas continua disponível; para usar a aplicação, paga 4,99 € uma só vez.'
+        : 'O pagamento ainda não está disponível. Para ativar a aplicação, escreve para tugaiptv.app@gmail.com.';
     }
     render();
   }

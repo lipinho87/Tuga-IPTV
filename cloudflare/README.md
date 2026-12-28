@@ -18,6 +18,8 @@ npx wrangler secret put PAYPAL_CLIENT_SECRET
 npx wrangler secret put PAYPAL_WEBHOOK_ID
 ```
 
+Enquanto faltar algum destes três segredos, o portal esconde os botões de pagamento. **Antes de os definires**, acrescenta a `site/termos.html` o nome, o NIF e a morada de quem vende.
+
 Um reembolso total ou um pagamento revertido pelo PayPal desativa o dispositivo. O preço está em `PRICE`, no Worker. O administrador também pode ativar um dispositivo à mão em `/admin.html` > **Ativar sem pagamento**, com o MAC mostrado na aplicação.
 
 Depois de configurar os segredos, publica o Worker e aplica a nova migração D1:
@@ -26,8 +28,6 @@ Depois de configurar os segredos, publica o Worker e aplica a nova migração D1
 npm run db:migrate:remote
 npm run deploy
 ```
-
-Enquanto não houver chaves PayPal configuradas, o portal continua a mostrar o estado do trial, mas o botão de pagamento indica que o pagamento ainda não está configurado.
 
 ### Testar um pagamento com dinheiro fictício
 
