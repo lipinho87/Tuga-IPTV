@@ -4,6 +4,7 @@
   let type = 'm3u';
   let playlists = [];
   let access = null;
+  let paymentsOn = false;
   let toastTimer;
   let loginMode = 'activate';
   let editingPlaylistId = null;
@@ -89,24 +90,26 @@
     const title = $('billing-title');
     const copy = $('billing-copy');
     const action = $('billing-action');
-    const manage = $('billing-manage');
+    // Sem as chaves do PayPal no servidor, ainda não se pode pagar.
+    if (value.payments !== undefined) paymentsOn = value.payments;
+    action.hidden = access.status === 'subscribed' || !paymentsOn;
+    $('billing-terms').hidden = action.hidden;
+    if (action.hidden) $('mbway-form').hidden = true;
+    $('billing-consent-row').hidden = action.hidden;
+    if (access.mbway !== undefined) $('pay-mbway').hidden = !access.mbway;
     if (access.status === 'subscribed') {
-      title.textContent = 'Assinatura ativa';
-      copy.textContent = 'O acesso ao Tuga IPTV está ativo. A assinatura custa 4,99 €/mês.';
-      action.hidden = true;
-      manage.hidden = false;
+      title.textContent = 'Aplicação ativada';
+      copy.textContent = 'Este dispositivo está pago e não há mais cobranças. Volta a abrir a aplicação.';
     } else if (access.allowed) {
       title.textContent = `Período de teste gratuito · ${access.days_remaining} dias restantes`;
-      copy.textContent = 'Depois do trial, a assinatura custa 4,99 €/mês. Adiciona um método de pagamento para continuar sem interrupções.';
-      action.textContent = 'Ativar assinatura';
-      action.hidden = false;
-      manage.hidden = true;
+      copy.textContent = paymentsOn
+        ? 'Depois do trial, a aplicação custa 4,99 €, uma só vez. Podes pagar já ou esperar pelo fim do teste.'
+        : 'Depois do trial, a aplicação custa 4,99 €, uma só vez. O pagamento ainda não está disponível.';
     } else {
       title.textContent = 'O período de teste terminou';
-      copy.textContent = 'O trial terminou. A gestão das listas continua disponível; para usar a aplicação, ativa a assinatura de 4,99 €/mês.';
-      action.textContent = 'Assinar por 4,99 €/mês';
-      action.hidden = false;
-      manage.hidden = Boolean(!access.can_manage_subscription);
+      copy.textContent = paymentsOn
+        ? 'O trial terminou. A gestão das listas continua disponível; para usar a aplicação, paga 4,99 € uma só vez.'
+        : 'O pagamento ainda não está disponível. Para ativar a aplicação, escreve para tugaiptv.app@gmail.com.';
     }
     render();
   }
@@ -115,18 +118,56 @@
     setAccess(await api('/api/app/access'));
   }
 
-  async function billingAction(path) {
+  function setPaymentBusy(busy) {
+    for (const id of ['pay-paypal', 'pay-mbway', 'mbway-send']) $(id).disabled = busy;
+  }
+
+  async function startPayment(details) {
     $('billing-error').textContent = '';
-    const button = path.endsWith('portal') ? $('billing-manage') : $('billing-action');
-    button.disabled = true;
+    if (!$('billing-consent').checked) {
+      $('billing-error').textContent = 'Para pagar, assinala primeiro a caixa da ativação imediata.';
+      return;
+    }
+    setPaymentBusy(true);
     try {
-      const result = await api(path, { method: 'POST', body: '{}' });
-      if (!result.url) throw new Error('O serviço de pagamentos não devolveu um endereço válido.');
-      window.location.assign(result.url);
+      const result = await api('/api/billing/checkout', { method: 'POST', body: JSON.stringify({ ...details, consent: true }) });
+      if (details.method === 'mbway') {
+        await confirmPayment(result.order_id, true);
+        setPaymentBusy(false);
+      } else {
+        if (!result.url) throw new Error('O serviço de pagamentos não devolveu um endereço válido.');
+        window.location.assign(result.url);
+      }
     } catch (error) {
       $('billing-error').textContent = error.message;
-      button.disabled = false;
+      setPaymentBusy(false);
     }
+  }
+
+  // Enquanto o pagamento não se confirma, não mostra os botões para pagar outra vez.
+  async function confirmPayment(orderId, mbway) {
+    $('billing-action').hidden = true;
+    $('billing-consent-row').hidden = true;
+    $('mbway-form').hidden = true;
+    $('billing-title').textContent = mbway ? 'Aprova o pagamento na app MB WAY' : 'A confirmar o pagamento…';
+    $('billing-copy').textContent = mbway
+      ? 'Enviámos um pedido de 4,99 € para o teu telemóvel. Deixa esta página aberta.'
+      : 'Demora normalmente alguns segundos.';
+    // Um pedido MB WAY fica à espera do cliente durante alguns minutos.
+    for (let attempt = 0; attempt < (mbway ? 50 : 6); attempt += 1) {
+      if (attempt || mbway) await new Promise(resolve => setTimeout(resolve, 6000));
+      if (!token) return;
+      const latest = await api('/api/billing/confirm', { method: 'POST', body: JSON.stringify({ order_id: orderId }) })
+        .catch(() => null);
+      if (latest?.status === 'subscribed') {
+        setAccess(latest);
+        return;
+      }
+    }
+    $('billing-title').textContent = 'Pagamento por confirmar';
+    $('billing-copy').textContent = 'Ainda não recebemos a confirmação. Se aprovaste o pagamento, não pagues outra vez: volta a abrir esta página daqui a uns minutos ou contacta-nos. Se não o aprovaste, podes tentar de novo.';
+    $('billing-action').hidden = false;
+    $('billing-consent-row').hidden = false;
   }
 
   async function loadPlaylists() {
@@ -212,8 +253,15 @@
     setSignedIn(false);
   });
 
-  $('billing-action').addEventListener('click', () => billingAction('/api/billing/checkout'));
-  $('billing-manage').addEventListener('click', () => billingAction('/api/billing/portal'));
+  $('pay-paypal').addEventListener('click', () => startPayment({ method: 'paypal' }));
+  $('pay-mbway').addEventListener('click', () => {
+    $('mbway-form').hidden = !$('mbway-form').hidden;
+    if (!$('mbway-form').hidden) $('mbway-name').focus();
+  });
+  $('mbway-form').addEventListener('submit', event => {
+    event.preventDefault();
+    startPayment({ method: 'mbway', name: $('mbway-name').value, phone: $('mbway-phone').value });
+  });
 
   $('show-key').addEventListener('click', () => {
     const input = $('login-key');
@@ -404,6 +452,14 @@
   }
 
   render();
+  // O PayPal devolve o cliente a /?billing=success&token=<encomenda> ou /?billing=cancelled.
+  const returned = new URLSearchParams(location.search);
+  const billingResult = returned.get('billing');
+  const billingOrder = returned.get('token');
+  if (billingResult) {
+    history.replaceState(null, '', '/#activation');
+    if (billingResult === 'cancelled') showToast('Pagamento cancelado. Nada foi cobrado.');
+  }
   const requestedPage = location.hash.slice(1);
   setPage(['playlists', 'activation', 'app'].includes(requestedPage) ? requestedPage : 'playlists');
   loadAppRelease();
@@ -413,8 +469,10 @@
       setAccess(currentAccess);
       setPlaylists(result.playlists);
       setSignedIn(true);
+      if (billingResult === 'success' && billingOrder && currentAccess.status !== 'subscribed') confirmPayment(billingOrder, false);
     }).catch(() => signOutLocally());
   } else {
     setSignedIn(false);
+    if (billingResult === 'success') showToast('Volta a abrir a aplicação para confirmar o pagamento.');
   }
 })();

@@ -16,10 +16,11 @@ O código de ativação tem entropia aleatória e não é guardado em texto simp
 
 ## Endpoints
 
-- `POST /api/device/check` com `{ "device_id": "<uuid-v4>" }`: regista o dispositivo na primeira chamada e devolve estado/expiração dentro de um envelope assinado RSA-SHA256. Se a instalação tiver um dispositivo de portal legado autenticado, usa a data de início desse trial para não reiniciar a contagem e aceita a subscrição Stripe desse MAC como licença ativa.
+- `POST /api/device/check` com `{ "device_id": "<uuid-v4>" }`: regista o dispositivo na primeira chamada e devolve estado/expiração dentro de um envelope assinado RSA-SHA256. Se a instalação tiver um dispositivo de portal legado autenticado, usa a data de início desse trial para não reiniciar a contagem e aceita a ativação desse MAC no painel como licença ativa.
 - `POST /api/device/activate` com `{ "device_id": "<uuid-v4>", "activation_code": "TUGA-..." }`: valida o código e associa a licença ao dispositivo. Reintroduzir o código num dispositivo novo transfere a licença e bloqueia o anterior.
 - `PUT /api/playlists/:id`: atualiza uma lista guardada no portal. Pode alterar o nome e mudar entre M3U e Xtream; as novas credenciais são novamente cifradas antes de serem guardadas.
 - `POST /api/admin/login` com `{ "password": "..." }`: inicia sessão administrativa assinada, válida por oito horas.
+- `GET/PUT /api/admin/activations`: lista os MAC ativados; com `{ "mac": "...", "active": true }` ativa (ou desativa, com `false`) um dispositivo do portal sem data de fim.
 - `GET/POST /api/admin/licenses`, `GET /api/admin/devices`, `PUT /api/admin/licenses/:id/status`, `PUT /api/admin/devices/:device_id/status` e `POST /api/admin/licenses/:id/transfer`: operações do painel.
 
 O cliente valida a assinatura RSA com a chave pública incorporada na app e só aceita uma resposta correspondente ao seu UUID. Se a rede falhar, aceita a última resposta assinada por até 72 horas. A API pública limita verificações a 120 por IP/15 minutos, ativações e inícios de sessão admin a 8 por IP/15 minutos. A API e o cliente rejeitam HTTP fora de localhost para desenvolvimento.

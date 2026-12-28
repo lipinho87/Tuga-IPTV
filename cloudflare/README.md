@@ -6,16 +6,21 @@ Esta configuração publica os ficheiros em `../site`, serve a API pelo Worker e
 
 O portal está publicado em <https://tugaiptv-portal.tugaiptv.workers.dev>. A aplicação Android usa este endereço como serviço predefinido; também pode ser configurado no ecrã inicial através de **Configurar website**.
 
-## Assinatura e período de teste
+## Pagamento e período de teste
 
-O portal oferece dez dias de teste por dispositivo e uma assinatura mensal de 4,99 €. O checkout é alojado pela Stripe; a aplicação e o site só recebem o estado da assinatura confirmado pelo webhook assinado da Stripe. Para aceitar pagamentos reais, cria uma conta Stripe e configura os seguintes segredos no Worker. Nunca coloques as chaves no repositório ou na app:
+O portal oferece dez dias de teste por dispositivo. Depois, um pagamento único de 4,99 € ativa o dispositivo sem data de fim. O cliente paga com PayPal ou MB WAY e os dois são cobrados pela [API do PayPal](https://developer.paypal.com/mbway). O dispositivo só fica ativo depois de o PayPal confirmar ao Worker que recebeu o dinheiro.
+
+É preciso uma conta PayPal Business e a [aprovação do MB WAY pelo PayPal](https://developer.paypal.com/mbway). O botão MB WAY só aparece com `PAYPAL_MBWAY` igual a `on` (`npx wrangler secret put PAYPAL_MBWAY`), para definir depois dessa aprovação. Até lá, o cliente só vê o PayPal. Cria uma aplicação "Live" em <https://developer.paypal.com/dashboard/applications/live>, com um webhook para `https://tugaiptv-portal.tugaiptv.workers.dev/api/billing/webhook` e os eventos `CHECKOUT.ORDER.APPROVED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.REFUNDED` e `PAYMENT.CAPTURE.REVERSED`. Guarda os dados no Worker, nunca no repositório ou na app:
 
 ```powershell
-npx wrangler secret put STRIPE_SECRET_KEY
-npx wrangler secret put STRIPE_WEBHOOK_SECRET
+npx wrangler secret put PAYPAL_CLIENT_ID
+npx wrangler secret put PAYPAL_CLIENT_SECRET
+npx wrangler secret put PAYPAL_WEBHOOK_ID
 ```
 
-Na Stripe, cria um endpoint webhook para `https://tugaiptv-portal.tugaiptv.workers.dev/api/billing/webhook` e ativa `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated` e `customer.subscription.deleted`. Guarda o segredo de assinatura desse endpoint como `STRIPE_WEBHOOK_SECRET`. O checkout usa o preço mensal de 4,99 € definido pelo Worker, recolhe um método de pagamento e aplica o tempo de trial restante. A gestão e cancelamento passam pelo portal de cliente Stripe.
+Enquanto faltar algum destes três segredos, o portal esconde os botões de pagamento. **Antes de os definires**, acrescenta a `site/termos.html` o nome, o NIF e a morada de quem vende.
+
+Um reembolso total ou um pagamento revertido pelo PayPal desativa o dispositivo. O preço está em `PRICE`, no Worker. O administrador também pode ativar um dispositivo à mão em `/admin.html` > **Ativar sem pagamento**, com o MAC mostrado na aplicação.
 
 Depois de configurar os segredos, publica o Worker e aplica a nova migração D1:
 
@@ -24,7 +29,16 @@ npm run db:migrate:remote
 npm run deploy
 ```
 
-Enquanto não houver chaves Stripe configuradas, o portal continua a mostrar o estado do trial, mas o botão de assinatura indica que o pagamento ainda não está configurado.
+### Testar um pagamento com dinheiro fictício
+
+```powershell
+cd cloudflare
+npm ci
+cd ..
+node tools/testar-paypal.mjs
+```
+
+O teste pede o Client ID e o Secret da **sandbox** do PayPal, recusa chaves reais e corre o portal só neste computador, com uma base temporária que é apagada no fim. Não uses chaves da sandbox no portal publicado: qualquer pessoa poderia ativar a app com dinheiro fictício.
 
 ## Preparar a conta e a base de dados
 

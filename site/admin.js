@@ -30,10 +30,35 @@
   async function refresh() {
     $('dashboard-error').textContent = '';
     try {
-      const [licenseData, deviceData] = await Promise.all([api('/licenses'), api('/devices')]);
+      const [activationData, licenseData, deviceData] = await Promise.all([api('/activations'), api('/licenses'), api('/devices')]);
+      renderActivations(activationData.activations || []);
       renderLicenses(licenseData.licenses || []);
       renderDevices(deviceData.devices || []);
     } catch (error) { $('dashboard-error').textContent = error.message; }
+  }
+
+  async function setActivation(mac, active) {
+    const status = $('activate-status');
+    status.className = ''; status.textContent = '';
+    try {
+      const result = await api('/activations', { method: 'PUT', body: JSON.stringify({ mac, active }) });
+      status.className = 'success';
+      status.textContent = `${result.mac} ${active ? 'ficou ativado. Basta voltar a abrir a aplicação nesse aparelho.' : 'foi desativado.'}`;
+      if (active) $('activate-form').reset();
+      await refresh();
+    } catch (error) { status.className = 'error'; status.textContent = error.message; }
+  }
+
+  function renderActivations(items) {
+    const body = $('activations'); body.replaceChildren();
+    for (const item of items) {
+      const row = document.createElement('tr');
+      row.innerHTML = `<td><code>${escapeHtml(item.mac)}</code></td><td>${date(item.paid_at)}</td>`;
+      const actions = document.createElement('td'); actions.className = 'actions';
+      const remove = button('Desativar', 'danger');
+      remove.onclick = () => setActivation(item.mac, false);
+      actions.append(remove); row.append(actions); body.append(row);
+    }
   }
 
   function renderLicenses(items) {
@@ -63,7 +88,7 @@
     const body = $('devices'); body.replaceChildren();
     for (const device of items) {
       const row = document.createElement('tr');
-      row.innerHTML = `<td><code>${escapeHtml(device.device_id)}</code></td><td>${escapeHtml(device.status)}</td><td>${date(device.last_seen)}</td><td>${escapeHtml(device.license_status || 'Trial / sem licença')}</td>`;
+      row.innerHTML = `<td style="white-space:nowrap"><code>${escapeHtml(device.mac || '—')}</code></td><td><code>${escapeHtml(device.device_id)}</code></td><td>${escapeHtml(device.status)}</td><td>${date(device.last_seen)}</td><td>${device.paid_at ? 'Ativado para sempre' : escapeHtml(device.license_status || 'Trial / sem licença')}</td>`;
       const actions = document.createElement('td'); actions.className = 'actions';
       const change = button(device.status === 'blocked' ? 'Ativar' : 'Desativar', device.status === 'blocked' ? 'secondary' : 'danger');
       change.onclick = async () => {
@@ -71,6 +96,11 @@
         try { await api(`/devices/${encodeURIComponent(device.device_id)}/status`, { method: 'PUT', body: JSON.stringify({ status: next }) }); await refresh(); }
         catch (error) { alert(error.message); }
       };
+      if (device.mac && !device.paid_at) {
+        const activate = button('Ativar sem pagamento', 'secondary');
+        activate.onclick = () => setActivation(device.mac, true);
+        actions.append(activate);
+      }
       actions.append(change); row.append(actions); body.append(row);
     }
   }
@@ -99,6 +129,7 @@
       $('created-codes').hidden = false; await refresh();
     } catch (error) { $('create-error').textContent = error.message; }
   });
+  $('activate-form').addEventListener('submit', event => { event.preventDefault(); setActivation($('activate-mac').value, true); });
   $('reload').onclick = refresh;
   $('logout').onclick = signOut;
   showDashboard(Boolean(token));

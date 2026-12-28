@@ -75,7 +75,7 @@ public class MainActivity extends BaseActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         TugaServiceClient.ensureTrialStart(this);
-        // The licence check sends both, to find the subscription paid on the portal.
+        // The licence check sends both, to find the payment made on the portal.
         appMacAddress();
         deviceKey();
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,
@@ -338,7 +338,7 @@ public class MainActivity extends BaseActivity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         titleParams.topMargin = dp(18);
         page.addView(title, titleParams);
-        TextView explanation = label("Trial gratuito de 10 dias; depois, 4,99 €/mês. Copia o ID ou introduz um código de ativação.",
+        TextView explanation = label("Trial gratuito de 10 dias; depois, 4,99 € uma só vez. Copia o ID ou introduz um código de ativação.",
                 15, Color.rgb(215, 216, 223), false);
         explanation.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams explanationParams = new LinearLayout.LayoutParams(
@@ -361,7 +361,7 @@ public class MainActivity extends BaseActivity {
         idNoteParams.topMargin = dp(5);
         page.addView(idNote, idNoteParams);
 
-        TextView portalNote = label("Para assinar no portal: MAC " + appMacAddress() + " · Chave " + deviceKey(),
+        TextView portalNote = label("Para ativar no portal: MAC " + appMacAddress() + " · Chave " + deviceKey(),
                 14, Color.rgb(245, 176, 75), true);
         portalNote.setGravity(Gravity.CENTER);
         portalNote.setTextIsSelectable(true);
@@ -442,7 +442,7 @@ public class MainActivity extends BaseActivity {
         });
         setContentView(page);
         activate.requestFocus();
-        // Registers the MAC on the portal, so that it can be used there to subscribe, and then
+        // Registers the MAC on the portal, so that it can be used there to pay, and then
         // lets the server align the portal's trial with this device's.
         TugaServiceClient.accessStatus(this, (access, error) -> {
             if (access != null) DeviceLicenseClient.check(this, (result, expiration, trial, offline, checkError) -> { });
@@ -480,22 +480,22 @@ public class MainActivity extends BaseActivity {
             if (trialInfo == null) return;
             if (access == null) {
                 trialInfo.setText(TugaServiceClient.baseUrl(this).isEmpty()
-                        ? "Trial gratuito de 10 dias; depois, 4,99 €/mês. Liga o website para consultar o estado."
-                        : "Trial gratuito de 10 dias; depois, 4,99 €/mês. Estado indisponível.");
+                        ? "Trial gratuito de 10 dias; depois, 4,99 € uma só vez. Liga o website para consultar o estado."
+                        : "Trial gratuito de 10 dias; depois, 4,99 € uma só vez. Estado indisponível.");
                 return;
             }
             String status = access.optString("status", "");
             if ("subscribed".equals(status)) {
-                trialInfo.setText("Subscrição ativa · 4,99 €/mês");
+                trialInfo.setText("Aplicação ativada");
             } else if ("trial".equals(status)) {
                 int days = Math.max(0, access.optInt("days_remaining", 0));
                 trialInfo.setText(days == 1
-                        ? "Trial gratuito: falta 1 dia · depois, 4,99 €/mês"
-                        : "Trial gratuito: faltam " + days + " dias · depois, 4,99 €/mês");
+                        ? "Trial gratuito: falta 1 dia · depois, 4,99 € uma só vez"
+                        : "Trial gratuito: faltam " + days + " dias · depois, 4,99 € uma só vez");
             } else if ("expired".equals(status)) {
-                trialInfo.setText("Trial terminado. Continua por 4,99 €/mês no website.");
+                trialInfo.setText("Trial terminado. Ativa por 4,99 €, uma só vez, no website.");
             } else {
-                trialInfo.setText("Trial gratuito de 10 dias; depois, 4,99 €/mês.");
+                trialInfo.setText("Trial gratuito de 10 dias; depois, 4,99 € uma só vez.");
             }
         });
     }
@@ -1324,7 +1324,7 @@ public class MainActivity extends BaseActivity {
             } else if (message != null && message.toLowerCase(Locale.ROOT).contains("teste terminou")) {
                 new AlertDialog.Builder(this)
                         .setTitle("Período de teste terminado")
-                        .setMessage("Ativa a assinatura de 4,99 €/mês no portal para continuares a usar as listas.")
+                        .setMessage("Ativa a aplicação no portal por 4,99 €, uma só vez, para continuares a usar as listas.")
                         .setPositiveButton("Abrir portal", (dialog, which) -> {
                             try { startActivity(new Intent(Intent.ACTION_VIEW,
                                     Uri.parse(TugaServiceClient.baseUrl(this)))); }
@@ -1343,11 +1343,11 @@ public class MainActivity extends BaseActivity {
             long days = Math.max(0, (remaining + 86_400_000L - 1) / 86_400_000L);
             if (AppLanguage.isEnglish(this)) {
                 return "Free trial: " + days + (days == 1 ? " day" : " days")
-                        + " left · then €4.99/month";
+                        + " left · then €4.99, one payment";
             }
             return days == 1
-                    ? "Trial gratuito: falta 1 dia · depois, 4,99 €/mês"
-                    : "Trial gratuito: faltam " + days + " dias · depois, 4,99 €/mês";
+                    ? "Trial gratuito: falta 1 dia · depois, 4,99 € uma só vez"
+                    : "Trial gratuito: faltam " + days + " dias · depois, 4,99 € uma só vez";
         }
         return licenseExpiresAt > 0
                 ? "Licença ativa até " + new java.text.SimpleDateFormat("dd/MM/yyyy", Locale.ROOT)

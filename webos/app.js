@@ -620,11 +620,11 @@ const ENGLISH = {
   "Nova versão disponível: ": "New version available: ",
   "Ver atualizações": "View updates",
   "Ativação do dispositivo": "Device activation",
-  "Trial gratuito de 10 dias; depois, 4,99 €/mês. Copia o ID ou introduz um código de ativação.": "10-day free trial; then €4.99/month. Copy the ID or enter an activation code.",
+  "Trial gratuito de 10 dias; depois, 4,99 € uma só vez. Copia o ID ou introduz um código de ativação.": "10-day free trial; then €4.99, one payment. Copy the ID or enter an activation code.",
   "Ativar com código": "Activate with code",
   "Verificar licença": "Check license",
   "Dispositivo ativado.": "Device activated.",
-  "Para assinar no portal: MAC ": "To subscribe on the portal: MAC ",
+  "Para ativar no portal: MAC ": "To activate on the portal: MAC ",
   "Abrir portal": "Open portal",
   "Adiciona a tua primeira lista": "Add your first playlist",
   "Acede ao website de gestão e introduz os dados abaixo para associares a tua lista.": "Open the management website and enter the details below to link your playlist.",
@@ -804,7 +804,7 @@ const ENGLISH = {
 };
 Object.assign(ENGLISH, {
   "A TV não disponibiliza o MAC físico; este é um identificador próprio da app.": "The TV does not expose the physical MAC; this is the app's own identifier.",
-  "Trial gratuito de 10 dias; depois, 4,99 €/mês. Assina no portal com o MAC e a chave, ou introduz um código de ativação.": "Free 10-day trial; then €4.99/month. Subscribe on the portal with the MAC and key, or enter an activation code.",
+  "Trial gratuito de 10 dias; depois, 4,99 € uma só vez. Ativa no portal com o MAC e a chave, ou introduz um código de ativação.": "Free 10-day trial; then €4.99, one payment. Activate on the portal with the MAC and key, or enter an activation code.",
   "Abre no telemóvel ou no computador:": "Open on your phone or computer:",
   "Abrir no browser": "Open in browser",
   "Abre este endereço no telemóvel ou no computador:\n\n": "Open this address on your phone or computer:\n\n ",
@@ -1761,7 +1761,7 @@ function licenseBanner() {
   if (status !== "active") return { kind: "problem", text: licenseProblem() };
   if (trial) {
     const days = Math.max(0, Math.ceil((expiresAt - Date.now()) / 864e5));
-    return { kind: "trial", text: `Trial gratuito: ${days === 1 ? "falta 1 dia" : `faltam ${days} dias`} · depois, 4,99 €/mês` };
+    return { kind: "trial", text: `Trial gratuito: ${days === 1 ? "falta 1 dia" : `faltam ${days} dias`} · depois, 4,99 € uma só vez` };
   }
   return { kind: "active", text: expiresAt ? `Licença ativa até ${new Date(expiresAt).toLocaleDateString("pt-PT")}` : "Licença ativa" };
 }
@@ -1822,7 +1822,7 @@ async function leavePairing(next) {
 function licenseProblem() {
   const { status, error, expiresAt } = state.license;
   if (error) return error;
-  if (status === "inactive" && expiresAt && expiresAt <= Date.now()) return "O período de teste ou a licença terminou. Ativa a assinatura para continuares.";
+  if (status === "inactive" && expiresAt && expiresAt <= Date.now()) return "O período de teste ou a licença terminou. Ativa a aplicação para continuares.";
   return "Este dispositivo não tem uma licença ativa.";
 }
 function showActivation() {
@@ -1834,9 +1834,9 @@ function showActivation() {
   app.innerHTML = `<main class="activation">
     ${brandLockup()}
     <h1>Ativação do dispositivo</h1>
-    <p>Trial gratuito de 10 dias; depois, 4,99 €/mês. Assina no portal com o MAC e a chave, ou introduz um código de ativação.</p>
+    <p>Trial gratuito de 10 dias; depois, 4,99 € uma só vez. Assina no portal com o MAC e a chave, ou introduz um código de ativação.</p>
     <div class="pair-field-row activation-id"><span class="pair-field-icon" aria-hidden="true">▣</span><div class="pair-field-content"><span class="pair-field-label">ID do dispositivo (UUID)</span><span class="pair-field-value">${esc(id)}</span></div><button class="pair-copy-btn" id="activation-copy">⧉ Copiar</button></div>
-    <p class="activation-portal">Para assinar no portal: MAC ${esc(state.settings.mac)} · Chave ${esc(state.settings.key)}</p>
+    <p class="activation-portal">Para ativar no portal: MAC ${esc(state.settings.mac)} · Chave ${esc(state.settings.key)}</p>
     <input id="activation-code" placeholder="Código de ativação" autocomplete="off" spellcheck="false">
     <p id="activation-status" role="status">${esc(licenseProblem())}</p>
     <div class="activation-actions"><button class="pair-btn outline" id="activation-submit">Ativar com código</button><button class="pair-btn outline" id="activation-retry">Verificar licença</button><button class="pair-btn outline" id="activation-portal">Abrir portal</button></div>

@@ -4,7 +4,7 @@ const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_LOGIN_ATTEMPTS = 8;
 const MAX_BODY_BYTES = 256_000;
 const TRIAL_LENGTH_MS = 10 * 24 * 60 * 60 * 1000;
-const SUBSCRIPTION_PRICE_CENTS = 499;
+const PRICE = '4.99';
 
 export default {
   async fetch(request, env) {
@@ -54,7 +54,7 @@ async function handleApi(request, env, url) {
     return adminApi(request, env, url);
   }
   if (url.pathname === '/api/billing/webhook' && request.method === 'POST') {
-    return stripeWebhook(request, env);
+    return paypalWebhook(request, env);
   }
 
   const mac = await authenticatedMac(request, env);
@@ -72,15 +72,20 @@ async function handleApi(request, env, url) {
   }
 
   if (url.pathname === '/api/app/access' && request.method === 'GET') {
-    return jsonResponse(request, 200, await accessForMac(env.DB, mac));
+    return jsonResponse(request, 200, {
+      ...await accessForMac(env.DB, mac),
+      payments: paymentsReady(env),
+      // PayPal has to approve MB WAY for the account first.
+      mbway: env.PAYPAL_MBWAY === 'on',
+    });
   }
 
   if (url.pathname === '/api/billing/checkout' && request.method === 'POST') {
     return createCheckout(request, env, mac);
   }
 
-  if (url.pathname === '/api/billing/portal' && request.method === 'POST') {
-    return createCustomerPortal(request, env, mac);
+  if (url.pathname === '/api/billing/confirm' && request.method === 'POST') {
+    return confirmCheckout(request, env, mac);
   }
 
   if (url.pathname === '/api/playlists' && request.method === 'GET') {
@@ -90,7 +95,7 @@ async function handleApi(request, env, url) {
   if (url.pathname === '/api/app/playlists' && request.method === 'GET') {
     const access = await accessForMac(env.DB, mac);
     if (!access.allowed) return jsonResponse(request, 402, {
-      error: 'O período de teste terminou. Ativa a assinatura para sincronizar as listas.',
+      error: 'O período de teste terminou. Ativa a aplicação no portal para sincronizar as listas.',
       access,
     });
     const { results = [] } = await env.DB.prepare(
@@ -337,6 +342,9 @@ async function deviceCheck(request, env) {
   if (portal) {
     await env.DB.prepare('UPDATE portal_devices SET trial_started_at = ? WHERE mac = ? AND trial_started_at > ?')
       .bind(device.trial_started_at, portal.mac, device.trial_started_at).run();
+    if (device.mac !== portal.mac) {
+      await env.DB.prepare('UPDATE devices SET mac = ? WHERE id = ?').bind(portal.mac, device.id).run();
+    }
   }
 
   let license = null;
@@ -347,13 +355,13 @@ async function deviceCheck(request, env) {
   const trialExpiresAt = Number(device.trial_started_at) + TRIAL_LENGTH_MS;
   const licenseActive = license && license.status === 'active'
     && (!license.expires_at || Number(license.expires_at) > now);
-  const subscribed = !licenseActive && hasSubscription(portal, now);
-  const trialActive = !license && !subscribed && device.status === 'active' && now < trialExpiresAt;
-  const active = device.status === 'active' && (Boolean(licenseActive) || subscribed || trialActive);
+  const paid = !licenseActive && Boolean(portal?.paid_at);
+  const trialActive = !license && !paid && device.status === 'active' && now < trialExpiresAt;
+  const active = device.status === 'active' && (Boolean(licenseActive) || paid || trialActive);
   const payload = {
     device_id: deviceId,
     status: active ? 'active' : 'inactive',
-    expires_at: licenseActive ? (license.expires_at || null) : subscribed ? null : trialExpiresAt,
+    expires_at: licenseActive ? (license.expires_at || null) : paid ? null : trialExpiresAt,
     trial: Boolean(trialActive),
     server_time: now,
   };
@@ -365,21 +373,10 @@ async function verifiedPortalDevice(env, data) {
   const key = String(data.legacy_key || '').trim();
   if (!mac || !/^\d{6}$/.test(key)) return null;
   const portal = await env.DB.prepare(`SELECT mac, key_salt, key_hash, trial_started_at,
-    subscription_status, subscription_period_end FROM portal_devices WHERE mac = ?`).bind(mac).first();
+    paid_at FROM portal_devices WHERE mac = ?`).bind(mac).first();
   if (!portal) return null;
   const suppliedHash = await hashDeviceKey(env.TUGA_ENCRYPTION_KEY, mac, key, toBytes(portal.key_salt));
   return constantTimeEqual(toBytes(portal.key_hash), suppliedHash) ? portal : null;
-}
-
-function isPaidStatus(status) {
-  return ['active', 'trialing'].includes(String(status || '').toLowerCase());
-}
-
-function hasSubscription(portal, now) {
-  if (!portal) return false;
-  return isPaidStatus(portal.subscription_status)
-    || (String(portal.subscription_status || '').toLowerCase() === 'canceled'
-      && Number(portal.subscription_period_end || 0) > now);
 }
 
 async function deviceActivate(request, env) {
@@ -468,11 +465,32 @@ async function adminApi(request, env, url) {
   }
   if (url.pathname === '/api/admin/devices' && request.method === 'GET') {
     const { results = [] } = await env.DB.prepare(`SELECT d.id, d.device_id, d.created_at, d.last_seen,
-      d.status, d.license_id, l.status AS license_status, l.expires_at
-      FROM devices d LEFT JOIN licenses l ON l.id = d.license_id ORDER BY d.last_seen DESC LIMIT 500`).all();
+      d.status, d.license_id, d.mac, p.paid_at, l.status AS license_status, l.expires_at
+      FROM devices d LEFT JOIN licenses l ON l.id = d.license_id
+      LEFT JOIN portal_devices p ON p.mac = d.mac ORDER BY d.last_seen DESC LIMIT 500`).all();
     return jsonResponse(request, 200, { devices: results });
   }
   if (url.pathname === '/api/admin/licenses' && request.method === 'POST') return createLicenses(request, env);
+
+  if (url.pathname === '/api/admin/activations' && request.method === 'GET') {
+    const { results = [] } = await env.DB.prepare(`SELECT mac, paid_at FROM portal_devices
+      WHERE paid_at IS NOT NULL ORDER BY paid_at DESC LIMIT 500`).all();
+    return jsonResponse(request, 200, { activations: results });
+  }
+  if (url.pathname === '/api/admin/activations' && request.method === 'PUT') {
+    const data = await jsonBody(request);
+    const mac = normalizeMac(data.mac);
+    if (!mac || typeof data.active !== 'boolean') return jsonResponse(request, 400, {
+      error: 'Indica o MAC completo, como AA:BB:CC:DD:EE:FF.',
+    });
+    const result = await env.DB.prepare(
+      'UPDATE portal_devices SET paid_at = CASE WHEN ? THEN COALESCE(paid_at, ?) END WHERE mac = ?',
+    ).bind(data.active ? 1 : 0, Date.now(), mac).run();
+    if (!result.meta.changes) return jsonResponse(request, 404, {
+      error: 'Este MAC ainda não entrou no portal. Confirma o MAC ou inicia sessão no portal uma vez com esse aparelho.',
+    });
+    return jsonResponse(request, 200, { ok: true, mac });
+  }
 
   const licenseStatus = url.pathname.match(/^\/api\/admin\/licenses\/([a-f0-9]{32})\/status$/);
   if (licenseStatus && request.method === 'PUT') {
@@ -587,159 +605,201 @@ async function accessForMac(db, mac) {
   await db.prepare('UPDATE portal_devices SET trial_started_at = ? WHERE mac = ? AND trial_started_at IS NULL')
     .bind(now, mac).run();
   const device = await db.prepare(
-    'SELECT trial_started_at, stripe_customer_id, subscription_status, subscription_period_end FROM portal_devices WHERE mac = ?',
+    'SELECT trial_started_at, paid_at FROM portal_devices WHERE mac = ?',
   ).bind(mac).first();
   const trialStartedAt = Number(device.trial_started_at || now);
   const trialEndsAt = trialStartedAt + TRIAL_LENGTH_MS;
-  const subscriptionStatus = String(device.subscription_status || '').toLowerCase();
-  const subscribed = hasSubscription(device, now);
+  const paid = Boolean(device.paid_at);
   const trialActive = now < trialEndsAt;
   return {
-    allowed: subscribed || trialActive,
-    status: subscribed ? 'subscribed' : trialActive ? 'trial' : 'expired',
+    allowed: paid || trialActive,
+    // Installed apps already know a paid device as "subscribed".
+    status: paid ? 'subscribed' : trialActive ? 'trial' : 'expired',
     trial_started_at: trialStartedAt,
     trial_ends_at: trialEndsAt,
     days_remaining: Math.max(0, Math.ceil((trialEndsAt - now) / (24 * 60 * 60 * 1000))),
-    subscription_status: subscriptionStatus,
-    subscription_period_end: device.subscription_period_end || 0,
-    can_manage_subscription: Boolean(device.stripe_customer_id),
   };
 }
 
+// Until every key is set, the portal shows no payment buttons.
+function paymentsReady(env) {
+  return Boolean(env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET && env.PAYPAL_WEBHOOK_ID);
+}
+
 async function createCheckout(request, env, mac) {
-  if (!env.STRIPE_SECRET_KEY) return jsonResponse(request, 503, {
+  if (!paymentsReady(env)) return jsonResponse(request, 503, {
     error: 'O pagamento ainda não está configurado. Tenta novamente mais tarde.',
+  });
+  const data = await jsonBody(request);
+  // Without this consent, the law gives the customer 14 days to give up the purchase.
+  if (data.consent !== true) return jsonResponse(request, 400, {
+    error: 'Para pagar, aceita primeiro a ativação imediata.',
+  });
+  const mbway = data.method === 'mbway' && env.PAYPAL_MBWAY === 'on';
+  const name = String(data.name || '').trim();
+  const phone = String(data.phone || '').replace(/[\s-]/g, '').replace(/^(\+|00)351/, '');
+  if (mbway && (name.length < 3 || name.length > 100)) return jsonResponse(request, 400, {
+    error: 'Indica o teu nome completo.',
+  });
+  if (mbway && !/^9\d{8}$/.test(phone)) return jsonResponse(request, 400, {
+    error: 'Indica o número de telemóvel português que usas no MB WAY.',
   });
   const current = await accessForMac(env.DB, mac);
-  if (['active', 'trialing'].includes(String(current.subscription_status).toLowerCase())) {
-    return createCustomerPortal(request, env, mac);
-  }
-  const device = await env.DB.prepare('SELECT stripe_customer_id FROM portal_devices WHERE mac = ?')
-    .bind(mac).first();
+  if (current.status === 'subscribed') return jsonResponse(request, 409, {
+    error: 'Este dispositivo já está pago. Volta a abrir a aplicação.',
+  });
+  // Each MB WAY request makes somebody's phone ring.
+  const limited = await rateLimit(env.DB, request, 'billing-checkout', 8, 15 * 60 * 1000);
+  if (!limited.allowed) return jsonResponse(request, 429, { error: 'Demasiadas tentativas. Tenta novamente mais tarde.' });
+
   const origin = new URL(request.url).origin;
-  const form = new URLSearchParams({
-    mode: 'subscription',
-    success_url: `${origin}/?billing=success`,
-    cancel_url: `${origin}/?billing=cancelled`,
-    'line_items[0][price_data][currency]': 'eur',
-    'line_items[0][price_data][unit_amount]': String(SUBSCRIPTION_PRICE_CENTS),
-    'line_items[0][price_data][recurring][interval]': 'month',
-    'line_items[0][price_data][product_data][name]': 'Tuga IPTV',
-    'line_items[0][quantity]': '1',
-    'metadata[mac]': mac,
-    'subscription_data[metadata][mac]': mac,
-    'payment_method_collection': 'always',
-  });
-  if (device.stripe_customer_id) form.set('customer', device.stripe_customer_id);
-  const remainingMs = current.trial_ends_at - Date.now();
-  if (remainingMs >= 48 * 60 * 60 * 1000) {
-    form.set('subscription_data[trial_end]', String(Math.floor(current.trial_ends_at / 1000)));
-  }
+  const order = {
+    intent: 'CAPTURE',
+    purchase_units: [{
+      reference_id: 'default',
+      custom_id: mac,
+      // PayPal shows this on the receipt, which is the customer's copy of what they accepted. At most 127 characters.
+      description: 'Tuga IPTV, 1 dispositivo. O cliente pediu ativação imediata e aceitou perder o direito de desistir em 14 dias.',
+      amount: { currency_code: 'EUR', value: PRICE },
+    }],
+    ...(mbway ? {
+      processing_instruction: 'ORDER_COMPLETE_ON_PAYMENT_APPROVAL',
+      payment_source: { mbway: {
+        country_code: 'PT', name, phone: { country_code: '351', national_number: phone },
+        experience_context: { brand_name: 'Tuga IPTV' },
+      } },
+    } : {
+      payment_source: { paypal: { experience_context: {
+        brand_name: 'Tuga IPTV',
+        locale: 'pt-PT',
+        shipping_preference: 'NO_SHIPPING',
+        user_action: 'PAY_NOW',
+        return_url: `${origin}/?billing=success`,
+        cancel_url: `${origin}/?billing=cancelled`,
+      } } },
+    }),
+  };
   try {
-    const checkout = await stripeRequest(env.STRIPE_SECRET_KEY, '/v1/checkout/sessions', form);
-    return jsonResponse(request, 200, { url: checkout.url });
+    const created = await paypalRequest(env, 'POST', '/v2/checkout/orders', order, crypto.randomUUID());
+    if (mbway) return jsonResponse(request, 200, { order_id: created.id });
+    const url = created.links?.find(link => link.rel === 'payer-action')?.href;
+    if (!url) throw new Error('no payer-action link');
+    return jsonResponse(request, 200, { order_id: created.id, url });
   } catch (error) {
-    console.error('Stripe checkout failed:', error.message);
-    return jsonResponse(request, 502, { error: 'Não foi possível iniciar o pagamento. Tenta novamente.' });
+    console.error('PayPal checkout failed:', error.message);
+    return jsonResponse(request, 502, { error: mbway
+      ? 'Não foi possível enviar o pedido MB WAY. Confirma o número ou paga com PayPal.'
+      : 'Não foi possível iniciar o pagamento. Tenta novamente.' });
   }
 }
 
-async function createCustomerPortal(request, env, mac) {
-  if (!env.STRIPE_SECRET_KEY) return jsonResponse(request, 503, {
-    error: 'O pagamento ainda não está configurado. Tenta novamente mais tarde.',
-  });
-  const device = await env.DB.prepare('SELECT stripe_customer_id FROM portal_devices WHERE mac = ?')
-    .bind(mac).first();
-  if (!device?.stripe_customer_id) return jsonResponse(request, 404, {
-    error: 'Ainda não existe uma assinatura para este dispositivo.',
-  });
+// The website asks for this while the customer waits; the webhook covers customers who close the page.
+async function confirmCheckout(request, env, mac) {
+  const orderId = String((await jsonBody(request)).order_id || '');
+  if (!/^[A-Z0-9]{8,36}$/.test(orderId)) return jsonResponse(request, 400, { error: 'Pagamento inválido.' });
   try {
-    const form = new URLSearchParams({
-      customer: device.stripe_customer_id,
-      return_url: new URL(request.url).origin,
-    });
-    const portal = await stripeRequest(env.STRIPE_SECRET_KEY, '/v1/billing_portal/sessions', form);
-    return jsonResponse(request, 200, { url: portal.url });
+    await settleOrder(env, orderId);
   } catch (error) {
-    console.error('Stripe customer portal failed:', error.message);
-    return jsonResponse(request, 502, { error: 'Não foi possível abrir a gestão da assinatura.' });
+    console.error('PayPal confirmation failed:', error.message);
+    return jsonResponse(request, 502, { error: 'Ainda não foi possível confirmar o pagamento.' });
   }
+  return jsonResponse(request, 200, await accessForMac(env.DB, mac));
 }
 
-async function stripeRequest(secret, path, form) {
-  const response = await fetch(`https://api.stripe.com${path}`, {
+// Charges an approved order and unlocks its device. PayPal's own answer decides, never the caller's.
+async function settleOrder(env, orderId) {
+  const path = `/v2/checkout/orders/${orderId}`;
+  let order = await paypalRequest(env, 'GET', path);
+  const mac = normalizeMac(order.purchase_units?.[0]?.custom_id);
+  if (!mac) return;
+  if (order.status === 'APPROVED') {
+    const device = await env.DB.prepare('SELECT paid_at FROM portal_devices WHERE mac = ?').bind(mac).first();
+    // An approval that is never captured costs the customer nothing, so a paid device is not charged twice.
+    if (!device || device.paid_at) return;
+    let failure;
+    // The website and the webhook can get here together: the same ID makes PayPal charge once.
+    try { await paypalRequest(env, 'POST', `${path}/capture`, {}, `capture-${orderId}`); }
+    catch (error) { failure = error; }
+    order = await paypalRequest(env, 'GET', path);
+    if (failure && order.status !== 'COMPLETED') throw failure;
+  }
+  const capture = order.purchase_units?.[0]?.payments?.captures?.[0];
+  if (capture?.status !== 'COMPLETED' || capture.amount?.currency_code !== 'EUR' || capture.amount.value !== PRICE) return;
+  // A payment that was already returned must not unlock the device again.
+  await env.DB.prepare(`UPDATE portal_devices SET payment_id = ?, paid_at = ?
+    WHERE mac = ? AND paid_at IS NULL AND payment_id IS NOT ?`)
+    .bind(capture.id, Date.now(), mac, capture.id).run();
+}
+
+async function paypalRequest(env, method, path, body, requestId) {
+  const base = env.PAYPAL_API || 'https://api-m.paypal.com';
+  const login = await fetch(`${base}/v1/oauth2/token`, {
     method: 'POST',
     headers: {
-      Authorization: `Basic ${btoa(`${secret}:`)}`,
+      Authorization: `Basic ${btoa(`${env.PAYPAL_CLIENT_ID}:${env.PAYPAL_CLIENT_SECRET}`)}`,
       'Content-Type': 'application/x-www-form-urlencoded',
     },
-    body: form,
+    body: 'grant_type=client_credentials',
   });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error?.message || `Stripe HTTP ${response.status}`);
+  if (!login.ok) throw new Error(`PayPal login HTTP ${login.status}`);
+  const { access_token: token } = await login.json();
+  const response = await fetch(base + path, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      Prefer: 'return=representation',
+      ...(requestId ? { 'PayPal-Request-Id': requestId } : {}),
+    },
+    body: body === undefined || typeof body === 'string' ? body : JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(`PayPal HTTP ${response.status} ${data.details?.[0]?.issue || data.name || ''}`);
   return data;
 }
 
-async function stripeWebhook(request, env) {
-  if (!env.STRIPE_WEBHOOK_SECRET) return jsonResponse(request, 503, { error: 'Webhook não configurado.' });
+async function paypalWebhook(request, env) {
+  if (!paymentsReady(env)) {
+    return jsonResponse(request, 503, { error: 'Webhook não configurado.' });
+  }
   const rawBody = await request.text();
   if (rawBody.length > MAX_BODY_BYTES) return jsonResponse(request, 413, { error: 'Evento demasiado grande.' });
-  const signature = request.headers.get('Stripe-Signature') || '';
-  if (!await verifyStripeSignature(rawBody, signature, env.STRIPE_WEBHOOK_SECRET)) {
-    return jsonResponse(request, 400, { error: 'Assinatura Stripe inválida.' });
-  }
   let event;
   try { event = JSON.parse(rawBody); }
   catch { return jsonResponse(request, 400, { error: 'Evento inválido.' }); }
-
-  const object = event.data?.object || {};
-  const subscription = event.type.startsWith('customer.subscription.');
-  const checkout = event.type === 'checkout.session.completed';
-  if (!subscription && !checkout) return jsonResponse(request, 200, { received: true });
-  const mac = normalizeMac(object.metadata?.mac || object.subscription_details?.metadata?.mac);
-  if (!mac) return jsonResponse(request, 200, { received: true, ignored: true });
-
-  const customerId = typeof object.customer === 'string' ? object.customer : object.customer?.id || '';
-  const subscriptionId = subscription ? object.id : (typeof object.subscription === 'string' ? object.subscription : object.subscription?.id || '');
-  let status = checkout ? 'trialing' : (event.type === 'customer.subscription.deleted' ? 'canceled' : String(object.status || ''));
-  // Newer Stripe API versions report the period on the subscription item.
-  let periodEnd = Number(object.current_period_end || object.items?.data?.[0]?.current_period_end || 0) * 1000;
-  const current = await env.DB.prepare(`SELECT stripe_subscription_id, subscription_status, subscription_period_end
-    FROM portal_devices WHERE mac = ?`).bind(mac).first();
-  const sameSubscription = current?.stripe_subscription_id === subscriptionId;
-  // Stripe does not guarantee event order: a late event
-  // must not revoke a subscription that is paid, nor revive one that has ended.
-  const lateFailure = isPaidStatus(current?.subscription_status) && !isPaidStatus(status)
-    && (!sameSubscription || status === 'incomplete');
-  const lateSuccess = sameSubscription && current.subscription_status === 'canceled' && isPaidStatus(status);
-  if (!checkout && (lateFailure || lateSuccess)) {
-    return jsonResponse(request, 200, { received: true, ignored: true });
+  const signature = Object.fromEntries(['auth-algo', 'cert-url', 'transmission-id', 'transmission-sig', 'transmission-time']
+    .map(name => [name.replace('-', '_'), request.headers.get(`paypal-${name}`)]));
+  if (Object.values(signature).some(value => !value)) {
+    return jsonResponse(request, 400, { error: 'Assinatura PayPal inválida.' });
   }
-  // The subscription's own events are more precise than the completed checkout.
-  if (checkout && sameSubscription && current.subscription_status && current.subscription_status !== 'incomplete') {
-    status = current.subscription_status;
-    periodEnd = Number(current.subscription_period_end || 0);
+  try {
+    // PayPal checks the exact text it sent, so the event goes back untouched.
+    const fields = JSON.stringify({ ...signature, webhook_id: env.PAYPAL_WEBHOOK_ID });
+    const check = await paypalRequest(env, 'POST', '/v1/notifications/verify-webhook-signature',
+      `${fields.slice(0, -1)},"webhook_event":${rawBody}}`);
+    if (check.verification_status !== 'SUCCESS') {
+      return jsonResponse(request, 400, { error: 'Assinatura PayPal inválida.' });
+    }
+    const resource = event.resource || {};
+    if (event.event_type === 'CHECKOUT.ORDER.APPROVED') await settleOrder(env, resource.id);
+    if (event.event_type === 'PAYMENT.CAPTURE.COMPLETED') {
+      const orderId = resource.supplementary_data?.related_ids?.order_id;
+      if (orderId) await settleOrder(env, orderId);
+    }
+    if (['PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.CAPTURE.REVERSED'].includes(event.event_type)) {
+      const paymentId = resource.links?.map(link => link.href?.match(/\/payments\/captures\/([A-Z0-9]+)$/)?.[1]).find(Boolean);
+      // A partial refund keeps the device unlocked.
+      const returned = paymentId && (event.event_type === 'PAYMENT.CAPTURE.REVERSED'
+        || (await paypalRequest(env, 'GET', `/v2/payments/captures/${paymentId}`)).status === 'REFUNDED');
+      if (returned) await env.DB.prepare('UPDATE portal_devices SET paid_at = NULL WHERE payment_id = ?')
+        .bind(paymentId).run();
+    }
+  } catch (error) {
+    // PayPal sends the event again after an error.
+    console.error('PayPal webhook failed:', error.message);
+    return jsonResponse(request, 502, { error: 'Não foi possível tratar o evento.' });
   }
-  await env.DB.prepare(`UPDATE portal_devices SET
-      stripe_customer_id = COALESCE(NULLIF(?, ''), stripe_customer_id),
-      stripe_subscription_id = COALESCE(NULLIF(?, ''), stripe_subscription_id),
-      subscription_status = ?,
-      subscription_period_end = ?
-    WHERE mac = ?`)
-    .bind(customerId, subscriptionId, status, periodEnd, mac).run();
   return jsonResponse(request, 200, { received: true });
-}
-
-async function verifyStripeSignature(body, header, secret) {
-  const values = Object.fromEntries(header.split(',').map(part => part.split('=')));
-  const timestamp = Number(values.t);
-  if (!timestamp || Math.abs(Date.now() / 1000 - timestamp) > 300 || !values.v1) return false;
-  const key = await crypto.subtle.importKey('raw', encoder.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const digest = new Uint8Array(await crypto.subtle.sign('HMAC', key,
-    encoder.encode(`${timestamp}.${body}`)));
-  const expected = bytesToHex(digest);
-  return values.v1.split(' ').some(candidate => constantTimeEqual(encoder.encode(candidate), encoder.encode(expected)));
 }
 
 async function authenticatedMac(request, env) {
