@@ -90,7 +90,7 @@
     const copy = $('billing-copy');
     const action = $('billing-action');
     action.hidden = access.status === 'subscribed';
-    action.textContent = 'Pagar 4,99 € uma só vez';
+    if (action.hidden) $('mbway-form').hidden = true;
     if (access.status === 'subscribed') {
       title.textContent = 'Aplicação ativada';
       copy.textContent = 'Este dispositivo está pago e não há mais cobranças. Volta a abrir a aplicação.';
@@ -108,34 +108,50 @@
     setAccess(await api('/api/app/access'));
   }
 
-  async function startPayment() {
+  function setPaymentBusy(busy) {
+    for (const id of ['pay-paypal', 'pay-mbway', 'mbway-send']) $(id).disabled = busy;
+  }
+
+  async function startPayment(details) {
     $('billing-error').textContent = '';
-    const button = $('billing-action');
-    button.disabled = true;
+    setPaymentBusy(true);
     try {
-      const result = await api('/api/billing/checkout', { method: 'POST', body: '{}' });
-      if (!result.url) throw new Error('O serviço de pagamentos não devolveu um endereço válido.');
-      window.location.assign(result.url);
+      const result = await api('/api/billing/checkout', { method: 'POST', body: JSON.stringify(details) });
+      if (details.method === 'mbway') {
+        await confirmPayment(result.order_id, true);
+        setPaymentBusy(false);
+      } else {
+        if (!result.url) throw new Error('O serviço de pagamentos não devolveu um endereço válido.');
+        window.location.assign(result.url);
+      }
     } catch (error) {
       $('billing-error').textContent = error.message;
-      button.disabled = false;
+      setPaymentBusy(false);
     }
   }
 
-  // O aviso da Stripe pode chegar depois do cliente: até lá, não lhe mostra o botão para pagar outra vez.
-  async function confirmPayment() {
-    for (let attempt = 0; access.status !== 'subscribed' && attempt < 10; attempt += 1) {
-      $('billing-title').textContent = 'A confirmar o pagamento…';
-      $('billing-copy').textContent = 'Demora normalmente alguns segundos.';
-      $('billing-action').hidden = true;
-      await new Promise(resolve => setTimeout(resolve, 3000));
+  // Enquanto o pagamento não se confirma, não mostra os botões para pagar outra vez.
+  async function confirmPayment(orderId, mbway) {
+    $('billing-action').hidden = true;
+    $('mbway-form').hidden = true;
+    $('billing-title').textContent = mbway ? 'Aprova o pagamento na app MB WAY' : 'A confirmar o pagamento…';
+    $('billing-copy').textContent = mbway
+      ? 'Enviámos um pedido de 4,99 € para o teu telemóvel. Deixa esta página aberta.'
+      : 'Demora normalmente alguns segundos.';
+    // Um pedido MB WAY fica à espera do cliente durante alguns minutos.
+    for (let attempt = 0; attempt < (mbway ? 50 : 6); attempt += 1) {
+      if (attempt || mbway) await new Promise(resolve => setTimeout(resolve, 6000));
       if (!token) return;
-      const latest = await api('/api/app/access').catch(() => access);
-      if (latest.status === 'subscribed') setAccess(latest);
+      const latest = await api('/api/billing/confirm', { method: 'POST', body: JSON.stringify({ order_id: orderId }) })
+        .catch(() => null);
+      if (latest?.status === 'subscribed') {
+        setAccess(latest);
+        return;
+      }
     }
-    if (access.status === 'subscribed') return;
     $('billing-title').textContent = 'Pagamento por confirmar';
-    $('billing-copy').textContent = 'Ainda não recebemos a confirmação. Não pagues outra vez: volta a abrir esta página daqui a uns minutos ou contacta-nos.';
+    $('billing-copy').textContent = 'Ainda não recebemos a confirmação. Se aprovaste o pagamento, não pagues outra vez: volta a abrir esta página daqui a uns minutos ou contacta-nos. Se não o aprovaste, podes tentar de novo.';
+    $('billing-action').hidden = false;
   }
 
   async function loadPlaylists() {
@@ -221,7 +237,15 @@
     setSignedIn(false);
   });
 
-  $('billing-action').addEventListener('click', startPayment);
+  $('pay-paypal').addEventListener('click', () => startPayment({ method: 'paypal' }));
+  $('pay-mbway').addEventListener('click', () => {
+    $('mbway-form').hidden = !$('mbway-form').hidden;
+    if (!$('mbway-form').hidden) $('mbway-name').focus();
+  });
+  $('mbway-form').addEventListener('submit', event => {
+    event.preventDefault();
+    startPayment({ method: 'mbway', name: $('mbway-name').value, phone: $('mbway-phone').value });
+  });
 
   $('show-key').addEventListener('click', () => {
     const input = $('login-key');
@@ -412,8 +436,10 @@
   }
 
   render();
-  // A Stripe devolve o cliente a /?billing=success ou /?billing=cancelled.
-  const billingResult = new URLSearchParams(location.search).get('billing');
+  // O PayPal devolve o cliente a /?billing=success&token=<encomenda> ou /?billing=cancelled.
+  const returned = new URLSearchParams(location.search);
+  const billingResult = returned.get('billing');
+  const billingOrder = returned.get('token');
   if (billingResult) {
     history.replaceState(null, '', '/#activation');
     if (billingResult === 'cancelled') showToast('Pagamento cancelado. Nada foi cobrado.');
@@ -427,10 +453,10 @@
       setAccess(currentAccess);
       setPlaylists(result.playlists);
       setSignedIn(true);
-      if (billingResult === 'success') confirmPayment();
+      if (billingResult === 'success' && billingOrder && currentAccess.status !== 'subscribed') confirmPayment(billingOrder, false);
     }).catch(() => signOutLocally());
   } else {
     setSignedIn(false);
-    if (billingResult === 'success') showToast('Pagamento concluído. Volta a abrir a aplicação.');
+    if (billingResult === 'success') showToast('Volta a abrir a aplicação para confirmar o pagamento.');
   }
 })();

@@ -8,16 +8,17 @@ O portal está publicado em <https://tugaiptv-portal.tugaiptv.workers.dev>. A ap
 
 ## Pagamento e período de teste
 
-O portal oferece dez dias de teste por dispositivo. Depois, um pagamento único de 4,99 € ativa o dispositivo sem data de fim. O checkout é alojado pela Stripe; a aplicação e o site só recebem o pagamento confirmado pelo webhook assinado da Stripe. Para aceitar pagamentos reais, cria uma conta Stripe e configura os seguintes segredos no Worker. Nunca coloques as chaves no repositório ou na app:
+O portal oferece dez dias de teste por dispositivo. Depois, um pagamento único de 4,99 € ativa o dispositivo sem data de fim. O cliente paga com PayPal ou MB WAY e os dois são cobrados pela [API do PayPal](https://developer.paypal.com/mbway). O dispositivo só fica ativo depois de o PayPal confirmar ao Worker que recebeu o dinheiro.
+
+É preciso uma conta PayPal Business e a [aprovação do MB WAY pelo PayPal](https://developer.paypal.com/mbway). Sem essa aprovação, o botão MB WAY dá erro e o cliente só consegue pagar com PayPal. Cria uma aplicação "Live" em <https://developer.paypal.com/dashboard/applications/live>, com um webhook para `https://tugaiptv-portal.tugaiptv.workers.dev/api/billing/webhook` e os eventos `CHECKOUT.ORDER.APPROVED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.REFUNDED` e `PAYMENT.CAPTURE.REVERSED`. Guarda os dados no Worker, nunca no repositório ou na app:
 
 ```powershell
-npx wrangler secret put STRIPE_SECRET_KEY
-npx wrangler secret put STRIPE_WEBHOOK_SECRET
+npx wrangler secret put PAYPAL_CLIENT_ID
+npx wrangler secret put PAYPAL_CLIENT_SECRET
+npx wrangler secret put PAYPAL_WEBHOOK_ID
 ```
 
-Na Stripe, cria um endpoint webhook para `https://tugaiptv-portal.tugaiptv.workers.dev/api/billing/webhook` e ativa `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded` e `charge.dispute.closed`. Um reembolso total ou uma contestação perdida desativa o dispositivo. Guarda o segredo de assinatura desse endpoint como `STRIPE_WEBHOOK_SECRET`. O preço está em `PRICE_CENTS`, no Worker.
-
-O cliente paga com PayPal ou MB WAY. Ativa os dois em [Métodos de pagamento](https://dashboard.stripe.com/settings/payment_methods): enquanto um deles estiver desligado, a Stripe recusa abrir o checkout. O PayPal pede uma conta PayPal Business, ligada nessa mesma página.
+Um reembolso total ou um pagamento revertido pelo PayPal desativa o dispositivo. O preço está em `PRICE`, no Worker.
 
 Depois de configurar os segredos, publica o Worker e aplica a nova migração D1:
 
@@ -26,7 +27,7 @@ npm run db:migrate:remote
 npm run deploy
 ```
 
-Enquanto não houver chaves Stripe configuradas, o portal continua a mostrar o estado do trial, mas o botão de pagamento indica que o pagamento ainda não está configurado.
+Enquanto não houver chaves PayPal configuradas, o portal continua a mostrar o estado do trial, mas o botão de pagamento indica que o pagamento ainda não está configurado.
 
 ### Testar um pagamento com dinheiro fictício
 
@@ -34,10 +35,10 @@ Enquanto não houver chaves Stripe configuradas, o portal continua a mostrar o e
 cd cloudflare
 npm ci
 cd ..
-node tools/testar-stripe.mjs
+node tools/testar-paypal.mjs
 ```
 
-O teste pede a chave secreta de **teste** da Stripe (`sk_test_…`), recusa chaves reais e corre o portal só neste computador, com uma base temporária que é apagada no fim. Não uses chaves de teste no portal publicado: qualquer pessoa poderia ativar a app com um cartão fictício.
+O teste pede o Client ID e o Secret da **sandbox** do PayPal, recusa chaves reais e corre o portal só neste computador, com uma base temporária que é apagada no fim. Não uses chaves da sandbox no portal publicado: qualquer pessoa poderia ativar a app com dinheiro fictício.
 
 ## Preparar a conta e a base de dados
 

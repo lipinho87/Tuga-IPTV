@@ -1,21 +1,20 @@
 // Experimenta um pagamento com dinheiro fictício, sem tocar no portal publicado:
-//   node tools/testar-stripe.mjs
-// Corre o portal neste computador com uma base temporária e a área de testes da Stripe.
+//   node tools/testar-paypal.mjs
+// Corre o portal neste computador com uma base temporária e a área de testes (sandbox) do PayPal.
 import { spawn, spawnSync } from 'node:child_process';
-import { createHmac, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-const STRIPE = process.env.STRIPE_TEST_API || 'https://api.stripe.com';
+const PAYPAL = process.env.PAYPAL_TEST_API || 'https://api-m.sandbox.paypal.com';
 const PORT = 8799;
 const PORTAL = `http://127.0.0.1:${PORT}`;
 const cloudflare = fileURLToPath(new URL('../cloudflare/', import.meta.url));
 const wrangler = path.join(cloudflare, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
-const webhookSecret = `whsec_${randomBytes(24).toString('hex')}`;
-const temporary = mkdtempSync(path.join(tmpdir(), 'tugaiptv-stripe-'));
+const temporary = mkdtempSync(path.join(tmpdir(), 'tugaiptv-paypal-'));
 const envFile = path.join(temporary, 'teste.env');
 const state = path.join(temporary, 'base');
 const MAC = Array.from(randomBytes(6), byte => byte.toString(16).padStart(2, '0')).join(':').toUpperCase();
@@ -34,10 +33,10 @@ function cleanUp() {
 process.on('exit', cleanUp);
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(0));
 
-// Lê a chave sem a mostrar no ecrã.
-function askKey() {
+// Lê o valor sem o mostrar no ecrã.
+function ask(question) {
   if (!process.stdin.isTTY) throw new Error('Abre este teste numa janela de terminal, para poderes colar a chave.');
-  process.stdout.write('Cola a chave secreta de TESTE (começa por sk_test_) e carrega em Enter: ');
+  process.stdout.write(`${question} e carrega em Enter: `);
   return new Promise(resolve => {
     let value = '';
     process.stdin.setRawMode(true).setEncoding('utf8').resume();
@@ -76,15 +75,6 @@ async function portal(route, body, headers = {}) {
   return data;
 }
 
-async function stripeEvents(key, since) {
-  const response = await fetch(`${STRIPE}/v1/events?limit=100&created[gte]=${since}`, {
-    headers: { Authorization: `Bearer ${key}` },
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(`A Stripe recusou o pedido: ${data.error?.message || response.status}`);
-  return data.data.reverse();
-}
-
 async function appUnlocked() {
   const { payload } = await portal('/api/device/check', { device_id: deviceId, legacy_mac: MAC, legacy_key: KEY });
   return JSON.parse(Buffer.from(payload, 'base64url')).status === 'active';
@@ -92,15 +82,20 @@ async function appUnlocked() {
 
 async function main() {
   if (!existsSync(wrangler)) throw new Error('Falta instalar o Wrangler: corre "npm ci" na pasta cloudflare.');
-  const key = process.env.STRIPE_TEST_KEY || await askKey();
-  if (!/^(sk|rk)_test_\w+$/.test(key)) throw new Error('Essa chave não é de teste. Usa só uma que comece por sk_test_.');
-  const since = Math.floor(Date.now() / 1000) - 5;
-  await stripeEvents(key, since);
+  const id = process.env.PAYPAL_TEST_ID || await ask('Cola o "Client ID" da sandbox');
+  const secret = process.env.PAYPAL_TEST_SECRET || await ask('Cola o "Secret" da sandbox');
+  // As chaves reais não funcionam na área de testes, por isso são recusadas aqui.
+  const login = await fetch(`${PAYPAL}/v1/oauth2/token`, {
+    method: 'POST', headers: { Authorization: `Basic ${btoa(`${id}:${secret}`)}` },
+    body: new URLSearchParams({ grant_type: 'client_credentials' }),
+  });
+  if (!login.ok) throw new Error('A área de testes do PayPal recusou as chaves. Copia as da sandbox, não as reais (live).');
 
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   writeFileSync(envFile, [
-    `STRIPE_SECRET_KEY=${key}`,
-    `STRIPE_WEBHOOK_SECRET=${webhookSecret}`,
+    `PAYPAL_API=${PAYPAL}`,
+    `PAYPAL_CLIENT_ID=${id}`,
+    `PAYPAL_CLIENT_SECRET=${secret}`,
     `TUGA_ENCRYPTION_KEY=${randomBytes(32).toString('base64')}`,
     `LICENSE_SIGNING_PRIVATE_KEY=${privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64')}`,
   ].join('\n'), { mode: 0o600 });
@@ -124,28 +119,18 @@ Portal de teste pronto. A app está bloqueada, como depois do período de teste.
 
   1. Abre ${PORTAL}/#activation
   2. Entra com o MAC ${MAC} e o código ${KEY}
-  3. Escolhe MB WAY e paga com o telefone fictício +351 911 111 117 (não chega nada a ninguém)
+  3. Escolhe MB WAY e usa um nome e um número inventados, como 912 345 678 (não chega nada a ninguém)
+     ou escolhe PayPal e entra com a conta fictícia "Personal" da sandbox
 
 Deixa esta janela aberta. Ctrl+C termina e apaga tudo o que o teste guardou.
 `);
 
-  // A Stripe não consegue contactar este computador, por isso o teste vai buscar os avisos e entrega-os.
-  const seen = new Set();
-  let unlocked = false;
-  for (;;) {
-    for (const event of await stripeEvents(key, since)) {
-      if (seen.has(event.id)) continue;
-      const body = JSON.stringify(event);
-      const time = Math.floor(Date.now() / 1000);
-      const signature = createHmac('sha256', webhookSecret).update(`${time}.${body}`).digest('hex');
-      await portal('/api/billing/webhook', body, { 'Stripe-Signature': `t=${time},v1=${signature}` });
-      seen.add(event.id);
-      if (/^(checkout\.session\.|charge\.refunded|charge\.dispute\.closed)/.test(event.type)) console.log(`Aviso da Stripe: ${event.type}`);
-    }
+  // O PayPal não consegue contactar este computador: aqui só se testa o pagamento, não o reembolso.
+  for (let unlocked = false; ;) {
     const now = await appUnlocked();
     if (now !== unlocked) console.log(now ? '✓ PAGAMENTO CONFIRMADO: a app ficou desbloqueada.' : '✗ A app voltou a ficar bloqueada.');
     unlocked = now;
-    await sleep(3000);
+    await sleep(10_000);
   }
 }
 

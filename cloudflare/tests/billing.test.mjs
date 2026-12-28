@@ -1,6 +1,6 @@
-// Percurso de pagamento com uma base local e a Stripe simulada: não usa rede nem dinheiro.
+// Percurso de pagamento com uma base local e o PayPal simulado: não usa rede nem dinheiro.
 import assert from 'node:assert/strict';
-import { createHmac, generateKeyPairSync, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { beforeEach, test } from 'node:test';
@@ -14,7 +14,9 @@ const migrations = new URL('../migrations/', import.meta.url);
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 
 let env;
-let stripeCalls;
+let calls;
+let orders;
+let signatureValid;
 
 function database() {
   const db = new DatabaseSync(':memory:');
@@ -29,20 +31,45 @@ function database() {
 }
 
 beforeEach(() => {
-  stripeCalls = [];
+  calls = [];
+  orders = {};
+  signatureValid = true;
   env = {
     DB: database(),
     TUGA_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString('base64'),
     LICENSE_SIGNING_PRIVATE_KEY: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
-    STRIPE_SECRET_KEY: 'chave-simulada',
-    STRIPE_WEBHOOK_SECRET: 'segredo-simulado',
+    PAYPAL_CLIENT_ID: 'cliente',
+    PAYPAL_CLIENT_SECRET: 'segredo',
+    PAYPAL_WEBHOOK_ID: 'aviso',
   };
-  globalThis.fetch = async (url, options) => {
+  globalThis.fetch = async (url, { method = 'GET', headers, body }) => {
     const path = new URL(url).pathname;
-    stripeCalls.push({ path, form: Object.fromEntries(options.body) });
-    return Response.json({ url: `https://stripe.example${path}` });
+    if (path === '/v1/oauth2/token') return Response.json({ access_token: 'acesso' });
+    calls.push({ method, path, requestId: headers['PayPal-Request-Id'], body: body && JSON.parse(body) });
+    if (path === '/v1/notifications/verify-webhook-signature') {
+      return Response.json({ verification_status: signatureValid ? 'SUCCESS' : 'FAILURE' });
+    }
+    if (path === '/v2/checkout/orders') {
+      const id = `ORDER000${Object.keys(orders).length + 1}`;
+      orders[id] = { id, status: 'PAYER_ACTION_REQUIRED', purchase_units: JSON.parse(body).purchase_units };
+      return Response.json({ ...orders[id], links: [{ rel: 'payer-action', href: `https://paypal.example/${id}` }] });
+    }
+    const [, id, capture] = path.match(/^\/v2\/checkout\/orders\/(\w+)(\/capture)?$/) || [];
+    if (id && !orders[id]) return Response.json({ name: 'RESOURCE_NOT_FOUND' }, { status: 404 });
+    if (capture) complete(id);
+    if (id) return Response.json(orders[id]);
+    const paymentId = path.match(/^\/v2\/payments\/captures\/(\w+)$/)[1];
+    return Response.json(Object.values(orders).map(paid).find(payment => payment?.id === paymentId));
   };
 });
+
+const paid = order => order.purchase_units[0].payments?.captures[0];
+
+function complete(id) {
+  const [unit] = orders[id].purchase_units;
+  orders[id].status = 'COMPLETED';
+  unit.payments = { captures: [{ id: `PAY${id}`, status: 'COMPLETED', amount: unit.amount }] };
+}
 
 async function post(path, body, headers = {}) {
   const response = await worker.fetch(new Request(ORIGIN + path, {
@@ -61,83 +88,126 @@ async function license() {
   return JSON.parse(Buffer.from(body.payload, 'base64url'));
 }
 
-function webhook(type, object, secret = env.STRIPE_WEBHOOK_SECRET) {
-  const body = JSON.stringify({ type, data: { object: { customer: 'cus_1', metadata: { mac: MAC }, ...object } } });
-  const time = Math.floor(Date.now() / 1000);
-  const signature = createHmac('sha256', secret).update(`${time}.${body}`).digest('hex');
-  return post('/api/billing/webhook', body, { 'Stripe-Signature': `t=${time},v1=${signature}` });
+const webhook = (type, resource) => post('/api/billing/webhook', { event_type: type, resource }, {
+  'paypal-auth-algo': 'a', 'paypal-cert-url': 'b', 'paypal-transmission-id': 'c',
+  'paypal-transmission-sig': 'd', 'paypal-transmission-time': 'e',
+});
+const captured = id => webhook('PAYMENT.CAPTURE.COMPLETED', { supplementary_data: { related_ids: { order_id: id } } });
+const returned = (id, type = 'PAYMENT.CAPTURE.REFUNDED') => webhook(type, {
+  links: [{ rel: 'self', href: 'https://api/v2/payments/refunds/R1' }, { rel: 'up', href: `https://api/v2/payments/captures/PAY${id}` }],
+});
+const checkout = (session, details = { method: 'paypal' }) => post('/api/billing/checkout', details, session);
+const confirm = (session, id) => post('/api/billing/confirm', { order_id: id }, session);
+const MBWAY = { method: 'mbway', name: 'Ana Silva', phone: '+351 912 345 678' };
+const captures = () => calls.filter(call => call.path.endsWith('/capture'));
+
+async function buy(session) {
+  const { body } = await checkout(session);
+  orders[body.order_id].status = 'APPROVED';
+  await confirm(session, body.order_id);
+  return body.order_id;
 }
 
-const pay = (extra = {}, type = 'checkout.session.completed') =>
-  webhook(type, { payment_intent: 'pi_1', payment_status: 'paid', ...extra });
-
-test('one payment unlocks the app for good', async () => {
+test('a PayPal payment unlocks the app for good', async () => {
   const session = await login(11);
   assert.equal((await license()).status, 'inactive');
 
-  const checkout = await post('/api/billing/checkout', {}, session);
-  assert.equal(checkout.body.url, 'https://stripe.example/v1/checkout/sessions');
-  const { form } = stripeCalls[0];
-  assert.equal(form.mode, 'payment');
-  assert.deepEqual([form['payment_method_types[0]'], form['payment_method_types[1]']], ['paypal', 'mb_way']);
-  assert.equal(form['line_items[0][price_data][unit_amount]'], '499');
-  assert.equal(form['metadata[mac]'], MAC);
-  assert.ok(!Object.keys(form).some(name => /recurring|subscription/.test(name)));
+  const { body } = await checkout(session);
+  assert.equal(body.url, `https://paypal.example/${body.order_id}`);
+  const order = calls[0].body;
+  assert.equal(order.intent, 'CAPTURE');
+  assert.deepEqual(order.purchase_units[0].amount, { currency_code: 'EUR', value: '4.99' });
+  assert.equal(order.purchase_units[0].custom_id, MAC);
+  assert.equal(order.payment_source.paypal.experience_context.return_url, `${ORIGIN}/?billing=success`);
 
-  await pay();
+  assert.equal((await confirm(session, body.order_id)).body.status, 'expired');
+  assert.equal(captures().length, 0);
+  orders[body.order_id].status = 'APPROVED';
+  assert.equal((await confirm(session, body.order_id)).body.status, 'subscribed');
   const { status, expires_at, trial } = await license();
   assert.deepEqual({ status, expires_at, trial }, { status: 'active', expires_at: null, trial: false });
 });
 
-test('a paid device cannot be charged again', async () => {
-  const session = await login(2);
-  await pay();
-  assert.equal((await post('/api/billing/checkout', {}, session)).status, 409);
-  assert.equal(stripeCalls.length, 0);
+test('an MB WAY payment unlocks the app when the customer approves it', async () => {
+  const session = await login(11);
+  const { body } = await checkout(session, MBWAY);
+  assert.equal(body.url, undefined);
+  const order = calls[0].body;
+  assert.equal(order.processing_instruction, 'ORDER_COMPLETE_ON_PAYMENT_APPROVAL');
+  assert.deepEqual(order.payment_source.mbway.phone, { country_code: '351', national_number: '912345678' });
+  assert.ok(calls[0].requestId);
+  assert.equal((await confirm(session, body.order_id)).body.status, 'expired');
+  complete(body.order_id);
+  assert.equal((await confirm(session, body.order_id)).body.status, 'subscribed');
+  assert.equal(captures().length, 0);
 });
 
-test('a slow payment method only unlocks the app when the money arrives', async () => {
-  await login(11);
-  await pay({ payment_status: 'unpaid' });
-  assert.equal((await license()).status, 'inactive');
-  await pay({}, 'checkout.session.async_payment_succeeded');
+test('MB WAY needs a name and a Portuguese mobile number', async () => {
+  const session = await login(11);
+  assert.equal((await checkout(session, { ...MBWAY, name: '' })).status, 400);
+  assert.equal((await checkout(session, { ...MBWAY, phone: '212345678' })).status, 400);
+  assert.equal(calls.length, 0);
+});
+
+test('the webhook unlocks the app when the customer closed the page', async () => {
+  const session = await login(11);
+  const { body: { order_id: id } } = await checkout(session);
+  orders[id].status = 'APPROVED';
+  await webhook('CHECKOUT.ORDER.APPROVED', { id });
+  assert.equal(captures().length, 1);
   assert.equal((await license()).status, 'active');
+});
+
+test('a paid device cannot be charged again', async () => {
+  const session = await login(2);
+  const { body: { order_id: second } } = await checkout(session);
+  await buy(session);
+  assert.equal((await checkout(session)).status, 409);
+  orders[second].status = 'APPROVED';
+  await webhook('CHECKOUT.ORDER.APPROVED', { id: second });
+  assert.equal(captures().length, 1);
+});
+
+test('a payment of another amount, or still pending, does not unlock the app', async () => {
+  const session = await login(11);
+  const { body: { order_id: id } } = await checkout(session, MBWAY);
+  complete(id);
+  paid(orders[id]).status = 'PENDING';
+  await captured(id);
+  Object.assign(paid(orders[id]), { status: 'COMPLETED', amount: { currency_code: 'EUR', value: '0.01' } });
+  await captured(id);
+  assert.equal((await license()).status, 'inactive');
 });
 
 test('a full refund locks the app, and a repeated event does not unlock it', async () => {
   const session = await login(11);
-  await pay();
-  await webhook('charge.refunded', { payment_intent: 'pi_1', refunded: false });
+  const id = await buy(session);
+  paid(orders[id]).status = 'PARTIALLY_REFUNDED';
+  await returned(id);
   assert.equal((await license()).status, 'active');
-  await webhook('charge.refunded', { payment_intent: 'pi_1', refunded: true });
+  paid(orders[id]).status = 'REFUNDED';
+  await returned(id);
   assert.equal((await license()).status, 'inactive');
-  await pay();
+  await captured(id);
   assert.equal((await license()).status, 'inactive');
-  await post('/api/billing/checkout', {}, session);
-  await pay({ payment_intent: 'pi_2' });
+  await buy(session);
   assert.equal((await license()).status, 'active');
 });
 
-test('refunding a duplicate payment keeps the app unlocked', async () => {
-  await login(11);
-  await pay();
-  await pay({ payment_intent: 'pi_2' });
-  await webhook('charge.refunded', { payment_intent: 'pi_2', refunded: true });
-  assert.equal((await license()).status, 'active');
-});
-
-test('only a lost dispute locks the app', async () => {
-  await login(11);
-  await pay();
-  await webhook('charge.dispute.closed', { payment_intent: 'pi_1', status: 'won' });
-  assert.equal((await license()).status, 'active');
-  await webhook('charge.dispute.closed', { payment_intent: 'pi_1', status: 'lost' });
+test('a payment reversed by PayPal locks the app for good', async () => {
+  const session = await login(11);
+  const id = await buy(session);
+  await returned(id, 'PAYMENT.CAPTURE.REVERSED');
+  await captured(id);
   assert.equal((await license()).status, 'inactive');
 });
 
 test('a webhook with the wrong signature changes nothing', async () => {
-  await login(11);
-  const { status } = await webhook('checkout.session.completed', { payment_intent: 'pi_1', payment_status: 'paid' }, 'outro');
-  assert.equal(status, 400);
+  const session = await login(11);
+  const { body: { order_id: id } } = await checkout(session, MBWAY);
+  complete(id);
+  signatureValid = false;
+  assert.equal((await captured(id)).status, 400);
+  assert.equal((await post('/api/billing/webhook', { event_type: 'PAYMENT.CAPTURE.COMPLETED' })).status, 400);
   assert.equal((await license()).status, 'inactive');
 });

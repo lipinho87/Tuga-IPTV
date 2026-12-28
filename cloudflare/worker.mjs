@@ -4,7 +4,7 @@ const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_LOGIN_ATTEMPTS = 8;
 const MAX_BODY_BYTES = 256_000;
 const TRIAL_LENGTH_MS = 10 * 24 * 60 * 60 * 1000;
-const PRICE_CENTS = 499;
+const PRICE = '4.99';
 
 export default {
   async fetch(request, env) {
@@ -54,7 +54,7 @@ async function handleApi(request, env, url) {
     return adminApi(request, env, url);
   }
   if (url.pathname === '/api/billing/webhook' && request.method === 'POST') {
-    return stripeWebhook(request, env);
+    return paypalWebhook(request, env);
   }
 
   const mac = await authenticatedMac(request, env);
@@ -77,6 +77,10 @@ async function handleApi(request, env, url) {
 
   if (url.pathname === '/api/billing/checkout' && request.method === 'POST') {
     return createCheckout(request, env, mac);
+  }
+
+  if (url.pathname === '/api/billing/confirm' && request.method === 'POST') {
+    return confirmCheckout(request, env, mac);
   }
 
   if (url.pathname === '/api/playlists' && request.method === 'GET') {
@@ -589,95 +593,174 @@ async function accessForMac(db, mac) {
 }
 
 async function createCheckout(request, env, mac) {
-  if (!env.STRIPE_SECRET_KEY) return jsonResponse(request, 503, {
+  if (!env.PAYPAL_CLIENT_ID || !env.PAYPAL_CLIENT_SECRET) return jsonResponse(request, 503, {
     error: 'O pagamento ainda não está configurado. Tenta novamente mais tarde.',
+  });
+  const data = await jsonBody(request);
+  const mbway = data.method === 'mbway';
+  const name = String(data.name || '').trim();
+  const phone = String(data.phone || '').replace(/[\s-]/g, '').replace(/^(\+|00)351/, '');
+  if (mbway && (name.length < 3 || name.length > 100)) return jsonResponse(request, 400, {
+    error: 'Indica o teu nome completo.',
+  });
+  if (mbway && !/^9\d{8}$/.test(phone)) return jsonResponse(request, 400, {
+    error: 'Indica o número de telemóvel português que usas no MB WAY.',
   });
   const current = await accessForMac(env.DB, mac);
   if (current.status === 'subscribed') return jsonResponse(request, 409, {
     error: 'Este dispositivo já está pago. Volta a abrir a aplicação.',
   });
+  // Each MB WAY request makes somebody's phone ring.
+  const limited = await rateLimit(env.DB, request, 'billing-checkout', 8, 15 * 60 * 1000);
+  if (!limited.allowed) return jsonResponse(request, 429, { error: 'Demasiadas tentativas. Tenta novamente mais tarde.' });
+
   const origin = new URL(request.url).origin;
-  const form = new URLSearchParams({
-    mode: 'payment',
-    // Both have to be turned on in the Stripe account, or it refuses to open the checkout.
-    'payment_method_types[0]': 'paypal',
-    'payment_method_types[1]': 'mb_way',
-    success_url: `${origin}/?billing=success`,
-    cancel_url: `${origin}/?billing=cancelled`,
-    'line_items[0][price_data][currency]': 'eur',
-    'line_items[0][price_data][unit_amount]': String(PRICE_CENTS),
-    'line_items[0][price_data][product_data][name]': 'Tuga IPTV',
-    'line_items[0][quantity]': '1',
-    'metadata[mac]': mac,
-    'payment_intent_data[metadata][mac]': mac,
-  });
+  const order = {
+    intent: 'CAPTURE',
+    purchase_units: [{
+      reference_id: 'default',
+      custom_id: mac,
+      description: 'Tuga IPTV - ativação de um dispositivo',
+      amount: { currency_code: 'EUR', value: PRICE },
+    }],
+    ...(mbway ? {
+      processing_instruction: 'ORDER_COMPLETE_ON_PAYMENT_APPROVAL',
+      payment_source: { mbway: {
+        country_code: 'PT', name, phone: { country_code: '351', national_number: phone },
+        experience_context: { brand_name: 'Tuga IPTV' },
+      } },
+    } : {
+      payment_source: { paypal: { experience_context: {
+        brand_name: 'Tuga IPTV',
+        locale: 'pt-PT',
+        shipping_preference: 'NO_SHIPPING',
+        user_action: 'PAY_NOW',
+        return_url: `${origin}/?billing=success`,
+        cancel_url: `${origin}/?billing=cancelled`,
+      } } },
+    }),
+  };
   try {
-    const checkout = await stripeRequest(env.STRIPE_SECRET_KEY, '/v1/checkout/sessions', form);
-    return jsonResponse(request, 200, { url: checkout.url });
+    const created = await paypalRequest(env, 'POST', '/v2/checkout/orders', order, crypto.randomUUID());
+    if (mbway) return jsonResponse(request, 200, { order_id: created.id });
+    const url = created.links?.find(link => link.rel === 'payer-action')?.href;
+    if (!url) throw new Error('no payer-action link');
+    return jsonResponse(request, 200, { order_id: created.id, url });
   } catch (error) {
-    console.error('Stripe checkout failed:', error.message);
-    return jsonResponse(request, 502, { error: 'Não foi possível iniciar o pagamento. Tenta novamente.' });
+    console.error('PayPal checkout failed:', error.message);
+    return jsonResponse(request, 502, { error: mbway
+      ? 'Não foi possível enviar o pedido MB WAY. Confirma o número ou paga com PayPal.'
+      : 'Não foi possível iniciar o pagamento. Tenta novamente.' });
   }
 }
 
-async function stripeRequest(secret, path, form) {
-  const response = await fetch(`https://api.stripe.com${path}`, {
+// The website asks for this while the customer waits; the webhook covers customers who close the page.
+async function confirmCheckout(request, env, mac) {
+  const orderId = String((await jsonBody(request)).order_id || '');
+  if (!/^[A-Z0-9]{8,36}$/.test(orderId)) return jsonResponse(request, 400, { error: 'Pagamento inválido.' });
+  try {
+    await settleOrder(env, orderId);
+  } catch (error) {
+    console.error('PayPal confirmation failed:', error.message);
+    return jsonResponse(request, 502, { error: 'Ainda não foi possível confirmar o pagamento.' });
+  }
+  return jsonResponse(request, 200, await accessForMac(env.DB, mac));
+}
+
+// Charges an approved order and unlocks its device. PayPal's own answer decides, never the caller's.
+async function settleOrder(env, orderId) {
+  const path = `/v2/checkout/orders/${orderId}`;
+  let order = await paypalRequest(env, 'GET', path);
+  const mac = normalizeMac(order.purchase_units?.[0]?.custom_id);
+  if (!mac) return;
+  if (order.status === 'APPROVED') {
+    const device = await env.DB.prepare('SELECT paid_at FROM portal_devices WHERE mac = ?').bind(mac).first();
+    // An approval that is never captured costs the customer nothing, so a paid device is not charged twice.
+    if (!device || device.paid_at) return;
+    let failure;
+    // The website and the webhook can get here together: the same ID makes PayPal charge once.
+    try { await paypalRequest(env, 'POST', `${path}/capture`, {}, `capture-${orderId}`); }
+    catch (error) { failure = error; }
+    order = await paypalRequest(env, 'GET', path);
+    if (failure && order.status !== 'COMPLETED') throw failure;
+  }
+  const capture = order.purchase_units?.[0]?.payments?.captures?.[0];
+  if (capture?.status !== 'COMPLETED' || capture.amount?.currency_code !== 'EUR' || capture.amount.value !== PRICE) return;
+  // A payment that was already returned must not unlock the device again.
+  await env.DB.prepare(`UPDATE portal_devices SET payment_id = ?, paid_at = ?
+    WHERE mac = ? AND paid_at IS NULL AND payment_id IS NOT ?`)
+    .bind(capture.id, Date.now(), mac, capture.id).run();
+}
+
+async function paypalRequest(env, method, path, body, requestId) {
+  const base = env.PAYPAL_API || 'https://api-m.paypal.com';
+  const login = await fetch(`${base}/v1/oauth2/token`, {
     method: 'POST',
     headers: {
-      Authorization: `Basic ${btoa(`${secret}:`)}`,
+      Authorization: `Basic ${btoa(`${env.PAYPAL_CLIENT_ID}:${env.PAYPAL_CLIENT_SECRET}`)}`,
       'Content-Type': 'application/x-www-form-urlencoded',
     },
-    body: form,
+    body: 'grant_type=client_credentials',
   });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error?.message || `Stripe HTTP ${response.status}`);
+  if (!login.ok) throw new Error(`PayPal login HTTP ${login.status}`);
+  const { access_token: token } = await login.json();
+  const response = await fetch(base + path, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      Prefer: 'return=representation',
+      ...(requestId ? { 'PayPal-Request-Id': requestId } : {}),
+    },
+    body: body === undefined || typeof body === 'string' ? body : JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(`PayPal HTTP ${response.status} ${data.details?.[0]?.issue || data.name || ''}`);
   return data;
 }
 
-async function stripeWebhook(request, env) {
-  if (!env.STRIPE_WEBHOOK_SECRET) return jsonResponse(request, 503, { error: 'Webhook não configurado.' });
+async function paypalWebhook(request, env) {
+  if (!env.PAYPAL_WEBHOOK_ID || !env.PAYPAL_CLIENT_ID || !env.PAYPAL_CLIENT_SECRET) {
+    return jsonResponse(request, 503, { error: 'Webhook não configurado.' });
+  }
   const rawBody = await request.text();
   if (rawBody.length > MAX_BODY_BYTES) return jsonResponse(request, 413, { error: 'Evento demasiado grande.' });
-  const signature = request.headers.get('Stripe-Signature') || '';
-  if (!await verifyStripeSignature(rawBody, signature, env.STRIPE_WEBHOOK_SECRET)) {
-    return jsonResponse(request, 400, { error: 'Assinatura Stripe inválida.' });
-  }
   let event;
   try { event = JSON.parse(rawBody); }
   catch { return jsonResponse(request, 400, { error: 'Evento inválido.' }); }
-
-  const object = event.data?.object || {};
-  const paymentId = typeof object.payment_intent === 'string' ? object.payment_intent : object.payment_intent?.id;
-  if (!paymentId) return jsonResponse(request, 200, { received: true, ignored: true });
-
-  // Some payment methods only confirm the money after the checkout has completed.
-  const paid = object.payment_status === 'paid'
-    && ['checkout.session.completed', 'checkout.session.async_payment_succeeded'].includes(event.type);
-  const returned = (event.type === 'charge.refunded' && object.refunded)
-    || (event.type === 'charge.dispute.closed' && object.status === 'lost');
-  const mac = normalizeMac(object.metadata?.mac);
-  if (paid && mac) {
-    // Stripe can repeat an event: a payment that was already returned must not unlock the device again.
-    await env.DB.prepare(`UPDATE portal_devices SET stripe_payment_id = ?, paid_at = ?
-      WHERE mac = ? AND paid_at IS NULL AND stripe_payment_id IS NOT ?`)
-      .bind(paymentId, Date.now(), mac, paymentId).run();
-  } else if (returned) {
-    await env.DB.prepare('UPDATE portal_devices SET paid_at = NULL WHERE stripe_payment_id = ?')
-      .bind(paymentId).run();
+  const signature = Object.fromEntries(['auth-algo', 'cert-url', 'transmission-id', 'transmission-sig', 'transmission-time']
+    .map(name => [name.replace('-', '_'), request.headers.get(`paypal-${name}`)]));
+  if (Object.values(signature).some(value => !value)) {
+    return jsonResponse(request, 400, { error: 'Assinatura PayPal inválida.' });
+  }
+  try {
+    // PayPal checks the exact text it sent, so the event goes back untouched.
+    const fields = JSON.stringify({ ...signature, webhook_id: env.PAYPAL_WEBHOOK_ID });
+    const check = await paypalRequest(env, 'POST', '/v1/notifications/verify-webhook-signature',
+      `${fields.slice(0, -1)},"webhook_event":${rawBody}}`);
+    if (check.verification_status !== 'SUCCESS') {
+      return jsonResponse(request, 400, { error: 'Assinatura PayPal inválida.' });
+    }
+    const resource = event.resource || {};
+    if (event.event_type === 'CHECKOUT.ORDER.APPROVED') await settleOrder(env, resource.id);
+    if (event.event_type === 'PAYMENT.CAPTURE.COMPLETED') {
+      const orderId = resource.supplementary_data?.related_ids?.order_id;
+      if (orderId) await settleOrder(env, orderId);
+    }
+    if (['PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.CAPTURE.REVERSED'].includes(event.event_type)) {
+      const paymentId = resource.links?.map(link => link.href?.match(/\/payments\/captures\/([A-Z0-9]+)$/)?.[1]).find(Boolean);
+      // A partial refund keeps the device unlocked.
+      const returned = paymentId && (event.event_type === 'PAYMENT.CAPTURE.REVERSED'
+        || (await paypalRequest(env, 'GET', `/v2/payments/captures/${paymentId}`)).status === 'REFUNDED');
+      if (returned) await env.DB.prepare('UPDATE portal_devices SET paid_at = NULL WHERE payment_id = ?')
+        .bind(paymentId).run();
+    }
+  } catch (error) {
+    // PayPal sends the event again after an error.
+    console.error('PayPal webhook failed:', error.message);
+    return jsonResponse(request, 502, { error: 'Não foi possível tratar o evento.' });
   }
   return jsonResponse(request, 200, { received: true });
-}
-
-async function verifyStripeSignature(body, header, secret) {
-  const values = Object.fromEntries(header.split(',').map(part => part.split('=')));
-  const timestamp = Number(values.t);
-  if (!timestamp || Math.abs(Date.now() / 1000 - timestamp) > 300 || !values.v1) return false;
-  const key = await crypto.subtle.importKey('raw', encoder.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const digest = new Uint8Array(await crypto.subtle.sign('HMAC', key,
-    encoder.encode(`${timestamp}.${body}`)));
-  const expected = bytesToHex(digest);
-  return values.v1.split(' ').some(candidate => constantTimeEqual(encoder.encode(candidate), encoder.encode(expected)));
 }
 
 async function authenticatedMac(request, env) {
