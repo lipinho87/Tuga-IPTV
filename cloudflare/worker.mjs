@@ -618,6 +618,10 @@ async function createCheckout(request, env, mac) {
     error: 'O pagamento ainda não está configurado. Tenta novamente mais tarde.',
   });
   const data = await jsonBody(request);
+  // Without this consent, the law gives the customer 14 days to give up the purchase.
+  if (data.consent !== true) return jsonResponse(request, 400, {
+    error: 'Para pagar, aceita primeiro a ativação imediata.',
+  });
   const mbway = data.method === 'mbway' && env.PAYPAL_MBWAY === 'on';
   const name = String(data.name || '').trim();
   const phone = String(data.phone || '').replace(/[\s-]/g, '').replace(/^(\+|00)351/, '');
@@ -641,7 +645,8 @@ async function createCheckout(request, env, mac) {
     purchase_units: [{
       reference_id: 'default',
       custom_id: mac,
-      description: 'Tuga IPTV - ativação de um dispositivo',
+      // PayPal shows this on the receipt, which is the customer's copy of what they accepted. At most 127 characters.
+      description: 'Tuga IPTV, 1 dispositivo. O cliente pediu ativação imediata e aceitou perder o direito de desistir em 14 dias.',
       amount: { currency_code: 'EUR', value: PRICE },
     }],
     ...(mbway ? {

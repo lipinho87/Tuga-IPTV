@@ -91,6 +91,7 @@
     const action = $('billing-action');
     action.hidden = access.status === 'subscribed';
     if (action.hidden) $('mbway-form').hidden = true;
+    $('billing-consent-row').hidden = action.hidden;
     if (access.mbway !== undefined) $('pay-mbway').hidden = !access.mbway;
     if (access.status === 'subscribed') {
       title.textContent = 'Aplicação ativada';
@@ -115,9 +116,13 @@
 
   async function startPayment(details) {
     $('billing-error').textContent = '';
+    if (!$('billing-consent').checked) {
+      $('billing-error').textContent = 'Para pagar, assinala primeiro a caixa da ativação imediata.';
+      return;
+    }
     setPaymentBusy(true);
     try {
-      const result = await api('/api/billing/checkout', { method: 'POST', body: JSON.stringify(details) });
+      const result = await api('/api/billing/checkout', { method: 'POST', body: JSON.stringify({ ...details, consent: true }) });
       if (details.method === 'mbway') {
         await confirmPayment(result.order_id, true);
         setPaymentBusy(false);
@@ -134,6 +139,7 @@
   // Enquanto o pagamento não se confirma, não mostra os botões para pagar outra vez.
   async function confirmPayment(orderId, mbway) {
     $('billing-action').hidden = true;
+    $('billing-consent-row').hidden = true;
     $('mbway-form').hidden = true;
     $('billing-title').textContent = mbway ? 'Aprova o pagamento na app MB WAY' : 'A confirmar o pagamento…';
     $('billing-copy').textContent = mbway
@@ -153,6 +159,7 @@
     $('billing-title').textContent = 'Pagamento por confirmar';
     $('billing-copy').textContent = 'Ainda não recebemos a confirmação. Se aprovaste o pagamento, não pagues outra vez: volta a abrir esta página daqui a uns minutos ou contacta-nos. Se não o aprovaste, podes tentar de novo.';
     $('billing-action').hidden = false;
+    $('billing-consent-row').hidden = false;
   }
 
   async function loadPlaylists() {

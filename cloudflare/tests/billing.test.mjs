@@ -97,7 +97,7 @@ const captured = id => webhook('PAYMENT.CAPTURE.COMPLETED', { supplementary_data
 const returned = (id, type = 'PAYMENT.CAPTURE.REFUNDED') => webhook(type, {
   links: [{ rel: 'self', href: 'https://api/v2/payments/refunds/R1' }, { rel: 'up', href: `https://api/v2/payments/captures/PAY${id}` }],
 });
-const checkout = (session, details = { method: 'paypal' }) => post('/api/billing/checkout', details, session);
+const checkout = (session, details = { method: 'paypal' }) => post('/api/billing/checkout', { consent: true, ...details }, session);
 const confirm = (session, id) => post('/api/billing/confirm', { order_id: id }, session);
 const MBWAY = { method: 'mbway', name: 'Ana Silva', phone: '+351 912 345 678' };
 const captures = () => calls.filter(call => call.path.endsWith('/capture'));
@@ -220,4 +220,14 @@ test('without approval from PayPal, MB WAY is neither offered nor used', async (
   assert.equal((await response.json()).mbway, false);
   await checkout(session, MBWAY);
   assert.equal(calls[0].body.payment_source.mbway, undefined);
+});
+
+test('no payment starts until the customer accepts immediate activation', async () => {
+  const session = await login(11);
+  assert.equal((await checkout(session, { method: 'paypal', consent: false })).status, 400);
+  assert.equal(calls.length, 0);
+  await checkout(session);
+  const { description } = calls[0].body.purchase_units[0];
+  assert.match(description, /perder o direito de desistir/);
+  assert.ok(description.length <= 127);
 });
