@@ -95,6 +95,12 @@
       copy.textContent = 'O acesso ao Tuga IPTV está ativo. A assinatura custa 4,99 €/mês.';
       action.hidden = true;
       manage.hidden = false;
+    } else if (['past_due', 'unpaid', 'paused'].includes(access.subscription_status)) {
+      title.textContent = 'Pagamento em falta';
+      copy.textContent = 'Não foi possível cobrar a tua assinatura. Atualiza o método de pagamento para continuares a usar a aplicação.';
+      action.textContent = 'Atualizar pagamento';
+      action.hidden = false;
+      manage.hidden = true;
     } else if (access.allowed) {
       title.textContent = `Período de teste gratuito · ${access.days_remaining} dias restantes`;
       copy.textContent = 'Depois do trial, a assinatura custa 4,99 €/mês. Adiciona um método de pagamento para continuar sem interrupções.';
@@ -404,6 +410,13 @@
   }
 
   render();
+  // A Stripe devolve o cliente a /?billing=success ou /?billing=cancelled.
+  const billingResult = new URLSearchParams(location.search).get('billing');
+  if (billingResult) {
+    history.replaceState(null, '', '/#activation');
+    if (billingResult === 'success') showToast('Assinatura concluída. Volta a abrir a aplicação.');
+    if (billingResult === 'cancelled') showToast('Pagamento cancelado. Nada foi cobrado.');
+  }
   const requestedPage = location.hash.slice(1);
   setPage(['playlists', 'activation', 'app'].includes(requestedPage) ? requestedPage : 'playlists');
   loadAppRelease();

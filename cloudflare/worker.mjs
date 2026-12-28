@@ -375,6 +375,10 @@ function isPaidStatus(status) {
   return ['active', 'trialing'].includes(String(status || '').toLowerCase());
 }
 
+function needsPayment(status) {
+  return ['past_due', 'unpaid', 'paused'].includes(String(status || '').toLowerCase());
+}
+
 function hasSubscription(portal, now) {
   if (!portal) return false;
   return isPaidStatus(portal.subscription_status)
@@ -611,7 +615,8 @@ async function createCheckout(request, env, mac) {
     error: 'O pagamento ainda não está configurado. Tenta novamente mais tarde.',
   });
   const current = await accessForMac(env.DB, mac);
-  if (['active', 'trialing'].includes(String(current.subscription_status).toLowerCase())) {
+  // Stripe keeps retrying a subscription with a failed payment, so a second checkout could charge twice.
+  if (isPaidStatus(current.subscription_status) || needsPayment(current.subscription_status)) {
     return createCustomerPortal(request, env, mac);
   }
   const device = await env.DB.prepare('SELECT stripe_customer_id FROM portal_devices WHERE mac = ?')
