@@ -30,10 +30,35 @@
   async function refresh() {
     $('dashboard-error').textContent = '';
     try {
-      const [licenseData, deviceData] = await Promise.all([api('/licenses'), api('/devices')]);
+      const [activationData, licenseData, deviceData] = await Promise.all([api('/activations'), api('/licenses'), api('/devices')]);
+      renderActivations(activationData.activations || []);
       renderLicenses(licenseData.licenses || []);
       renderDevices(deviceData.devices || []);
     } catch (error) { $('dashboard-error').textContent = error.message; }
+  }
+
+  async function setActivation(mac, active) {
+    const status = $('activate-status');
+    status.className = ''; status.textContent = '';
+    try {
+      const result = await api('/activations', { method: 'PUT', body: JSON.stringify({ mac, active }) });
+      status.className = 'success';
+      status.textContent = `${result.mac} ${active ? 'ficou ativado. O teu amigo só tem de voltar a abrir a aplicação.' : 'foi desativado.'}`;
+      if (active) $('activate-form').reset();
+      await refresh();
+    } catch (error) { status.className = 'error'; status.textContent = error.message; }
+  }
+
+  function renderActivations(items) {
+    const body = $('activations'); body.replaceChildren();
+    for (const item of items) {
+      const row = document.createElement('tr');
+      row.innerHTML = `<td><code>${escapeHtml(item.mac)}</code></td><td>${date(item.paid_at)}</td>`;
+      const actions = document.createElement('td'); actions.className = 'actions';
+      const remove = button('Desativar', 'danger');
+      remove.onclick = () => setActivation(item.mac, false);
+      actions.append(remove); row.append(actions); body.append(row);
+    }
   }
 
   function renderLicenses(items) {
@@ -99,6 +124,7 @@
       $('created-codes').hidden = false; await refresh();
     } catch (error) { $('create-error').textContent = error.message; }
   });
+  $('activate-form').addEventListener('submit', event => { event.preventDefault(); setActivation($('activate-mac').value, true); });
   $('reload').onclick = refresh;
   $('logout').onclick = signOut;
   showDashboard(Boolean(token));

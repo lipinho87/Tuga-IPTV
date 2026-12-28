@@ -18,6 +18,11 @@
     </section>
     <section id="dashboard" hidden>
       <header class="row" style="justify-content:space-between;margin-bottom:16px"><div><div class="brand">TUGAIPTV · ADMIN</div><h1>Gestão de licenças</h1></div><button class="secondary" id="logout">Terminar sessão</button></header>
+      <section class="panel"><h2>Ativar um amigo</h2><form id="activate-form" class="row">
+        <label>MAC mostrado na aplicação<input id="activate-mac" placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off" spellcheck="false" required></label>
+        <button type="submit">Ativar para sempre</button></form>
+        <p id="activate-status" role="status"></p>
+        <div class="table-wrap"><table><thead><tr><th>MAC</th><th>Ativado em</th><th>Ações</th></tr></thead><tbody id="activations"></tbody></table></div></section>
       <section class="panel"><h2>Criar licenças</h2><form id="create-form" class="row">
         <label>Quantidade<input id="license-count" type="number" min="1" max="100" value="1"></label>
         <label>Expira em (opcional)<input id="license-expiry" type="datetime-local"></label>

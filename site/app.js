@@ -88,70 +88,22 @@
     card.classList.toggle('billing-expired', !access.allowed);
     const title = $('billing-title');
     const copy = $('billing-copy');
-    const action = $('billing-action');
-    action.hidden = access.status === 'subscribed';
-    if (action.hidden) $('mbway-form').hidden = true;
+    const howTo = `Para ativar, combina o pagamento com quem te deu a aplicação e envia-lhe este MAC: ${access.mac}`;
     if (access.status === 'subscribed') {
       title.textContent = 'Aplicação ativada';
-      copy.textContent = 'Este dispositivo está pago e não há mais cobranças. Volta a abrir a aplicação.';
+      copy.textContent = 'Este dispositivo está ativado para sempre. Volta a abrir a aplicação.';
     } else if (access.allowed) {
       title.textContent = `Período de teste gratuito · ${access.days_remaining} dias restantes`;
-      copy.textContent = 'Depois do trial, a aplicação custa 4,99 €, uma só vez. Podes pagar já ou esperar pelo fim do teste.';
+      copy.textContent = `Depois do trial, a aplicação custa 4,99 €, uma só vez. ${howTo}`;
     } else {
       title.textContent = 'O período de teste terminou';
-      copy.textContent = 'O trial terminou. A gestão das listas continua disponível; para usar a aplicação, paga 4,99 € uma só vez.';
+      copy.textContent = `A aplicação custa 4,99 €, uma só vez. ${howTo}`;
     }
     render();
   }
 
   async function loadAccess() {
     setAccess(await api('/api/app/access'));
-  }
-
-  function setPaymentBusy(busy) {
-    for (const id of ['pay-paypal', 'pay-mbway', 'mbway-send']) $(id).disabled = busy;
-  }
-
-  async function startPayment(details) {
-    $('billing-error').textContent = '';
-    setPaymentBusy(true);
-    try {
-      const result = await api('/api/billing/checkout', { method: 'POST', body: JSON.stringify(details) });
-      if (details.method === 'mbway') {
-        await confirmPayment(result.order_id, true);
-        setPaymentBusy(false);
-      } else {
-        if (!result.url) throw new Error('O serviço de pagamentos não devolveu um endereço válido.');
-        window.location.assign(result.url);
-      }
-    } catch (error) {
-      $('billing-error').textContent = error.message;
-      setPaymentBusy(false);
-    }
-  }
-
-  // Enquanto o pagamento não se confirma, não mostra os botões para pagar outra vez.
-  async function confirmPayment(orderId, mbway) {
-    $('billing-action').hidden = true;
-    $('mbway-form').hidden = true;
-    $('billing-title').textContent = mbway ? 'Aprova o pagamento na app MB WAY' : 'A confirmar o pagamento…';
-    $('billing-copy').textContent = mbway
-      ? 'Enviámos um pedido de 4,99 € para o teu telemóvel. Deixa esta página aberta.'
-      : 'Demora normalmente alguns segundos.';
-    // Um pedido MB WAY fica à espera do cliente durante alguns minutos.
-    for (let attempt = 0; attempt < (mbway ? 50 : 6); attempt += 1) {
-      if (attempt || mbway) await new Promise(resolve => setTimeout(resolve, 6000));
-      if (!token) return;
-      const latest = await api('/api/billing/confirm', { method: 'POST', body: JSON.stringify({ order_id: orderId }) })
-        .catch(() => null);
-      if (latest?.status === 'subscribed') {
-        setAccess(latest);
-        return;
-      }
-    }
-    $('billing-title').textContent = 'Pagamento por confirmar';
-    $('billing-copy').textContent = 'Ainda não recebemos a confirmação. Se aprovaste o pagamento, não pagues outra vez: volta a abrir esta página daqui a uns minutos ou contacta-nos. Se não o aprovaste, podes tentar de novo.';
-    $('billing-action').hidden = false;
   }
 
   async function loadPlaylists() {
@@ -235,16 +187,6 @@
     showLoginError('');
     access = null;
     setSignedIn(false);
-  });
-
-  $('pay-paypal').addEventListener('click', () => startPayment({ method: 'paypal' }));
-  $('pay-mbway').addEventListener('click', () => {
-    $('mbway-form').hidden = !$('mbway-form').hidden;
-    if (!$('mbway-form').hidden) $('mbway-name').focus();
-  });
-  $('mbway-form').addEventListener('submit', event => {
-    event.preventDefault();
-    startPayment({ method: 'mbway', name: $('mbway-name').value, phone: $('mbway-phone').value });
   });
 
   $('show-key').addEventListener('click', () => {
@@ -436,14 +378,6 @@
   }
 
   render();
-  // O PayPal devolve o cliente a /?billing=success&token=<encomenda> ou /?billing=cancelled.
-  const returned = new URLSearchParams(location.search);
-  const billingResult = returned.get('billing');
-  const billingOrder = returned.get('token');
-  if (billingResult) {
-    history.replaceState(null, '', '/#activation');
-    if (billingResult === 'cancelled') showToast('Pagamento cancelado. Nada foi cobrado.');
-  }
   const requestedPage = location.hash.slice(1);
   setPage(['playlists', 'activation', 'app'].includes(requestedPage) ? requestedPage : 'playlists');
   loadAppRelease();
@@ -453,10 +387,8 @@
       setAccess(currentAccess);
       setPlaylists(result.playlists);
       setSignedIn(true);
-      if (billingResult === 'success' && billingOrder && currentAccess.status !== 'subscribed') confirmPayment(billingOrder, false);
     }).catch(() => signOutLocally());
   } else {
     setSignedIn(false);
-    if (billingResult === 'success') showToast('Volta a abrir a aplicação para confirmar o pagamento.');
   }
 })();
