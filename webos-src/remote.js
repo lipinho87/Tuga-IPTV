@@ -172,7 +172,7 @@
     if (state.route === 'pairing' && state.settings.setupDone) { $('#pair-cancel').click(); return; }
     const button = $('#live-guide-back') || $('#page-back') || $('#live-back');
     if (button) button.click();
-    else if (state.route === 'home' || state.route === 'activation' || state.route === 'pairing') showExit();
+    else if (state.route === 'home' || state.route === 'activation' || state.route === 'pairing') leaveApp();
   }
 
   // ----- Leitor -----

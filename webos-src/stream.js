@@ -73,6 +73,13 @@ function attachStream(video, url, headers, onError, { live = true } = {}) {
   return release;
 }
 
+// Voltar no ecrã inicial: é a TV que decide se mostra o ecrã principal ou pergunta se queres sair, conforme a versão do webOS.
+function leaveApp() {
+  const system = window.webOSSystem || window.PalmSystem;
+  if (system && system.platformBack) system.platformBack();
+  else showExit();
+}
+
 function showExit() {
   updateDialog('Sair', 'Desejas sair da aplicação?', [['Cancelar'], ['Sair', () => window.close()]]);
 }

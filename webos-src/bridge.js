@@ -7,7 +7,6 @@ const LICENSE_PUBLIC_KEY = '__LICENSE_PUBLIC_KEY__';
   const OLD_SETTINGS_KEY = 'tugaiptv.webos.v1';
   const LICENSE_KEY = 'tugaiptv.webos.license';
   const CATALOG_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
-  const RELEASES = 'https://api.github.com/repos/lipinho87/Tuga-IPTV/releases?per_page=100';
   const downloadListeners = [];
 
   const readJson = key => { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch { return null; } };
@@ -15,13 +14,34 @@ const LICENSE_PUBLIC_KEY = '__LICENSE_PUBLIC_KEY__';
   // ----- Definições -----
   async function readSettings() {
     const saved = readJson(SETTINGS_KEY);
-    if (saved) return saved;
+    if (saved) {
+      const settings = await vault.openSettings(saved).catch(() => {
+        throw new Error('Não foi possível abrir os dados guardados. Fecha a aplicação e volta a abri-la.');
+      });
+      if (!saved.sealed) await writeSettings(settings); // cifra o que as versões anteriores guardaram
+      return settings;
+    }
     const old = readJson(OLD_SETTINGS_KEY);
     if (!old || !Array.isArray(old.playlists)) return {};
     const settings = migrateSettings(old);
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    await writeSettings(settings);
+    localStorage.removeItem(OLD_SETTINGS_KEY);
     indexedDB.deleteDatabase('tugaiptv-webos'); // catálogos no formato antigo
     return settings;
+  }
+
+  // Grava pela ordem dos pedidos: cifrar é assíncrono e uma gravação antiga não pode ficar por cima de uma nova.
+  let lastWrite = Promise.resolve();
+  function writeSettings(value) {
+    const settings = JSON.parse(JSON.stringify(value));
+    const write = lastWrite.then(async () => {
+      // Sem cofre (base de dados da TV indisponível), a app continua a guardar como antes em vez de perder as listas.
+      const saved = await vault.sealSettings(settings).catch(() => settings);
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(saved));
+      return true;
+    });
+    lastWrite = write.catch(() => {});
+    return write;
   }
 
   // Até à versão 0.1 da app LG os favoritos eram "<lista>-<tipo>-<id>"; só os das listas Xtream têm id próprio.
@@ -40,21 +60,54 @@ const LICENSE_PUBLIC_KEY = '__LICENSE_PUBLIC_KEY__';
   // ----- Catálogos -----
   let database;
   const openDatabase = () => (database ||= new Promise((resolve, reject) => {
-    const request = indexedDB.open('tugaiptv-catalogs', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('catalogs');
+    const request = indexedDB.open('tugaiptv-catalogs', 2);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      // Os catálogos da versão 1 não estavam cifrados; voltam a ser descarregados.
+      if (db.objectStoreNames.contains('catalogs')) db.deleteObjectStore('catalogs');
+      db.createObjectStore('catalogs');
+      db.createObjectStore('keys');
+    };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   }));
-  async function catalogStore(mode, action) {
+  async function inStore(name, mode, action) {
     const db = await openDatabase();
     return new Promise((resolve, reject) => {
-      const transaction = db.transaction('catalogs', mode);
-      const request = action(transaction.objectStore('catalogs'));
+      const transaction = db.transaction(name, mode);
+      const request = action(transaction.objectStore(name));
       transaction.oncomplete = () => resolve(request.result);
       transaction.onerror = transaction.onabort = () => reject(transaction.error);
     });
   }
-  const catalogKeyFor = (source, kind) => `${source}\n${kind}`;
+  const catalogStore = (mode, action) => inStore('catalogs', mode, action);
+
+  const vault = TugaVault.createVault(async () => {
+    const saved = await inStore('keys', 'readonly', store => store.get('vault'));
+    if (saved) return saved;
+    const keys = await TugaVault.createKeys();
+    await inStore('keys', 'readwrite', store => store.put(keys, 'vault'));
+    return keys;
+  });
+  // Pede à TV para não apagar a base de dados, onde estão as chaves, quando faltar espaço.
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+  const catalogKeyFor = (source, kind) => vault.nameFor(`${source}\n${kind}`);
+  async function readCatalog(source, kind) {
+    try {
+      const key = await catalogKeyFor(source, kind);
+      const saved = await catalogStore('readonly', store => store.get(key));
+      const text = saved && await vault.open(saved.sealed);
+      return text ? { text, savedAt: saved.savedAt } : null;
+    } catch {
+      return null;
+    }
+  }
+  async function writeCatalog(source, kind, text) {
+    const key = await catalogKeyFor(source, kind);
+    const sealed = await vault.seal(text);
+    return catalogStore('readwrite', store => store.put({ sealed, savedAt: Date.now() }, key));
+  }
 
   // Remove catálogos que não são atualizados há um mês.
   const pruneCatalogs = () => catalogStore('readwrite', store => {
@@ -162,42 +215,18 @@ const LICENSE_PUBLIC_KEY = '__LICENSE_PUBLIC_KEY__';
     },
   });
 
-  // ----- Atualizações: versões publicadas no GitHub com etiquetas webos-v1.2.3 -----
-  const newer = (first, second) => {
-    const [left, right] = [first, second].map(version => version.split('.').map(Number));
-    const index = left.findIndex((value, position) => value !== right[position]);
-    return index >= 0 && left[index] > right[index];
-  };
-  async function checkUpdate() {
-    let response;
-    try { response = await request(RELEASES, { timeout: 20000 }); } catch { return { error: 'Não foi possível verificar atualizações.' }; }
-    if (!response.ok) return { error: `O GitHub respondeu com o erro HTTP ${response.status}.` };
-    let best = null;
-    let releases = [];
-    try { releases = JSON.parse(response.text); } catch { return { error: 'O GitHub devolveu dados inválidos.' }; }
-    for (const release of releases) {
-      const version = /^webos-v(\d+\.\d+\.\d+)$/.exec(release.tag_name)?.[1];
-      if (!version || release.draft || release.prerelease || !newer(version, best?.version || TUGA_VERSION)) continue;
-      best = { version, title: release.name || `TugaIPTV ${version}`, notes: (release.body || '').trim() };
-    }
-    return { update: best };
-  }
-
   window.tuga = {
     readSettings,
-    writeSettings: async value => { localStorage.setItem(SETTINGS_KEY, JSON.stringify(value)); return true; },
+    writeSettings,
     request,
     onDownload: listener => downloadListeners.push(listener),
     readTracks: async () => null, // as faixas são lidas pelo próprio leitor da TV
-    checkUpdate,
-    installUpdate: async () => ({ error: 'A TV não deixa a aplicação atualizar-se sozinha. Instala o novo ficheiro .ipk a partir do computador.' }),
-    onUpdateProgress: () => {},
     openExternal,
     checkLicense: options => license.check(options),
     activateLicense: options => license.activate(options),
     version: async () => TUGA_VERSION,
-    readCatalog: (source, kind) => catalogStore('readonly', store => store.get(catalogKeyFor(source, kind))).then(saved => saved || null, () => null),
-    writeCatalog: (source, kind, text) => catalogStore('readwrite', store => store.put({ text, savedAt: Date.now() }, catalogKeyFor(source, kind))),
+    readCatalog,
+    writeCatalog,
   };
   pruneCatalogs().catch(() => {});
 })();

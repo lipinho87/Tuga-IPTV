@@ -22,6 +22,10 @@ function replaceOnce(source, name, changes) {
 
 const desktopChanges = {
   'renderer.js': [
+    // Na TV, as atualizações são feitas pela loja da LG.
+    ['<button data-open="update">Atualizar</button>', ''],
+    ['    update: () => checkForUpdates(true),\n', ''],
+    ['    confirmCompletedUpdate().then(() => checkForUpdates(false)).catch(() => {});\n', ''],
     ["if (confirm('Desejas sair da aplicação?')) window.close();", 'showExit();'],
     ['O Windows não disponibiliza o MAC físico', 'A TV não disponibiliza o MAC físico'],
     ['O código QR será apresentado<br>quando o website estiver disponível.',
@@ -42,9 +46,11 @@ const desktopChanges = {
     [': não suportado no Windows', ': não suportado nesta TV'],
     [': não suportada no Windows', ': não suportada nesta TV'],
   ],
+  'library.js': [
+    ["    ['↻', 'Atualizar agora', () => checkForUpdates(true)],\n", ''],
+  ],
   'updates.js': [
-    ["${notes}`,\n    [['Mais tarde'], ['Transferir e instalar', () => downloadUpdate(update)]]);",
-      "${notes}\\n\\nInstala o novo ficheiro .ipk a partir do computador.`, [['OK']]);"],
+    ['action: () => { if (item.hasUpdate) checkForUpdates(true); },', 'action: () => {},'],
   ],
 };
 
@@ -56,6 +62,14 @@ async function desktopScript(name) {
     if (start < 0 || end < 3) throw new Error('player.js: não encontrei attachStream()');
     source = source.slice(0, start) + source.slice(end); // substituído por stream.js
   }
+  if (name === 'updates.js') { // ficam só as janelas e as notificações
+    const start = source.indexOf('let checkingUpdates');
+    const dialog = source.indexOf('function updateDialog(');
+    const check = source.indexOf('const updateMessage');
+    const notifications = source.indexOf('function addNotification(');
+    if (start < 0 || dialog < start || check < dialog || notifications < check) throw new Error('updates.js: não encontrei a verificação de atualizações');
+    source = source.slice(0, start) + source.slice(dialog, check) + source.slice(notifications);
+  }
   if (name === 'i18n.js') source = replaceOnce(source, name, [['const ENGLISH_PREFIXES', `${await read(here, 'texts.js')}\nconst ENGLISH_PREFIXES`]]);
   return source;
 }
@@ -64,7 +78,7 @@ async function script() {
   const [, publicKey] = /PUBLIC_KEY = '([^']+)'/.exec(await read(desktop, 'license.cjs'));
   const { version } = JSON.parse(await read(output, 'appinfo.json'));
   const bridge = replaceOnce(await read(here, 'bridge.js'), 'bridge.js', [['__VERSION__', version], ['__LICENSE_PUBLIC_KEY__', publicKey]]);
-  const files = ['media.js', 'navigation.js', 'license.js', 'compat.js'];
+  const files = ['media.js', 'navigation.js', 'license.js', 'vault.js', 'compat.js'];
   const libraries = await Promise.all(files.map(name => read(here, name)));
   const screens = await Promise.all(['i18n.js', 'renderer.js', 'player.js', 'library.js', 'playlists.js', 'updates.js'].map(desktopScript));
   // As bibliotecas usam "this" como objeto global; os ecrãs precisam de window.tuga ao carregar.
