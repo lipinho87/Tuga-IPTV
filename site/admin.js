@@ -88,7 +88,7 @@
     const body = $('devices'); body.replaceChildren();
     for (const device of items) {
       const row = document.createElement('tr');
-      row.innerHTML = `<td><code>${escapeHtml(device.device_id)}</code></td><td>${escapeHtml(device.status)}</td><td>${date(device.last_seen)}</td><td>${escapeHtml(device.license_status || 'Trial / sem licença')}</td>`;
+      row.innerHTML = `<td style="white-space:nowrap"><code>${escapeHtml(device.mac || '—')}</code></td><td><code>${escapeHtml(device.device_id)}</code></td><td>${escapeHtml(device.status)}</td><td>${date(device.last_seen)}</td><td>${device.paid_at ? 'Ativado para sempre' : escapeHtml(device.license_status || 'Trial / sem licença')}</td>`;
       const actions = document.createElement('td'); actions.className = 'actions';
       const change = button(device.status === 'blocked' ? 'Ativar' : 'Desativar', device.status === 'blocked' ? 'secondary' : 'danger');
       change.onclick = async () => {
@@ -96,6 +96,11 @@
         try { await api(`/devices/${encodeURIComponent(device.device_id)}/status`, { method: 'PUT', body: JSON.stringify({ status: next }) }); await refresh(); }
         catch (error) { alert(error.message); }
       };
+      if (device.mac && !device.paid_at) {
+        const activate = button('Ativar sem pagamento', 'secondary');
+        activate.onclick = () => setActivation(device.mac, true);
+        actions.append(activate);
+      }
       actions.append(change); row.append(actions); body.append(row);
     }
   }

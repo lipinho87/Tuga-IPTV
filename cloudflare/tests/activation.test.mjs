@@ -86,3 +86,14 @@ test('only the administrator can unlock a device', async () => {
   assert.equal((await call('PUT', '/api/admin/activations', { mac: MAC, active: true }, session)).status, 401);
   assert.equal((await license()).status, 'inactive');
 });
+
+test('the administrator sees the MAC of each device', async () => {
+  await login(2);
+  await license();
+  await post('/api/device/check', { device_id: randomUUID() });
+  const { body: { token } } = await post('/api/admin/login', { password: env.LICENSE_ADMIN_PASSWORD });
+  const devices = async () => (await call('GET', '/api/admin/devices', undefined, { Authorization: `Bearer ${token}` })).body.devices;
+  assert.deepEqual((await devices()).map(device => device.mac).sort(), [MAC, null]);
+  await activate(true);
+  assert.ok((await devices()).find(device => device.mac === MAC).paid_at);
+});

@@ -342,6 +342,9 @@ async function deviceCheck(request, env) {
   if (portal) {
     await env.DB.prepare('UPDATE portal_devices SET trial_started_at = ? WHERE mac = ? AND trial_started_at > ?')
       .bind(device.trial_started_at, portal.mac, device.trial_started_at).run();
+    if (device.mac !== portal.mac) {
+      await env.DB.prepare('UPDATE devices SET mac = ? WHERE id = ?').bind(portal.mac, device.id).run();
+    }
   }
 
   let license = null;
@@ -462,8 +465,9 @@ async function adminApi(request, env, url) {
   }
   if (url.pathname === '/api/admin/devices' && request.method === 'GET') {
     const { results = [] } = await env.DB.prepare(`SELECT d.id, d.device_id, d.created_at, d.last_seen,
-      d.status, d.license_id, l.status AS license_status, l.expires_at
-      FROM devices d LEFT JOIN licenses l ON l.id = d.license_id ORDER BY d.last_seen DESC LIMIT 500`).all();
+      d.status, d.license_id, d.mac, p.paid_at, l.status AS license_status, l.expires_at
+      FROM devices d LEFT JOIN licenses l ON l.id = d.license_id
+      LEFT JOIN portal_devices p ON p.mac = d.mac ORDER BY d.last_seen DESC LIMIT 500`).all();
     return jsonResponse(request, 200, { devices: results });
   }
   if (url.pathname === '/api/admin/licenses' && request.method === 'POST') return createLicenses(request, env);
