@@ -479,7 +479,7 @@ async function adminApi(request, env, url) {
       'UPDATE portal_devices SET paid_at = CASE WHEN ? THEN COALESCE(paid_at, ?) END WHERE mac = ?',
     ).bind(data.active ? 1 : 0, Date.now(), mac).run();
     if (!result.meta.changes) return jsonResponse(request, 404, {
-      error: 'Este MAC ainda não entrou no portal. Confirma o MAC ou pede ao teu amigo para iniciar sessão no portal uma vez.',
+      error: 'Este MAC ainda não entrou no portal. Confirma o MAC ou inicia sessão no portal uma vez com esse aparelho.',
     });
     return jsonResponse(request, 200, { ok: true, mac });
   }

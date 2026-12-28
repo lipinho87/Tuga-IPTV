@@ -43,7 +43,7 @@
     try {
       const result = await api('/activations', { method: 'PUT', body: JSON.stringify({ mac, active }) });
       status.className = 'success';
-      status.textContent = `${result.mac} ${active ? 'ficou ativado. O teu amigo só tem de voltar a abrir a aplicação.' : 'foi desativado.'}`;
+      status.textContent = `${result.mac} ${active ? 'ficou ativado. Basta voltar a abrir a aplicação nesse aparelho.' : 'foi desativado.'}`;
       if (active) $('activate-form').reset();
       await refresh();
     } catch (error) { status.className = 'error'; status.textContent = error.message; }

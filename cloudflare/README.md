@@ -18,7 +18,7 @@ npx wrangler secret put PAYPAL_CLIENT_SECRET
 npx wrangler secret put PAYPAL_WEBHOOK_ID
 ```
 
-Um reembolso total ou um pagamento revertido pelo PayPal desativa o dispositivo. O preço está em `PRICE`, no Worker. O administrador também pode ativar um dispositivo à mão em `/admin.html` > **Ativar um amigo**, com o MAC mostrado na aplicação.
+Um reembolso total ou um pagamento revertido pelo PayPal desativa o dispositivo. O preço está em `PRICE`, no Worker. O administrador também pode ativar um dispositivo à mão em `/admin.html` > **Ativar sem pagamento**, com o MAC mostrado na aplicação.
 
 Depois de configurar os segredos, publica o Worker e aplica a nova migração D1:
 
